@@ -2,7 +2,7 @@
 
 Version local simplificada de Undermine Exchange (`shatari` + `shatari-front` + `shatari-data`) para escanear bajo demanda las casas de subastas de **Americas (US)** y buscar items o mascotas en todos los reinos a la vez con **Arbitrage Mode** y funciones de Patreon habilitadas.
 
-El servidor y el escaner usan solo **Node.js** (sin Docker ni nginx). El frontend ya viene compilado en `frontend/dist/`. Los **datos estaticos del juego** (items, mascotas, bonuses, categorias y traducciones, derivados de los archivos DB2 de Blizzard) **no se incluyen en este repositorio: se generan localmente** en tu PC con `shatari-data` (seccion 3, se hace una vez por parche de WoW).
+El servidor y el escaner usan solo **Node.js** (sin Docker ni nginx). El frontend ya viene compilado en `frontend/dist/`. Los **datos estaticos del juego** (items, mascotas, bonuses, categorias y traducciones, derivados de los archivos DB2 de Blizzard) **no se incluyen en este repositorio: se generan localmente** en tu PC con `shatari-data` (seccion 3, se hace una vez por parche de WoW). La fuente de interfaz de Blizzard **Friz Quadrata** (`frizqt__.ttf`) tampoco se incluye; el texto usa una fuente del sistema.
 
 ---
 

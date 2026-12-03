@@ -1249,7 +1249,7 @@ async function populateDetails(item: Types.Item, itemState: Types.ItemState) {
                 shared: true,
                 style: {
                     color: '#EEEEEE',
-                    fontFamily: '"Friz Quadrata TT", sans-serif',
+                    fontFamily: 'system-ui, "Segoe UI", sans-serif',
                     fontSize: '14px',
                     lineHeight: '20px',
                 }

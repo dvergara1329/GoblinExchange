@@ -40,7 +40,7 @@ $quantityChart: #F88;
 
 $fontArial: "Arial Narrow", sans-serif;
 $fontSizeArial: 19px;
-$fontFriz: "Friz Quadrata TT", sans-serif;
+$fontFriz: system-ui, "Segoe UI", sans-serif;
 $fontSizeFriz: 16px;
 
 $borderRadius: 8px;
@@ -109,10 +109,6 @@ $tooltipPadding: 8px;
 @font-face {
   font-family: "Arial Narrow";
   src: url("/fonts/arialn.ttf") format("truetype");
-}
-@font-face {
-  font-family: "Friz Quadrata TT";
-  src: url("/fonts/frizqt__.ttf") format("truetype");
 }
 
 $scrollbarThumb: $background40;
