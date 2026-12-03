@@ -1,6 +1,7 @@
 import {createElement as ce, emptyElement as ee, querySelector as qs} from "./utils";
 import Auctions from "./Auctions";
 import * as Items from "./Items";
+import Realms from "./Realms";
 
 const searchBox = qs('.main .search-bar input[type="text"]') as HTMLInputElement;
 const textContainer = searchBox.parentNode as HTMLElement;
@@ -80,6 +81,15 @@ const Suggestions = {
             option.addEventListener('click', onOptionClick.bind(null, option));
             datalist.appendChild(option);
         }
+
+        Realms.registerProductCallback(() => {
+            lastSearch = '';
+            delete datalist.dataset.withItems;
+            datalist.querySelectorAll('div').forEach(opt => {
+                delete (opt as HTMLElement).dataset.value;
+                ee(opt);
+            });
+        });
     },
 };
 export default Suggestions;

@@ -22,7 +22,17 @@ echo [OK] Node.js detectado: %NODE_VER%
 
 if not exist "%~dp0frontend\json\mainline\items.unbound.json" goto :missing_data
 if not exist "%~dp0backend\game\mainline\items.all.json" goto :missing_data
-echo [OK] Datos del juego presentes.
+echo [OK] Datos de Retail (mainline) presentes.
+
+if exist "%~dp0frontend\json\forever\items.unbound.json" (
+    if exist "%~dp0backend\game\forever\items.all.json" (
+        echo [OK] Datos de WoW Forever (forever) presentes.
+    ) else (
+        echo [AVISO] Falta backend\game\forever\items.all.json ^(Retail funciona igual; revisa README.md para WoW Forever^).
+    )
+) else (
+    echo [AVISO] Datos de WoW Forever no encontrados ^(Retail funciona igual; revisa README.md si quieres activar WoW Forever^).
+)
 
 set "CRED_FILE=%~dp0credentials"
 set "BATTLE_NET_KEY="

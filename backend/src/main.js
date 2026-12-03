@@ -29,6 +29,7 @@ Date.prototype.toJSON = function () {
 const api = new BNet();
 const regions = [
     api.REGION_US,
+    api.REGION_US_FOREVER,
 ];
 
 const CONCURRENT_REALM_LIMIT = 4;
@@ -44,6 +45,7 @@ const TOKEN_INTERVAL = 20 * Constants.MS_MINUTE + 10 * Constants.MS_SEC;
 
 let aliveness;
 let realmList = {};
+let realmMeta = {};
 let itemList = {};
 let dealsLastRun = {};
 let dealsRunning = false;
@@ -207,15 +209,29 @@ async function main() {
  * @return {Promise<void>}
  */
 async function initLists(onlyRegion) {
-    const products = new Set(regions.filter(region => region === (onlyRegion ?? region)).map(api.getProduct));
+    const targetRegions = regions.filter(region => region === (onlyRegion ?? region));
+    const products = new Set(targetRegions.map(api.getProduct));
+    const loadedProducts = new Set();
 
     for (const product of products) {
         const listPath = Path.resolve(Constants.GAME_DIR(product), 'items.all.json');
-        const listJson = await fs.readFile(listPath);
-        itemList[product] = JSON.parse(listJson);
+        try {
+            const listJson = await fs.readFile(listPath);
+            itemList[product] = JSON.parse(listJson);
+            loadedProducts.add(product);
+        } catch (err) {
+            if (err.code === 'ENOENT' && !onlyRegion) {
+                logMsg(`Skipping product "${product}": ${listPath} not found.`);
+                continue;
+            }
+            if (err.code === 'ENOENT') {
+                throw new Error(`Faltan los datos de juego para "${product}" (${listPath}).`);
+            }
+            throw err;
+        }
     }
 
-    realmList = await fetchRealmList(onlyRegion);
+    realmList = await fetchRealmList(onlyRegion, loadedProducts);
 }
 
 /**
@@ -230,9 +246,13 @@ function logMsg(message, realm) {
     if (realm) {
         const region = realmList[realm] || CommodityRealm.getRegionForRealm(realm);
         prefix = ' ' + (region || 'unknown').toUpperCase() + ` realm ${realm}`;
-        if (api.hasFactionHouses(region)) {
+        if (region && api.hasFactionHouses(region)) {
             const factionData = api.stripFactionMask(region, realm);
-            prefix += ` (${factionData.realm} ${factionData.faction})`;
+            if (factionData.rulesetName) {
+                prefix += ` (${factionData.rulesetName} ${factionData.faction}, AH ${factionData.house})`;
+            } else if (factionData.faction) {
+                prefix += ` (${factionData.realm} ${factionData.faction})`;
+            }
         }
     }
 
@@ -318,6 +338,15 @@ function setPendingTokenTimer(region, tokenState) {
 
 async function updateDeals(region) {
     const product = api.getProduct(region);
+    if (!itemList[product]) {
+        logMsg(`${region} deals: skipping (no item catalog loaded for ${product}).`);
+        return;
+    }
+    const hasRegionalCommodities = CommodityRealm.hasRegionalCommodities(region);
+    const isForever = product === Constants.PRODUCT_FOREVER;
+    const minDealMedian = (isForever ? 5 : 150) * Constants.COPPER_GOLD;
+    const minOfferedForPercentile = isForever ? 6 : 15;
+
     dealsLastRun[region] = Date.now();
     dealsRunning = true;
 
@@ -359,7 +388,7 @@ async function updateDeals(region) {
             let parsedKey = ItemKeySerialize.parse(itemKey);
             let item = itemList[product][parsedKey.itemId];
 
-            if (isCommodityRealm || !item || item.stack > 1) {
+            if (isCommodityRealm || !item || (hasRegionalCommodities && item.stack > 1)) {
                 return;
             }
 
@@ -394,7 +423,7 @@ async function updateDeals(region) {
 
             let parsedKey = ItemKeySerialize.parse(itemKey);
             if (
-                parsedKey.itemId === Constants.ITEM_PET_CAGE ||
+                (!isForever && parsedKey.itemId === Constants.ITEM_PET_CAGE) ||
                 !parsedKey.itemLevel ||
                 !(itemList[product][parsedKey.itemId]?.expansion < Constants.VARIATION_EXPANSION_CUTOFF[product])
             ) {
@@ -407,12 +436,12 @@ async function updateDeals(region) {
 
         seenPrices[itemKey].sort((a, b) => a - b);
         let median = getMedian(seenPrices[itemKey]);
-        if (median < 150 * Constants.COPPER_GOLD) {
+        if (median < minDealMedian) {
             return;
         }
 
         let dealPrice = median;
-        if (offered.length >= 15) {
+        if (offered.length >= minOfferedForPercentile) {
             dealPrice = Math.min(dealPrice, offered[Math.floor(offered.length / 3)]);
         }
 
@@ -550,8 +579,9 @@ function setPendingTimer(connectedRealmId, realmState) {
 // Realm Processing //
 //                  //
 
-async function fetchRealmList(onlyRegion) {
+async function fetchRealmList(onlyRegion, loadedProducts = null) {
     const result = {};
+    realmMeta = {};
     const listPath = Path.resolve(__dirname, '..', 'realms', 'realm-list.json');
     let rawList;
     try {
@@ -564,8 +594,19 @@ async function fetchRealmList(onlyRegion) {
     }
 
     Object.values(JSON.parse(rawList))
-        .filter(realm => (realm.region === (onlyRegion ?? realm.region)) && regions.includes(realm.region))
-        .forEach(realm => result[realm.connectedId] = realm.region);
+        .filter(realm => {
+            if (realm.region !== (onlyRegion ?? realm.region) || !regions.includes(realm.region)) {
+                return false;
+            }
+            if (loadedProducts && !loadedProducts.has(api.getProduct(realm.region))) {
+                return false;
+            }
+            return true;
+        })
+        .forEach(realm => {
+            result[realm.connectedId] = realm.region;
+            realmMeta[realm.connectedId] = realm;
+        });
 
     return result;
 }
@@ -609,11 +650,14 @@ function parseScanConcurrency(args) {
 async function runScan(args) {
     scanMode = true;
 
+    const regionIndex = args.indexOf('--region');
+    const targetRegion = (regionIndex >= 0 ? (args[regionIndex + 1] || 'us') : 'us').toLowerCase();
     const optIndex = args.indexOf('--realms');
     const realmsArg = optIndex >= 0 ? (args[optIndex + 1] || '') : 'all';
     const catIndex = args.indexOf('--categories');
     const categoriesArg = catIndex >= 0 ? (args[catIndex + 1] ?? '') : 'all';
-    const includeCommodities = args.includes('--commodities');
+    const hasRegionalCommodities = CommodityRealm.hasRegionalCommodities(targetRegion);
+    const includeCommodities = hasRegionalCommodities && args.includes('--commodities');
     const includeHistory = args.includes('--history');
     const cleanBeforeScan = args.includes('--clean');
     saveItemHistory = includeHistory;
@@ -631,6 +675,7 @@ async function runScan(args) {
     const status = {
         phase: 'starting',
         stage: cleanBeforeScan ? 'cleaning' : 'authenticating',
+        region: targetRegion,
         total: 0,
         done: 0,
         current: [],
@@ -687,6 +732,14 @@ async function runScan(args) {
 
     aliveness = new Aliveness(MAX_ALIVENESS_DELAY);
 
+    if (!regions.includes(targetRegion)) {
+        status.phase = 'error';
+        status.error = 'invalid-region';
+        status.message = `Region no soportada: ${targetRegion}`;
+        logMsg(status.message);
+        await finish(2);
+    }
+
     if (categoriesParseError) {
         status.phase = 'error';
         status.error = 'invalid-categories';
@@ -712,21 +765,21 @@ async function runScan(args) {
 
     try {
         await ensureInitialGlobalStates();
-        await initLists();
+        await initLists(targetRegion);
 
         const available = new Set(Object.keys(realmList).map(id => parseInt(id)));
+        const regionCommodityId = CommodityRealm.getRealmForRegion(targetRegion);
+        const regionRealmIds = [...available, ...(regionCommodityId ? [regionCommodityId] : [])];
         let ids;
         if (realmsArg === 'all') {
-            ids = [...available];
+            // Skip upcoming houses (e.g. Hardcore before Blizzard opens it) on "all" scans.
+            ids = [...available].filter(id => !realmMeta[id]?.upcoming);
         } else {
             ids = realmsArg.split(',').map(id => parseInt(id)).filter(id => available.has(id));
         }
         ids = [...new Set(ids)];
-        if (includeCommodities) {
-            const commodityId = CommodityRealm.getRealmForRegion('us');
-            if (commodityId) {
-                ids.push(commodityId);
-            }
+        if (includeCommodities && regionCommodityId) {
+            ids.push(regionCommodityId);
         }
         if (!ids.length) {
             status.phase = 'error';
@@ -742,7 +795,8 @@ async function runScan(args) {
             status.message = 'Borrando datos antiguos de los reinos seleccionados...';
             report();
             const cleaned = await CleanData.cleanRealmData(ids, {
-                region: 'us',
+                region: targetRegion,
+                regionRealmIds,
                 onProgress: info => {
                     status.cleanProgress = {
                         stage: info.stage,
@@ -761,7 +815,7 @@ async function runScan(args) {
                     report();
                 },
             });
-            logMsg(`Clean before scan: removed ${cleaned.removedIds.length} realm data folder(s) (${cleaned.filesRemoved} files) inside backend/data.`);
+            logMsg(`Clean before scan (${targetRegion}): removed ${cleaned.removedIds.length} realm data folder(s) (${cleaned.filesRemoved} files) inside backend/data.`);
             status.cleanProgress = null;
             status.message = '';
         }
@@ -847,15 +901,22 @@ async function runScan(args) {
                 const realmHistory = sameSnapshot
                     ? Boolean(prevRecord?.history || includeHistory)
                     : includeHistory;
+                history.byRegion ??= {};
+                history.byRegion[targetRegion] ??= {};
                 history.realms[realmId] = {
                     at,
+                    region: targetRegion,
                     outcome: result.outcome,
                     snapshot: result.snapshot,
                     categories: realmCategories,
                     history: realmHistory,
                 };
-                history.lastScanAt = at;
-                history.lastCategories = requestedCategories;
+                history.byRegion[targetRegion].lastScanAt = at;
+                history.byRegion[targetRegion].lastCategories = requestedCategories;
+                if (targetRegion === 'us') {
+                    history.lastScanAt = at;
+                    history.lastCategories = requestedCategories;
+                }
                 historyWrite = historyWrite
                     .then(() => ShatariWriter(SCAN_HISTORY_PATH, JSON.stringify(history)))
                     .catch(e => logMsg(`Could not save scan history: ${e?.message ?? e}`));
@@ -879,8 +940,14 @@ async function runScan(args) {
             status.stage = 'rebuilding';
             status.message = 'Reconstruyendo region y ofertas...';
             report();
-            await updateDeals('us');
-            history.dealsAt = Date.now();
+            await updateDeals(targetRegion);
+            const dealsAt = Date.now();
+            history.byRegion ??= {};
+            history.byRegion[targetRegion] ??= {};
+            history.byRegion[targetRegion].dealsAt = dealsAt;
+            if (targetRegion === 'us') {
+                history.dealsAt = dealsAt;
+            }
             try {
                 await ShatariWriter(SCAN_HISTORY_PATH, JSON.stringify(history));
             } catch (e) {
@@ -916,8 +983,83 @@ function getHttpDate(date) {
     return dateFormat(date, 'UTC:ddd, dd mmm yyyy HH:MM:ss') + ' GMT';
 }
 
+function parseLastModified(response) {
+    const raw = response?.headers?.['last-modified'];
+    if (!raw) {
+        return 0;
+    }
+    const ts = new Date(raw).valueOf();
+
+    return Number.isFinite(ts) && ts > 0 ? ts : 0;
+}
+
 /**
- * Processes one connected realm. Resolves with {outcome: 'updated'|'unchanged'|'error', snapshot, detail}.
+ * Fetches both non-stackable and commodity auctions for a single WoW Forever auction house
+ * and merges them into one consistent snapshot payload.
+ */
+async function fetchForeverHouseAuctions(connectedRealmId, region, headers) {
+    const primaryPaths = CommodityRealm.getApiPaths(connectedRealmId, region);
+    const fallbackPaths = CommodityRealm.getApiPaths(connectedRealmId, region, {useDefaultRuleset: true});
+
+    const fetchWithFallback = async (index, reqHeaders) => {
+        try {
+            return await api.fetch(region, primaryPaths[index], {}, {...reqHeaders});
+        } catch (err) {
+            if (err?.response?.status === 404 && fallbackPaths[index] !== primaryPaths[index]) {
+                return await api.fetch(region, fallbackPaths[index], {}, {...reqHeaders});
+            }
+            throw err;
+        }
+    };
+
+    let [mainRes, commRes] = await Promise.all([
+        fetchWithFallback(0, headers),
+        fetchWithFallback(1, headers),
+    ]);
+
+    if (mainRes.status === 304 && commRes.status === 304) {
+        const latest304 = Math.max(parseLastModified(mainRes), parseLastModified(commRes));
+        return {
+            status: 304,
+            headers: {
+                'last-modified': latest304
+                    ? getHttpDate(new Date(latest304))
+                    : (mainRes.headers?.['last-modified'] || commRes.headers?.['last-modified']),
+            },
+        };
+    }
+
+    // If only one of the two endpoints changed, re-fetch the 304 side unconditionally
+    // so the merged snapshot always contains both non-stackables and commodities.
+    if (mainRes.status === 304 && commRes.status === 200) {
+        mainRes = await fetchWithFallback(0, {});
+    } else if (commRes.status === 304 && mainRes.status === 200) {
+        commRes = await fetchWithFallback(1, {});
+    }
+
+    const mainAuctions = Array.isArray(mainRes.data?.auctions) ? mainRes.data.auctions : [];
+    const commAuctions = Array.isArray(commRes.data?.auctions) ? commRes.data.auctions : [];
+    const mergedSnapshot = Math.max(parseLastModified(mainRes), parseLastModified(commRes));
+
+    return {
+        status: 200,
+        snapshotMs: mergedSnapshot,
+        headers: {
+            'last-modified': mergedSnapshot ? getHttpDate(new Date(mergedSnapshot)) : undefined,
+        },
+        data: {
+            auctions: mainAuctions.concat(commAuctions),
+        },
+        counts: {
+            auctions: mainAuctions.length,
+            commodities: commAuctions.length,
+        },
+    };
+}
+
+/**
+ * Processes one connected realm (or one WoW Forever auction house).
+ * Resolves with {outcome: 'updated'|'unchanged'|'error', snapshot, detail}.
  */
 async function processConnectedRealm(connectedRealmId, options = {}) {
     const allowedClasses = options.allowedClasses ?? null;
@@ -948,7 +1090,11 @@ async function processConnectedRealm(connectedRealmId, options = {}) {
     onStep('downloading');
     let response;
     try {
-        response = await api.fetch(region, CommodityRealm.getApiPath(connectedRealmId, region), {}, headers);
+        if (api.isForeverRegion(region)) {
+            response = await fetchForeverHouseAuctions(connectedRealmId, region, headers);
+        } else {
+            response = await api.fetch(region, CommodityRealm.getApiPath(connectedRealmId, region), {}, headers);
+        }
     } catch (e) {
         response = {status: 500};
         logMsg("Error during data fetch", connectedRealmId);
@@ -958,17 +1104,25 @@ async function processConnectedRealm(connectedRealmId, options = {}) {
 
     if (response.status === 200) {
         downloadTime = Date.now() - checkStart;
-        logMsg("Downloaded auctions in " + (downloadTime / Constants.MS_SEC) + " seconds", connectedRealmId);
+        if (response.counts) {
+            logMsg(
+                `Downloaded ${response.counts.auctions} auctions + ${response.counts.commodities} commodities in ` +
+                (downloadTime / Constants.MS_SEC) + " seconds",
+                connectedRealmId
+            );
+        } else {
+            logMsg("Downloaded auctions in " + (downloadTime / Constants.MS_SEC) + " seconds", connectedRealmId);
+        }
         onStep('processing');
 
-        const thisSnapshot = (new Date(response.headers['last-modified'])).valueOf();
+        const thisSnapshot = response.snapshotMs || parseLastModified(response) || checkStart;
         const product = api.getProduct(region);
-        let payload = response.data;
+        let payload = response.data || {auctions: []};
         if (allowedClasses) {
-            const rawAuctions = response.data.auctions || [];
-            const filteredAuctions = Categories.filterAuctionsByClasses(rawAuctions, itemList[product], allowedClasses);
+            const rawAuctions = payload.auctions || [];
+            const filteredAuctions = Categories.filterAuctionsByClasses(rawAuctions, itemList[product], allowedClasses, product);
             logMsg(`Filtered ${rawAuctions.length} -> ${filteredAuctions.length} auctions for selected categories`, connectedRealmId);
-            payload = {...response.data, auctions: filteredAuctions};
+            payload = {...payload, auctions: filteredAuctions};
         }
 
         let newSnapshots;

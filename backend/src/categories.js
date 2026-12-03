@@ -4,22 +4,24 @@ const CLASS_MISCELLANEOUS = 15;
 const SUBCLASS_MISC_PET = 2;
 
 /**
- * Canonical WoW Retail auction house item classes and their CLI/API slugs.
+ * Canonical WoW auction house item classes and their CLI/API slugs across Retail and WoW Forever.
  * Class 18 (WoW Token) is intentionally excluded because it is not in realm auction dumps.
  */
 const CATEGORY_DEFS = [
-    {classId: 17, slug: 'pets', aliases: ['battlepets', 'battle-pets', 'pet', 'mascotas']},
+    {classId: 17, slug: 'pets', aliases: ['battlepets', 'battle-pets', 'pet', 'mascotas'], products: [Constants.PRODUCT_MAINLINE]},
     {classId: 4, slug: 'armor', aliases: ['armadura']},
     {classId: 2, slug: 'weapons', aliases: ['weapon', 'armas']},
-    {classId: 20, slug: 'housing', aliases: ['decor', 'vivienda', 'decoracion']},
+    {classId: 20, slug: 'housing', aliases: ['decor', 'vivienda', 'decoracion'], products: [Constants.PRODUCT_MAINLINE]},
     {classId: 7, slug: 'tradegoods', aliases: ['tradeskill', 'trade-goods', 'reagents', 'comerciables']},
     {classId: 0, slug: 'consumables', aliases: ['consumable', 'consumibles']},
-    {classId: 3, slug: 'gems', aliases: ['gem', 'gemas']},
+    {classId: 3, slug: 'gems', aliases: ['gem', 'gemas'], products: [Constants.PRODUCT_MAINLINE]},
     {classId: 9, slug: 'recipes', aliases: ['recipe', 'recetas']},
     {classId: 1, slug: 'containers', aliases: ['container', 'bags', 'contenedores']},
-    {classId: 8, slug: 'enhancements', aliases: ['itemenhancement', 'item-enhancement', 'mejoras']},
-    {classId: 19, slug: 'profession', aliases: ['professions', 'profesion']},
-    {classId: 16, slug: 'glyphs', aliases: ['glyph', 'glifos']},
+    {classId: 6, slug: 'projectile', aliases: ['projectiles', 'ammo', 'proyectiles'], products: [Constants.PRODUCT_FOREVER]},
+    {classId: 11, slug: 'quiver', aliases: ['quivers', 'carcaj', 'carcajes'], products: [Constants.PRODUCT_FOREVER]},
+    {classId: 8, slug: 'enhancements', aliases: ['itemenhancement', 'item-enhancement', 'mejoras'], products: [Constants.PRODUCT_MAINLINE]},
+    {classId: 19, slug: 'profession', aliases: ['professions', 'profesion'], products: [Constants.PRODUCT_MAINLINE]},
+    {classId: 16, slug: 'glyphs', aliases: ['glyph', 'glifos'], products: [Constants.PRODUCT_MAINLINE]},
     {classId: 12, slug: 'quest', aliases: ['mision']},
     {classId: 15, slug: 'miscellaneous', aliases: ['misc', 'miscelanea']},
 ];
@@ -115,22 +117,24 @@ function parseCategories(input) {
 
 /**
  * Returns the effective auction category class ID for an item, matching the frontend UI:
- * - Caged battle pets (item 82800) => CLASS_BATTLE_PET (17)
- * - Uncaged companion pet items (class 15, subclass 2) => CLASS_BATTLE_PET (17)
- * - Everything else => itemData.class
+ * - In Retail: caged battle pets (82800) and uncaged companion pets (15/2) => CLASS_BATTLE_PET (17).
+ * - In WoW Forever: companion pets stay in Miscellaneous (15); no Battle Pets class exists.
+ * - Everything else => itemData.class.
  *
  * @param {number} itemId
  * @param {object|undefined} itemData
+ * @param {string} [product]
  * @return {number|null}
  */
-function getItemEffectiveClass(itemId, itemData) {
-    if (itemId === Constants.ITEM_PET_CAGE) {
+function getItemEffectiveClass(itemId, itemData, product = Constants.PRODUCT_MAINLINE) {
+    const isForever = product === Constants.PRODUCT_FOREVER;
+    if (!isForever && itemId === Constants.ITEM_PET_CAGE) {
         return Constants.CLASS_BATTLE_PET;
     }
     if (!itemData || typeof itemData['class'] !== 'number') {
         return null;
     }
-    if (itemData['class'] === CLASS_MISCELLANEOUS && itemData.subclass === SUBCLASS_MISC_PET) {
+    if (!isForever && itemData['class'] === CLASS_MISCELLANEOUS && itemData.subclass === SUBCLASS_MISC_PET) {
         return Constants.CLASS_BATTLE_PET;
     }
 
@@ -140,19 +144,31 @@ function getItemEffectiveClass(itemId, itemData) {
 /**
  * Checks whether an item belongs to the selected class set.
  * When classSet is null/undefined, all items match.
+ * In Forever, Quivers (class 11) are grouped under Containers (class 1) in the UI,
+ * so selecting Containers also matches Quivers.
  *
  * @param {number} itemId
  * @param {object|undefined} itemData
  * @param {Set<number>|null|undefined} classSet
+ * @param {string} [product]
  * @return {boolean}
  */
-function isItemInClasses(itemId, itemData, classSet) {
+function isItemInClasses(itemId, itemData, classSet, product = Constants.PRODUCT_MAINLINE) {
     if (!classSet) {
         return true;
     }
-    const effectiveClass = getItemEffectiveClass(itemId, itemData);
+    const effectiveClass = getItemEffectiveClass(itemId, itemData, product);
+    if (effectiveClass === null) {
+        return false;
+    }
+    if (classSet.has(effectiveClass)) {
+        return true;
+    }
+    if (product === Constants.PRODUCT_FOREVER && effectiveClass === Constants.CLASS_QUIVER && classSet.has(1)) {
+        return true;
+    }
 
-    return effectiveClass !== null && classSet.has(effectiveClass);
+    return false;
 }
 
 /**
@@ -161,9 +177,10 @@ function isItemInClasses(itemId, itemData, classSet) {
  * @param {Array<object>} auctions
  * @param {object} itemList
  * @param {Set<number>|null|undefined} classSet
+ * @param {string} [product]
  * @return {Array<object>}
  */
-function filterAuctionsByClasses(auctions, itemList, classSet) {
+function filterAuctionsByClasses(auctions, itemList, classSet, product = Constants.PRODUCT_MAINLINE) {
     if (!classSet || !Array.isArray(auctions)) {
         return auctions || [];
     }
@@ -174,7 +191,7 @@ function filterAuctionsByClasses(auctions, itemList, classSet) {
         if (itemId === undefined) {
             continue;
         }
-        if (isItemInClasses(itemId, itemList[itemId], classSet)) {
+        if (isItemInClasses(itemId, itemList[itemId], classSet, product)) {
             filtered.push(auction);
         }
     }
@@ -183,17 +200,18 @@ function filterAuctionsByClasses(auctions, itemList, classSet) {
 }
 
 /**
- * Returns true if any equipment class (weapon, armor, profession) is included in classSet.
+ * Returns true if any equipment class for the given product is included in classSet.
  *
  * @param {Set<number>|null|undefined} classSet
+ * @param {string} [product]
  * @return {boolean}
  */
-function hasEquipmentClass(classSet) {
+function hasEquipmentClass(classSet, product = Constants.PRODUCT_MAINLINE) {
     if (!classSet) {
         return true;
     }
 
-    return Constants.CLASSES_EQUIPMENT.some(cls => classSet.has(cls));
+    return Constants.getEquipmentClasses(product).some(cls => classSet.has(cls));
 }
 
 /**

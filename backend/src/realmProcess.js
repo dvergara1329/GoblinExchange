@@ -40,14 +40,14 @@ function logMsg(message, realm) {
 const realmProcess = new function () {
     let tooOld;
 
-    function isKeyInClasses(itemKeyString, allowedClasses) {
+    function isKeyInClasses(itemKeyString, allowedClasses, product) {
         if (!allowedClasses) {
             return true;
         }
         const dashIdx = itemKeyString.indexOf('-');
         const itemId = dashIdx < 0 ? parseInt(itemKeyString, 10) : parseInt(itemKeyString.slice(0, dashIdx), 10);
 
-        return Categories.isItemInClasses(itemId, itemList[itemId], allowedClasses);
+        return Categories.isItemInClasses(itemId, itemList[itemId], allowedClasses, product);
     }
 
     /**
@@ -63,8 +63,10 @@ const realmProcess = new function () {
      */
     this.processConnectedRealmAuctions = async function (product, connectedRealmId, thisSnapshot, data, saveHistory = false, allowedClasses = null) {
         tooOld = thisSnapshot - Constants.MAX_HISTORY;
+        const isForever = product === Constants.PRODUCT_FOREVER;
+        const specificsClasses = Constants.getSpecificsClasses(product);
         const ItemKey = new ItemKeyClass(product, itemList, {
-            skipBonuses: !Categories.hasEquipmentClass(allowedClasses),
+            skipBonuses: !Categories.hasEquipmentClass(allowedClasses, product),
         });
 
         const stats = {};
@@ -80,7 +82,7 @@ const realmProcess = new function () {
         const curAucMap = saveHistory ? {} : null;
         const rawAuctions = data.auctions || [];
         const filteredAuctions = allowedClasses
-            ? Categories.filterAuctionsByClasses(rawAuctions, itemList, allowedClasses)
+            ? Categories.filterAuctionsByClasses(rawAuctions, itemList, allowedClasses, product)
             : rawAuctions;
         const orderedAuctions = saveHistory ? filteredAuctions.sort((a, b) => a.id - b.id) : filteredAuctions;
 
@@ -103,7 +105,7 @@ const realmProcess = new function () {
 
             // Simple (transmog mode) stats, in the auc array.
             {
-                const itemKey = itemData['class'] === Constants.CLASS_BATTLE_PET ?
+                const itemKey = (!isForever && itemData['class'] === Constants.CLASS_BATTLE_PET) ?
                     ItemKeySerialize.stringify({itemId: itemId, itemSuffix: 0, itemLevel: auction.item.pet_species_id || 0}) :
                     ItemKeySerialize.stringify({itemId: itemId, itemSuffix: 0, itemLevel: 0});
                 let item = stats[itemKey];
@@ -123,8 +125,8 @@ const realmProcess = new function () {
                 }
             }
 
-            // Specifics for equipment and battle pets.
-            if (Constants.CLASSES_WITH_SPECIFICS.includes(itemData['class'])) {
+            // Specifics for equipment (and battle pets in Retail).
+            if (specificsClasses.includes(itemData['class'])) {
                 const itemKeyFull = ItemKeySerialize.stringify(ItemKey.get(auction.item));
                 let item = stats[itemKeyFull];
                 if (!item) {
@@ -150,7 +152,7 @@ const realmProcess = new function () {
                         foundModifiers[modifier.type] = true;
                         spec[1].push([modifier.type, modifier.value]);
                     });
-                    if (itemData['class'] === Constants.CLASS_BATTLE_PET) {
+                    if (!isForever && itemData['class'] === Constants.CLASS_BATTLE_PET) {
                         // Blizzard pulls out some pet attributes from the modifiers, but we push them back in.
                         for (let petKeyName in petKeysToModifiers) {
                             if (
@@ -189,7 +191,7 @@ const realmProcess = new function () {
                     if (!Object.prototype.hasOwnProperty.call(rawPrevAucMap, itemKeyString)) {
                         continue;
                     }
-                    if (isKeyInClasses(itemKeyString, allowedClasses)) {
+                    if (isKeyInClasses(itemKeyString, allowedClasses, product)) {
                         prevAucMap[itemKeyString] = rawPrevAucMap[itemKeyString];
                     } else {
                         preservedAucMap[itemKeyString] = rawPrevAucMap[itemKeyString];
@@ -203,7 +205,7 @@ const realmProcess = new function () {
                 realmState.summary ??= {};
                 for (let itemKeyString in realmState.summary) {
                     const [snapshot, price, quantity] = realmState.summary[itemKeyString];
-                    if (quantity > 0 && isKeyInClasses(itemKeyString, allowedClasses)) {
+                    if (quantity > 0 && isKeyInClasses(itemKeyString, allowedClasses, product)) {
                         prevAucMap[itemKeyString] = '';
                     }
                 }
@@ -271,6 +273,7 @@ const realmProcess = new function () {
         bonusStatItems,
         saveHistory = false,
         allowedClasses = null,
+        product = Constants.PRODUCT_MAINLINE,
     ){
         const realmState = await RealmState.get(connectedRealmId);
         realmState.lastCheck = checkStart;
@@ -285,7 +288,7 @@ const realmProcess = new function () {
                 if (!Object.prototype.hasOwnProperty.call(realmState.summary, itemKey)) {
                     continue;
                 }
-                if (allowedClasses && !isKeyInClasses(itemKey, allowedClasses)) {
+                if (allowedClasses && !isKeyInClasses(itemKey, allowedClasses, product)) {
                     continue;
                 }
                 if (!Object.prototype.hasOwnProperty.call(items, itemKey) && realmState.summary[itemKey][2] > 0) {
@@ -326,7 +329,7 @@ const realmProcess = new function () {
                 if (!Object.prototype.hasOwnProperty.call(prevBonus, statId)) {
                     continue;
                 }
-                const kept = prevBonus[statId].filter(itemKey => !isKeyInClasses(itemKey, allowedClasses));
+                const kept = prevBonus[statId].filter(itemKey => !isKeyInClasses(itemKey, allowedClasses, product));
                 if (kept.length) {
                     mergedBonus[statId] = new Set(kept);
                 }
@@ -500,6 +503,7 @@ async function main () {
                         result.bonusStatItems,
                         saveHistory,
                         allowedClasses,
+                        m.data.product,
                     );
 
                     logMsg(`returning to parent`, m.data.connectedRealmId);

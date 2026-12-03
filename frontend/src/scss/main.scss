@@ -217,6 +217,14 @@ body {
       color: $text10;
       padding: math.div($marginStep, 2);
     }
+    select.product-select {
+      flex: 0 0 auto;
+      min-width: 7.5em;
+    }
+    select.realm-select {
+      flex: 1.4 1;
+      min-width: 10em;
+    }
     div.text-container {
       flex: 5 1;
       position: relative;
@@ -693,12 +701,17 @@ body {
       }
 
       > div.text-container {}
-      > select {order: 1}
+      > select.product-select {order: 0}
+      > select.realm-select {order: 1}
       > div.filter.filter {order: 2}
       > div.small-button {order: 3}
       > div.text-container {order: 4; min-width: 50%}
       > button.search {order: 5}
     }
+  }
+
+  &[data-product="forever"] .search-bar .filter .filter-era {
+    display: none;
   }
 
   .scan-strip {

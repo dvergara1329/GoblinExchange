@@ -1,3 +1,5 @@
+import * as Types from "./Types";
+
 export type ScanRealmState = {
     state: 'pending'|'running'|'done';
     step?: 'downloading'|'processing';
@@ -18,6 +20,7 @@ export type ScanCleanProgress = {
 };
 
 export type ScanProgress = {
+    region?: Types.Region;
     phase: 'starting'|'realms'|'deals'|'done'|'cancelled'|'error';
     stage?: 'cleaning'|'authenticating'|'scanning'|'rebuilding'|'done'|'cancelled'|'error';
     total: number;
@@ -40,6 +43,7 @@ export type ScanProgress = {
 };
 
 export type ClearProgress = {
+    region?: Types.Region;
     phase: 'deleting'|'rebuilding'|'done'|'error';
     stage: 'deleting'|'updating-state'|'rebuilding-deals'|'done'|'error';
     total: number;
@@ -68,11 +72,14 @@ export type ScanCoverage = {
 };
 
 export type ScanStatus = {
+    region?: Types.Region;
     running: boolean;
     clearing?: boolean;
     scan: ScanProgress|null;
     clear?: ClearProgress|null;
     coverage: ScanCoverage;
+    coverageByRegion?: Record<string, ScanCoverage>;
+    products?: Record<string, {available: boolean}>;
     auto: {minutes: number; nextAt: number|null};
     defaults?: {concurrency: number; cpus: number};
 };
@@ -109,15 +116,20 @@ async function call(path: string, body?: object): Promise<any> {
     return data;
 }
 
-let lastStatus: ScanStatus|undefined;
+const lastStatusByRegion: Record<string, ScanStatus> = {};
 
 const ScanState = {
-    getStatus: (): Promise<ScanStatus> => call('api/scan/status').then((status: ScanStatus) => lastStatus = status),
+    getStatus: (region: Types.Region = 'us'): Promise<ScanStatus> =>
+        call(`api/scan/status?region=${encodeURIComponent(region)}`).then((status: ScanStatus) => {
+            lastStatusByRegion[region] = status;
+            return status;
+        }),
 
-    /** The most recently fetched status, if any. */
-    getLast: (): ScanStatus|undefined => lastStatus,
+    /** The most recently fetched status for the given region, if any. */
+    getLast: (region: Types.Region = 'us'): ScanStatus|undefined => lastStatusByRegion[region],
 
     start: (
+        region: Types.Region,
         realms: 'all'|number[],
         commodities: boolean,
         concurrency?: number,
@@ -125,13 +137,14 @@ const ScanState = {
         categories: 'all'|string[] = 'all',
         clean = false,
     ): Promise<void> =>
-        call('api/scan', {realms, commodities, concurrency, history, categories, clean}),
+        call('api/scan', {region, realms, commodities, concurrency, history, categories, clean}),
 
     clear: (
+        region: Types.Region,
         realms: 'all'|number[],
         commodities?: boolean,
     ): Promise<ScanClearStartResult> =>
-        call('api/scan/clear', {realms, commodities}),
+        call('api/scan/clear', {region, realms, commodities}),
 
     cancel: (): Promise<void> => call('api/scan/cancel', {}),
 };

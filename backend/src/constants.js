@@ -16,13 +16,25 @@ module.exports = new function () {
     this.PRODUCT_FOREVER = 'forever';
 
     this.REALM_ID_MASK = 0x3fff;
+    this.FOREVER_ID_BASE = 0x9000;
 
     this.CLASS_WEAPON = 2;
     this.CLASS_ARMOR = 4;
+    this.CLASS_PROJECTILE = 6;
+    this.CLASS_QUIVER = 11;
     this.CLASS_BATTLE_PET = 17;
     this.CLASS_PROFESSION = 19;
     this.CLASSES_EQUIPMENT = [this.CLASS_WEAPON, this.CLASS_ARMOR, this.CLASS_PROFESSION];
     this.CLASSES_WITH_SPECIFICS = [this.CLASS_WEAPON, this.CLASS_ARMOR, this.CLASS_BATTLE_PET, this.CLASS_PROFESSION];
+    this.CLASSES_EQUIPMENT_FOREVER = [this.CLASS_WEAPON, this.CLASS_ARMOR];
+    this.CLASSES_WITH_SPECIFICS_FOREVER = [this.CLASS_WEAPON, this.CLASS_ARMOR];
+
+    this.getEquipmentClasses = product => product === this.PRODUCT_FOREVER
+        ? this.CLASSES_EQUIPMENT_FOREVER
+        : this.CLASSES_EQUIPMENT;
+    this.getSpecificsClasses = product => product === this.PRODUCT_FOREVER
+        ? this.CLASSES_WITH_SPECIFICS_FOREVER
+        : this.CLASSES_WITH_SPECIFICS;
 
     this.COPPER_SILVER = 100;
     this.COPPER_GOLD = 100 * this.COPPER_SILVER;
@@ -44,6 +56,72 @@ module.exports = new function () {
         forever: 0,
     };
 
-    // This is only used in some scaling bonuses, so mainline is fine.
     this.PLAYER_LEVEL_CAP = 90;
+    this.PLAYER_LEVEL_CAP_BY_PRODUCT = {
+        mainline: 90,
+        forever: 60,
+    };
+
+    // WoW Forever (1.60.1 / dynamic-forever-us) auction houses by ruleset and faction.
+    // Blizzard's /data/wow/ruleset/{id}/auctions/ returns all 15 houses regardless of rulesetId;
+    // the houseId uniquely identifies ruleset + faction. Hardcore (ruleset 4) is pre-allocated
+    // by Blizzard with empty houses until launch.
+    this.FOREVER_DEFAULT_QUERY_RULESET_ID = 2;
+    this.FOREVER_RULESETS = [
+        {
+            rulesetId: 2,
+            slug: 'pve',
+            name: 'PvE',
+            upcoming: false,
+            houses: [
+                {houseId: 111, faction: 'alliance'},
+                {houseId: 114, faction: 'horde'},
+                {houseId: 117, faction: 'neutral'},
+            ],
+        },
+        {
+            rulesetId: 1,
+            slug: 'pvp',
+            name: 'PvP',
+            upcoming: false,
+            houses: [
+                {houseId: 110, faction: 'alliance'},
+                {houseId: 113, faction: 'horde'},
+                {houseId: 116, faction: 'neutral'},
+            ],
+        },
+        {
+            rulesetId: 3,
+            slug: 'rp',
+            name: 'Roleplay',
+            upcoming: false,
+            houses: [
+                {houseId: 119, faction: 'alliance'},
+                {houseId: 120, faction: 'horde'},
+                {houseId: 121, faction: 'neutral'},
+            ],
+        },
+        {
+            rulesetId: 15,
+            slug: 'rppvp',
+            name: 'Roleplay PvP',
+            upcoming: false,
+            houses: [
+                {houseId: 123, faction: 'alliance'},
+                {houseId: 124, faction: 'horde'},
+                {houseId: 125, faction: 'neutral'},
+            ],
+        },
+        {
+            rulesetId: 4,
+            slug: 'hardcore',
+            name: 'Hardcore',
+            upcoming: true,
+            houses: [
+                {houseId: 112, faction: 'alliance'},
+                {houseId: 115, faction: 'horde'},
+                {houseId: 118, faction: 'neutral'},
+            ],
+        },
+    ];
 };

@@ -77,7 +77,7 @@ const Hash = {
 
         {
             const expansionSelect = qs('.main .filter select.expansion') as HTMLSelectElement;
-            if (expansionSelect.selectedIndex !== 0) {
+            if (realm.product !== Types.Product.Forever && expansionSelect.selectedIndex !== 0) {
                 result += `/era=${expansionSelect.options[expansionSelect.selectedIndex].value}`;
             }
         }
@@ -318,7 +318,7 @@ const read = async function (): Promise<boolean> {
         // Didn't recognize realm.
         return false;
     }
-    Realms.setCurrentRealm(realm);
+    await Realms.setCurrentRealm(realm);
 
     let match = /^\d+(?:-\d+(?:-\d+)?)?$/.exec(hashParts[1]);
     if (match) {

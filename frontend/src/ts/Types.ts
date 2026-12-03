@@ -114,6 +114,7 @@ export type Realm = {
     category: string;
     connectedId: ConnectedRealmID;
     faction?: FactionSlug;
+    houseId?: number;
     id: RealmID;
     name: string;
     nativeName?: string;
@@ -121,7 +122,10 @@ export type Realm = {
     populationName: string;
     product: Product;
     region: Region;
+    ruleset?: string;
+    rulesetId?: number;
     slug: string;
+    upcoming?: boolean;
 }
 export type RealmState = {
     realm: Realm;

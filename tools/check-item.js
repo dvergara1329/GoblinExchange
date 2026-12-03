@@ -10,10 +10,10 @@ const zlib = require('zlib');
 const ROOT_DIR = path.resolve(__dirname, '..');
 const DATA_DIR = path.resolve(ROOT_DIR, 'backend', 'data');
 const REALMS_DIR = path.resolve(ROOT_DIR, 'backend', 'realms');
-const GAME_DIR = path.resolve(ROOT_DIR, 'backend', 'game', 'mainline');
-const FRONTEND_JSON_DIR = path.resolve(ROOT_DIR, 'frontend', 'json', 'mainline');
 const SEED_REALMS_PATH = path.resolve(ROOT_DIR, 'backend', 'realms-seed.json');
 const SCAN_HISTORY_PATH = path.resolve(ROOT_DIR, 'backend', 'scan-history.json');
+const constants = require(path.resolve(ROOT_DIR, 'backend', 'src', 'constants'));
+const {buildForeverRealms} = require(path.resolve(ROOT_DIR, 'backend', 'src', 'realmList'));
 
 const ITEM_PET_CAGE = 82800;
 const COPPER_SILVER = 100;
@@ -26,6 +26,14 @@ const COMMODITY_REALMS = {
     tw: 0x7F02,
     kr: 0x7F03,
 };
+
+function isForeverRegion(region) {
+    return region === 'usf';
+}
+
+function getProductForRegion(region) {
+    return isForeverRegion(region) ? 'forever' : 'mainline';
+}
 
 const BREED_NAMES = {
     3: 'B/B',
@@ -51,17 +59,19 @@ const QUALITY_NAMES = {
 
 function printHelp() {
     console.log(`Uso:
-  node tools/check-item.js --realm <slug|nombre|connectedId> --item <id|nombre> [--region us]
+  node tools/check-item.js --realm <slug|nombre|connectedId> --item <id|nombre> [--region us|usf] [--product mainline|forever]
   node tools/check-item.js --realm <slug|nombre|connectedId> --pet-species <id|nombre> [--region us]
-  node tools/check-item.js <realm> <id o nombre del item/pet> [--region us]
+  node tools/check-item.js <realm> <id o nombre del item/pet> [--region us|usf]
 
 Opciones:
-  --realm, -r <valor>        Slug, nombre o connected realm ID (ej. illidan, Tichondrius, 57, 11)
-  --item, -i <id|nombre>     ID numerico o nombre del item (ej. 8491, "Venthyr Anima Bottle")
-  --pet-species, -p <id|nom> ID de especie o nombre de battle pet enjaulada (item 82800, ej. 42, "Black Tabby Cat")
-  --region <us|eu|tw|kr>     Region de Battle.net (por defecto: us)
-  --commodity                Forzar consulta a /data/wow/auctions/commodities (region-wide)
-  --no-commodity             Forzar consulta al reino conectado (sin fallback a commodities)
+  --realm, -r <valor>        Retail: slug, nombre o connectedId (ej. illidan, Tichondrius, 57, 11)
+                             WoW Forever: slug (pve-a, pvp-h, rp-n, hardcore-a), nombre, houseId (111) o ID (36975)
+  --item, -i <id|nombre>     ID numerico o nombre del item (ej. 8491, "Venthyr Anima Bottle", "Copper Ore")
+  --pet-species, -p <id|nom> ID de especie o nombre de battle pet enjaulada (solo Retail, item 82800)
+  --product <mainline|forever> Cliente de WoW (forever selecciona automaticamente --region usf)
+  --region <us|usf|eu|tw|kr> Region de Battle.net (por defecto: us; usa usf para WoW Forever Americas)
+  --commodity                Retail: consultar /data/wow/auctions/commodities. Forever: solo /commodities de la casa
+  --no-commodity             Retail: solo reino conectado. Forever: solo /auctions/{houseId} sin /commodities
   --all-species              Con --item 82800, mostrar todas las especies enjauladas (por defecto top 30)
   --json                     Imprimir salida en formato JSON
   --help, -h                 Mostrar esta ayuda
@@ -70,8 +80,9 @@ Ejemplos:
   node tools/check-item.js Illidan "Black Tabby Cat"
   node tools/check-item.js --realm illidan --pet-species 42 --region us
   node tools/check-item.js Tichondrius "Venthyr Anima Bottle"
-  node tools/check-item.js --realm 11 --item 245678 --region us
   node tools/check-item.js --commodity --item 210781 --region us
+  node tools/check-item.js --product forever --realm pve-a --item 2770
+  node tools/check-item.js --region usf --realm pvp-h --item "Copper Ore"
 
 Credenciales:
   Lee BATTLE_NET_KEY y BATTLE_NET_SECRET de variables de entorno o del archivo "credentials"
@@ -119,6 +130,16 @@ function parseArgs(argv) {
             opts.region = (argv[++i] || 'us').toLowerCase();
         } else if (arg.startsWith('--region=')) {
             opts.region = arg.slice('--region='.length).toLowerCase();
+        } else if (arg === '--product') {
+            const p = (argv[++i] || 'mainline').toLowerCase();
+            if (p === 'forever') {
+                opts.region = 'usf';
+            }
+        } else if (arg.startsWith('--product=')) {
+            const p = arg.slice('--product='.length).toLowerCase();
+            if (p === 'forever') {
+                opts.region = 'usf';
+            }
         } else if (arg.startsWith('-')) {
             throw new Error(`Opcion desconocida: ${arg}. Usa --help para ver las opciones.`);
         } else {
@@ -261,16 +282,19 @@ function formatTimestamp(ms) {
     return `${new Date(ms).toISOString()} (${formatAge(ms)})`;
 }
 
-function loadLocalGameMetadata() {
-    const itemsAll = readJsonIfExists(path.join(GAME_DIR, 'items.all.json'));
-    const itemsUnbound = readJsonIfExists(path.join(FRONTEND_JSON_DIR, 'items.unbound.json'));
+function loadLocalGameMetadata(region = 'us') {
+    const product = getProductForRegion(region);
+    const gameDir = path.resolve(ROOT_DIR, 'backend', 'game', product);
+    const frontendJsonDir = path.resolve(ROOT_DIR, 'frontend', 'json', product);
+    const itemsAll = readJsonIfExists(path.join(gameDir, 'items.all.json'));
+    const itemsUnbound = readJsonIfExists(path.join(frontendJsonDir, 'items.unbound.json'));
     const locales = ['enus', 'esmx', 'eses'];
 
     const itemNamesById = {};
     const petNamesBySpecies = {};
 
     for (const loc of locales) {
-        const itemNames = readJsonIfExists(path.join(FRONTEND_JSON_DIR, `names.unbound.${loc}.json`));
+        const itemNames = readJsonIfExists(path.join(frontendJsonDir, `names.unbound.${loc}.json`));
         if (itemNames) {
             for (const [id, name] of Object.entries(itemNames)) {
                 if (!itemNamesById[id]) {
@@ -279,7 +303,7 @@ function loadLocalGameMetadata() {
                 itemNamesById[id].names.push(name);
             }
         }
-        const petNames = readJsonIfExists(path.join(FRONTEND_JSON_DIR, `battlepets.${loc}.json`));
+        const petNames = readJsonIfExists(path.join(frontendJsonDir, `battlepets.${loc}.json`));
         if (petNames) {
             for (const [speciesId, name] of Object.entries(petNames)) {
                 if (!petNamesBySpecies[speciesId]) {
@@ -291,6 +315,7 @@ function loadLocalGameMetadata() {
     }
 
     return {
+        product,
         itemsAll: itemsAll || {},
         itemsUnbound: itemsUnbound || {},
         itemNamesById,
@@ -543,6 +568,57 @@ function resolveTarget(opts, meta) {
 }
 
 function resolveRealm(realmArg, region) {
+    if (isForeverRegion(region)) {
+        if (!realmArg) {
+            return null;
+        }
+        const raw = String(realmArg).trim();
+        const realmListOnDisk = readJsonIfExists(path.join(REALMS_DIR, 'realm-list.json')) || {};
+        let foreverEntries = Object.values(realmListOnDisk).filter(r => r && r.region === region);
+        let foreverNames = readJsonIfExists(path.join(REALMS_DIR, 'realm-names.enus.json')) || {};
+        if (!foreverEntries.length) {
+            const built = buildForeverRealms(region);
+            foreverEntries = Object.values(built.realmList);
+            foreverNames = built.realmNames.enus || {};
+        }
+
+        const wantSlug = normalizeSlug(raw);
+        const wantNorm = normalizeText(raw);
+        const num = /^\d+$/.test(raw) ? parseInt(raw, 10) : null;
+
+        const match = foreverEntries.find(rec => {
+            if (num !== null) {
+                return rec.connectedId === num || rec.id === num || rec.houseId === num;
+            }
+            const name = foreverNames[rec.id]?.name || rec.slug;
+            const label = `${name} ${rec.faction || ''}`.trim();
+            return (
+                normalizeSlug(rec.slug) === wantSlug ||
+                normalizeText(name) === wantNorm ||
+                normalizeText(label) === wantNorm
+            );
+        });
+
+        if (!match) {
+            const available = foreverEntries.map(r => r.slug).join(', ');
+            throw new Error(`No se encontro el mercado de WoW Forever "${realmArg}". Slugs validos: ${available}`);
+        }
+        const baseName = foreverNames[match.id]?.name || match.slug;
+        return {
+            connectedId: match.connectedId,
+            houseId: match.houseId ?? (match.connectedId - constants.FOREVER_ID_BASE),
+            rulesetId: match.rulesetId ?? constants.FOREVER_DEFAULT_QUERY_RULESET_ID,
+            ruleset: match.ruleset,
+            faction: match.faction,
+            upcoming: !!match.upcoming,
+            name: `${baseName} (${match.faction || ''})`,
+            slug: match.slug,
+            connectedNames: [`${baseName} (${match.faction || ''})`],
+            isCommodityRealm: false,
+            isForever: true,
+        };
+    }
+
     const commodityId = COMMODITY_REALMS[region];
     if (!realmArg) {
         return null;
@@ -774,12 +850,14 @@ async function getOAuthToken() {
 }
 
 async function fetchAuctionsFromBlizzard(token, region, endpointPath) {
+    const apiHostRegion = region.substring(0, 2);
+    const namespaceSuffix = isForeverRegion(region) ? `forever-${apiHostRegion}` : region;
     const base = process.env.BATTLE_NET_API_BASE
         ? process.env.BATTLE_NET_API_BASE.replace(/\/$/, '')
-        : `https://${region}.api.blizzard.com`;
+        : `https://${apiHostRegion}.api.blizzard.com`;
 
     const sep = endpointPath.includes('?') ? '&' : '?';
-    const url = `${base}${endpointPath}${sep}namespace=dynamic-${region}&locale=en_US`;
+    const url = `${base}${endpointPath}${sep}namespace=dynamic-${namespaceSuffix}&locale=en_US`;
 
     const res = await httpRequestWithRetry(url, {
         method: 'GET',
@@ -1012,14 +1090,14 @@ function readLocalPerItemBin(realmId, itemId, itemLevel = 0, itemSuffix = 0) {
     }
 }
 
-function readScanHistoryEntry(realmId) {
+function readScanHistoryEntry(realmId, region = 'us') {
     const history = readJsonIfExists(SCAN_HISTORY_PATH);
-    return history?.realms?.[String(realmId)] || null;
+    return history?.byRegion?.[region]?.realms?.[String(realmId)] || history?.realms?.[String(realmId)] || null;
 }
 
-function buildLocalComparison(realmId, target, blizzardSummary, blizzardLastModifiedMs) {
+function buildLocalComparison(realmId, target, blizzardSummary, blizzardLastModifiedMs, region = 'us') {
     const state = readLocalStateBin(realmId);
-    const historyEntry = readScanHistoryEntry(realmId);
+    const historyEntry = readScanHistoryEntry(realmId, region);
 
     if (!state) {
         return {
@@ -1297,36 +1375,85 @@ async function main() {
         return;
     }
 
-    if (!COMMODITY_REALMS[opts.region]) {
-        throw new Error(`Region no soportada: "${opts.region}". Usa us, eu, tw o kr.`);
+    const foreverMode = isForeverRegion(opts.region);
+    if (!foreverMode && !COMMODITY_REALMS[opts.region]) {
+        throw new Error(`Region no soportada: "${opts.region}". Usa us, usf, eu, tw o kr.`);
     }
 
-    const meta = loadLocalGameMetadata();
+    const meta = loadLocalGameMetadata(opts.region);
     const target = resolveTarget(opts, meta);
     const realm = resolveRealm(opts.realm, opts.region);
     const commodityRealmId = COMMODITY_REALMS[opts.region];
 
-    const isPet = target.kind === 'pet' || target.kind === 'pet-cage-all';
+    const isPet = !foreverMode && (target.kind === 'pet' || target.kind === 'pet-cage-all');
     let queryCommodities = false;
-    if (opts.commodityMode === 'force') {
-        queryCommodities = true;
-    } else if (opts.commodityMode === 'never') {
-        queryCommodities = false;
-    } else if (realm?.isCommodityRealm) {
-        queryCommodities = true;
-    } else if (!isPet && target.itemMeta?.isCommodityByMeta === true) {
-        queryCommodities = true;
+    if (!foreverMode) {
+        if (opts.commodityMode === 'force') {
+            queryCommodities = true;
+        } else if (opts.commodityMode === 'never') {
+            queryCommodities = false;
+        } else if (realm?.isCommodityRealm) {
+            queryCommodities = true;
+        } else if (!isPet && target.itemMeta?.isCommodityByMeta === true) {
+            queryCommodities = true;
+        }
     }
 
     if (!queryCommodities && !realm) {
-        throw new Error('Debes indicar --realm <slug|id> (o usar --commodity para consultar commodities region-wide).');
+        throw new Error(
+            foreverMode
+                ? 'En WoW Forever debes indicar --realm <slug|houseId|id> (ej. --realm pve-a).'
+                : 'Debes indicar --realm <slug|id> (o usar --commodity para consultar commodities region-wide).'
+        );
     }
 
     const token = await getOAuthToken();
 
     let apiResult;
     let usedCommodityFallback = false;
-    if (queryCommodities) {
+    if (foreverMode) {
+        const houseId = realm.houseId;
+        const primaryRulesetId = realm.upcoming ? constants.FOREVER_DEFAULT_QUERY_RULESET_ID : realm.rulesetId;
+        const fetchHouseEndpoint = async suffix => {
+            const primaryPath = `/data/wow/ruleset/${primaryRulesetId}/auctions/${houseId}${suffix}`;
+            try {
+                return await fetchAuctionsFromBlizzard(token, opts.region, primaryPath);
+            } catch (err) {
+                if (primaryRulesetId !== constants.FOREVER_DEFAULT_QUERY_RULESET_ID && /HTTP 404/.test(err.message)) {
+                    const fallbackPath = `/data/wow/ruleset/${constants.FOREVER_DEFAULT_QUERY_RULESET_ID}/auctions/${houseId}${suffix}`;
+                    return await fetchAuctionsFromBlizzard(token, opts.region, fallbackPath);
+                }
+                throw err;
+            }
+        };
+
+        const endpoints = [];
+        if (opts.commodityMode !== 'force') {
+            endpoints.push('');
+        }
+        if (opts.commodityMode !== 'never') {
+            endpoints.push('/commodities');
+        }
+        const results = await Promise.all(endpoints.map(fetchHouseEndpoint));
+        const mergedAuctions = [];
+        let latestMs = null;
+        let latestRaw = null;
+        for (const r of results) {
+            mergedAuctions.push(...r.auctions);
+            if (r.lastModifiedMs && (!latestMs || r.lastModifiedMs > latestMs)) {
+                latestMs = r.lastModifiedMs;
+                latestRaw = r.lastModifiedRaw;
+            }
+        }
+        apiResult = {
+            url: results.map(r => r.url).join(' + '),
+            endpointPath: results.map(r => r.endpointPath).join(' + '),
+            status: results[0].status,
+            lastModifiedRaw: latestRaw,
+            lastModifiedMs: latestMs,
+            auctions: mergedAuctions,
+        };
+    } else if (queryCommodities) {
         apiResult = await fetchAuctionsFromBlizzard(token, opts.region, '/data/wow/auctions/commodities');
     } else {
         apiResult = await fetchAuctionsFromBlizzard(
@@ -1345,9 +1472,9 @@ async function main() {
 
     let matching = filterTargetAuctions(apiResult.auctions);
 
-    // If querying a non-pet item in auto mode returned 0 auctions on the connected realm,
+    // If querying a non-pet Retail item in auto mode returned 0 auctions on the connected realm,
     // also check region-wide commodities (e.g. stackable Housing Decor items whose metadata wasn't loaded).
-    if (!queryCommodities && opts.commodityMode === 'auto' && !isPet && matching.length === 0) {
+    if (!foreverMode && !queryCommodities && opts.commodityMode === 'auto' && !isPet && matching.length === 0) {
         const commResult = await fetchAuctionsFromBlizzard(token, opts.region, '/data/wow/auctions/commodities');
         const commMatching = filterTargetAuctions(commResult.auctions);
         if (commMatching.length > 0) {
@@ -1419,10 +1546,10 @@ async function main() {
     if (queryCommodities) {
         localComparisons.push({
             isCommodityRealm: true,
-            ...buildLocalComparison(commodityRealmId, target, blizzardSummary, apiResult.lastModifiedMs),
+            ...buildLocalComparison(commodityRealmId, target, blizzardSummary, apiResult.lastModifiedMs, opts.region),
         });
         if (realm && !realm.isCommodityRealm) {
-            const realmCmp = buildLocalComparison(realm.connectedId, target, blizzardSummary, apiResult.lastModifiedMs);
+            const realmCmp = buildLocalComparison(realm.connectedId, target, blizzardSummary, apiResult.lastModifiedMs, opts.region);
             if (realmCmp.exists && realmCmp.baseEntry) {
                 localComparisons.push({
                     isCommodityRealm: false,
@@ -1433,7 +1560,7 @@ async function main() {
     } else if (realm) {
         localComparisons.push({
             isCommodityRealm: false,
-            ...buildLocalComparison(realm.connectedId, target, blizzardSummary, apiResult.lastModifiedMs),
+            ...buildLocalComparison(realm.connectedId, target, blizzardSummary, apiResult.lastModifiedMs, opts.region),
         });
     }
 

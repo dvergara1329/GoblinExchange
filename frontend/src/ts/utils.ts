@@ -1,9 +1,7 @@
 import {COPPER_GOLD, COPPER_SILVER, MS_DAY, MS_HOUR, MS_MINUTE} from "./constants";
 import {Money, PlainObject, Product} from "./Types";
 
-const showForever = (): boolean => sessionStorage.getItem('forever') != null;
-
-export const productAvailable = (product: Product): boolean => showForever() || product !== Product.Forever;
+export const productAvailable = (_product: Product): boolean => true;
 
 /**
  * Returns true when the primary input can hover.

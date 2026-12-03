@@ -6,6 +6,7 @@ const zlib = require('zlib');
 const {promisify} = require('util');
 const {spawnSync} = require('child_process');
 const Scan = require('./scan-control');
+const RealmList = require('./backend/src/realmList');
 
 const gunzipAsync = promisify(zlib.gunzip);
 const REALM_SUMMARY_CACHE_LIMIT = 120;
@@ -429,7 +430,9 @@ async function handleApi(req, res, pathname) {
         }
 
         if (pathname === '/api/scan/status' && (req.method === 'GET' || req.method === 'HEAD')) {
-            return sendJson(res, 200, await Scan.getStatus());
+            const urlObj = new URL(req.url, `http://localhost:${PORT}`);
+            const region = urlObj.searchParams.get('region') || 'us';
+            return sendJson(res, 200, await Scan.getStatus(region));
         }
 
         if (req.method === 'POST' && (pathname === '/api/scan' || pathname === '/api/scan/cancel' || pathname === '/api/scan/clear')) {
@@ -442,6 +445,7 @@ async function handleApi(req, res, pathname) {
             }
             if (pathname === '/api/scan/clear') {
                 const result = await Scan.clear({
+                    region: body.region,
                     realms: body.realms,
                     commodities: body.commodities,
                     onFinished: () => realmSummaryCache.clear(),
@@ -456,6 +460,7 @@ async function handleApi(req, res, pathname) {
             }
 
             return sendJson(res, 202, await Scan.start({
+                region: body.region,
                 realms: body.realms,
                 commodities: !!body.commodities,
                 concurrency: body.concurrency,
@@ -549,7 +554,7 @@ const requestHandler = async (req, res) => {
             res.end('Forbidden');
             return;
         }
-        const isOptionalBound = /^mainline\/(items|names)\.bound(\.[a-z]{4})?\.json$/.test(rel);
+        const isOptionalBound = /^(mainline|forever)\/(items|names)\.bound(\.[a-z]{4})?\.json$/.test(rel);
         await serveFile(req, res, filePath, {
             contentType: 'application/json; charset=utf-8',
             cacheControl: 'public, max-age=3600',
@@ -606,17 +611,32 @@ function openBrowser() {
 }
 
 function ensureInitialData() {
-    const needed = ['global/state.bin', 'global/region-us.bin', 'global/deals-us.bin'];
-    if (needed.every(rel => fs.existsSync(path.join(DATA_DIR, rel)))) {
-        return;
+    const needed = [
+        'global/state.bin',
+        'global/region-us.bin',
+        'global/deals-us.bin',
+        'global/region-usf.bin',
+        'global/deals-usf.bin',
+    ];
+    if (!needed.every(rel => fs.existsSync(path.join(DATA_DIR, rel)))) {
+        const result = spawnSync(process.execPath, [path.join(ROOT_DIR, 'backend', 'src', 'main.js'), 'init'], {
+            cwd: path.join(ROOT_DIR, 'backend'),
+            stdio: 'inherit',
+        });
+        if (result.status !== 0) {
+            console.error('[AVISO] No se pudieron crear los archivos de datos iniciales (backend/data/global). Se reintentara al escanear.');
+        }
     }
-    const result = spawnSync(process.execPath, [path.join(ROOT_DIR, 'backend', 'src', 'main.js'), 'init'], {
-        cwd: path.join(ROOT_DIR, 'backend'),
-        stdio: 'inherit',
-    });
-    if (result.status !== 0) {
-        console.error('[AVISO] No se pudieron crear los archivos de datos iniciales (backend/data/global). Se reintentara al escanear.');
-    }
+
+    RealmList.ensureForeverRealmsOnDisk(REALMS_DIR)
+        .then(updated => {
+            if (updated) {
+                console.log('[realms] Se agregaron los mercados de WoW Forever (usf) a backend/realms/realm-list.json.');
+            }
+        })
+        .catch(err => {
+            console.error('[AVISO] No se pudo actualizar la lista de mercados de WoW Forever:', err?.message ?? err);
+        });
 }
 
 function onAllBound() {

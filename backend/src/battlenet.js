@@ -97,6 +97,20 @@ module.exports = function () {
     const HOUSE_HORDE = 6;
     const HOUSE_NEUTRAL = 7;
 
+    const FOREVER_HOUSE_BY_ID = new Map();
+    for (const ruleset of Constants.FOREVER_RULESETS) {
+        for (const house of ruleset.houses) {
+            FOREVER_HOUSE_BY_ID.set(house.houseId, {
+                rulesetId: ruleset.rulesetId,
+                rulesetSlug: ruleset.slug,
+                rulesetName: ruleset.name,
+                upcoming: ruleset.upcoming,
+                houseId: house.houseId,
+                faction: house.faction,
+            });
+        }
+    }
+
     // ********************* //
     // ***** VARIABLES ***** //
     // ********************* //
@@ -254,20 +268,73 @@ module.exports = function () {
     this.hasFactionHouses = region => self.getFactionMasks(region).length > 1;
 
     /**
-     * Processes a realm ID to pull out the faction name and house ID. The realm is assumed to be in a faction-houses
-     * region.
+     * Returns true when the region belongs to WoW Forever.
+     *
+     * @param {string} region
+     * @return {boolean}
+     */
+    this.isForeverRegion = region => {
+        try {
+            return self.getProduct(region) === Constants.PRODUCT_FOREVER;
+        } catch {
+            return false;
+        }
+    };
+
+    /**
+     * Encodes a Blizzard Forever auction house ID (110..125) into a collision-free uint16 ID.
+     *
+     * @param {number} houseId
+     * @return {number}
+     */
+    this.encodeForeverHouseId = houseId => Constants.FOREVER_ID_BASE + houseId;
+
+    /**
+     * Decodes a synthetic Forever connected realm ID back to its Blizzard ruleset + house metadata.
+     *
+     * @param {number} connectedId
+     * @return {{rulesetId: number, rulesetSlug: string, rulesetName: string, upcoming: boolean, houseId: number, faction: string}|null}
+     */
+    this.decodeForeverHouseId = connectedId => {
+        if (typeof connectedId !== 'number' || connectedId < Constants.FOREVER_ID_BASE) {
+            return null;
+        }
+        const houseId = connectedId - Constants.FOREVER_ID_BASE;
+
+        return FOREVER_HOUSE_BY_ID.get(houseId) || null;
+    };
+
+    /**
+     * Processes a realm ID to pull out the faction name and house ID.
      *
      * @param {string} region
      * @param {number} realm
-     * @return {{realm: number, faction: string|undefined, house: number|undefined}}
+     * @return {{realm: number, faction: string|undefined, house: number|undefined, rulesetId?: number, rulesetSlug?: string, rulesetName?: string, upcoming?: boolean}}
      */
-    this.stripFactionMask = (region, realm) => self.getFactionMasks(region)
-        .filter(mask => (realm & ~Constants.REALM_ID_MASK) === mask.mask)
-        .map(mask => ({
-            realm: realm & Constants.REALM_ID_MASK,
-            faction: mask.key,
-            house: mask.house,
-        }))[0] ?? {realm};
+    this.stripFactionMask = (region, realm) => {
+        if (self.isForeverRegion(region)) {
+            const info = self.decodeForeverHouseId(realm);
+            if (info) {
+                return {
+                    realm: info.rulesetId,
+                    faction: info.faction,
+                    house: info.houseId,
+                    rulesetId: info.rulesetId,
+                    rulesetSlug: info.rulesetSlug,
+                    rulesetName: info.rulesetName,
+                    upcoming: info.upcoming,
+                };
+            }
+        }
+
+        return self.getFactionMasks(region)
+            .filter(mask => (realm & ~Constants.REALM_ID_MASK) === mask.mask)
+            .map(mask => ({
+                realm: realm & Constants.REALM_ID_MASK,
+                faction: mask.key,
+                house: mask.house,
+            }))[0] ?? {realm};
+    };
 
     // ------- //
     // PRIVATE //
@@ -356,8 +423,8 @@ module.exports = function () {
         switch (self.getProduct(region)) {
             case Constants.PRODUCT_MAINLINE:
                 return region;
-            //case Constants.PRODUCT_FOREVER:
-            //    return 'classicann-' + region.substring(0, 2); // TODO: using classic anniversary for now
+            case Constants.PRODUCT_FOREVER:
+                return 'forever-' + region.substring(0, 2);
         }
 
         throw `Unsupported region: [${region}]`;

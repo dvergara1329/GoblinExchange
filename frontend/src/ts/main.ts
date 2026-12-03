@@ -11,6 +11,7 @@ import {init as LocalesInit} from "./Locales";
 import Realms from "./Realms";
 import {init as ScanInit} from "./Scan";
 import Search from "./Search";
+import * as Types from "./Types";
 import UndermineMigration from "./UndermineMigration";
 
 async function init() {
@@ -150,6 +151,24 @@ async function init() {
 
     Search.init();
     ScanInit();
+    Realms.registerProductCallback(product => {
+        Detail.hide();
+        Search.hide();
+        Auctions.invalidateCaches();
+        if (location.hash) {
+            const hashRealm = Realms.getRealmByHash(location.hash.replace(/^#/, '').split('/')[0]);
+            if (hashRealm && hashRealm.product !== product) {
+                history.replaceState(null, '', location.pathname + location.search);
+            }
+        }
+        const expansionSelect = qs('.main .search-bar .filter select.expansion') as HTMLSelectElement | null;
+        if (expansionSelect && product === Types.Product.Forever) {
+            expansionSelect.selectedIndex = 0;
+        }
+        if (welcome) {
+            welcome.style.display = '';
+        }
+    });
     if (!(await Hash.init()) && Realms.getCurrentRealm()) {
         // Preload realm and region state if we can (a realm that was never scanned has none).
         Auctions.getRealmState().catch(() => undefined);

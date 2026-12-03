@@ -528,10 +528,15 @@ function hasNoAuctionData(itemState: Types.ItemState): boolean {
 }
 
 function buildNoDataNotice(item: Types.Item, itemState: Types.ItemState, className: string): HTMLDivElement {
-    const isCommodity = (item.stack ?? 1) > 1;
-    const msg = isCommodity
-        ? 'Sin datos. Haz un nuevo escaneo con "Incluir commodities" habilitado en Scan (este item es un commodity).'
-        : `Sin datos en ${itemState.realm.name}. Haz un nuevo escaneo en Scan para ver precios y disponibilidad.`;
+    const isCommodity = Auctions.isRegionalCommodity(item, itemState.realm.region);
+    let msg: string;
+    if (itemState.realm.upcoming) {
+        msg = `Sin datos: ${itemState.realm.name} aún no ha salido y no tiene subastas publicadas.`;
+    } else if (isCommodity) {
+        msg = 'Sin datos. Haz un nuevo escaneo con "Incluir commodities" habilitado en Scan (este item es un commodity).';
+    } else {
+        msg = `Sin datos en ${itemState.realm.name}. Haz un nuevo escaneo en Scan para ver precios y disponibilidad.`;
+    }
     const box = ce('div', {className}, ct(msg + ' '));
     const btn = ce('button', {type: 'button', className: 'scan-open-inline'}, ct('Abrir Scan'));
     btn.addEventListener('click', event => {
@@ -753,8 +758,9 @@ async function populateDetails(item: Types.Item, itemState: Types.ItemState) {
     ) : 0;
     const realmName = itemState.realm.name;
     const regionName = Realms.getRegionName(itemState.realm.region);
+    const isRegionalCommodity = Auctions.isRegionalCommodity(item, itemState.realm.region);
 
-    const houseName = (item.stack ?? 0) > 1 ? `${regionName} realms` : realmName;
+    const houseName = isRegionalCommodity ? `${regionName} realms` : realmName;
 
     // Name panel
     let itemName;
@@ -866,7 +872,7 @@ async function populateDetails(item: Types.Item, itemState: Types.ItemState) {
         const table = ce('table');
         statsPanel.appendChild(table);
 
-        if ((item.stack ?? 0) > 1) {
+        if (isRegionalCommodity) {
             table.classList.add('hidden-region-details');
         }
 
@@ -1646,7 +1652,7 @@ async function populateDetails(item: Types.Item, itemState: Types.ItemState) {
 
     updateDeltaTimestamps();
 
-    if ((item.stack ?? 0) > 1) {
+    if (isRegionalCommodity) {
         makeSectionControls(sectionParent);
 
         return;
@@ -1679,6 +1685,9 @@ async function populateDetails(item: Types.Item, itemState: Types.ItemState) {
 
         // Create the list container header. ("Include Connected Realms")
         const otherRealmsContainer = ce('div', {className: 'check-container'});
+        if (itemState.realm.product === Types.Product.Forever) {
+            otherRealmsContainer.style.display = 'none';
+        }
         topContainer.appendChild(otherRealmsContainer);
         const otherRealmsLabel = ce('label', {}, ct('Include Connected Realms'));
         otherRealmsContainer.appendChild(otherRealmsLabel);
@@ -1952,7 +1961,8 @@ async function populateDetails(item: Types.Item, itemState: Types.ItemState) {
         if (lowestAvailablePrice) {
             regionElements.current.appendChild(priceElement(lowestAvailablePrice));
         }
-        if (prices.length >= 5) {
+        const minPricesForStats = itemState.realm.product === Types.Product.Forever ? 2 : 5;
+        if (prices.length >= minPricesForStats) {
             prices.sort((a, b) => a - b);
             let statistics = getStatistics(prices);
             regionElements.median.appendChild(priceElement(statistics.median));

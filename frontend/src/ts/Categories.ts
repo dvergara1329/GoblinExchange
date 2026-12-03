@@ -501,8 +501,15 @@ async function getCategories(): Promise<Category[]> {
 
     const locale = getCurrentLocale();
     const product = Realms.getCurrentProduct();
-    const response = await Progress.fetch(`json/${product}/categories.${locale}.json`, {mode: 'same-origin'});
+    let response = await Progress.fetch(`json/${product}/categories.${locale}.json`, {mode: 'same-origin'});
+    if (!response.ok && product === Types.Product.Forever && locale !== 'enus') {
+        response = await Progress.fetch(`json/${product}/categories.enus.json`, {mode: 'same-origin'});
+    }
     if (!response.ok) {
+        if (product === Types.Product.Forever) {
+            my.categories = [];
+            return my.categories;
+        }
         throw 'Cannot get list of categories!';
     }
 

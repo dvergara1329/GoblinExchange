@@ -74,6 +74,20 @@ const my: ModuleVars = {
  */
 const Auctions = {
     /**
+     * Returns whether the given region uses a separate region-wide commodity realm (Retail) vs per-house commodities (Forever).
+     */
+    hasRegionalCommodities(region: Types.Region): boolean {
+        return COMMODITY_REALMS.hasOwnProperty(region);
+    },
+
+    /**
+     * Returns whether the given item is traded on a region-wide commodity realm for the given region.
+     */
+    isRegionalCommodity(item: {stack?: number}, region: Types.Region): boolean {
+        return (item.stack ?? 1) > 1 && Auctions.hasRegionalCommodities(region);
+    },
+
+    /**
      * Forces the next state requests to re-check the server, e.g. after a scan wrote new data.
      */
     invalidateCaches() {
@@ -151,7 +165,7 @@ const Auctions = {
             throw 'Could not get current realm!';
         }
 
-        if ((item.stack ?? 1) > 1) {
+        if (Auctions.isRegionalCommodity(item, realm.region)) {
             realm = getCommodityRealm(realm.region) ?? realm;
         }
 
@@ -278,7 +292,7 @@ const Auctions = {
         let regionRealmCount = 0;
         if (arbitrage) {
             // Arbitrage percentages are relative to the realms that were actually scanned, not every realm in the region.
-            const scannedCount = (await ScanState.getStatus().catch(() => undefined))?.coverage.scanned;
+            const scannedCount = (await ScanState.getStatus(realm.region).catch(() => undefined))?.coverage.scanned;
             regionRealmCount = scannedCount || Realms.getRegionConnectedRealms(realm.region).length;
         }
 
@@ -291,7 +305,7 @@ const Auctions = {
 
         items.forEach(function (item) {
             const keyString = stringifyKeyParts(item.id, item.bonusLevel, item.bonusSuffix);
-            const isCommodity = (item.stack ?? 1) > 1;
+            const isCommodity = Auctions.isRegionalCommodity(item, realm!.region);
 
             let pricedItem: Types.PricedItem = {
                 ...item,
@@ -430,6 +444,9 @@ async function getBonusMaps(realm: Types.Realm): Promise<{stats: Record<number, 
     const load = async (file: string): Promise<Record<number, number[]>> => {
         const response = await Progress.fetch(`json/${realm.product}/${file}.json`, {mode: 'same-origin'});
         if (!response.ok) {
+            if (realm.product === Types.Product.Forever) {
+                return {};
+            }
             throw `Cannot get bonus map: ${file}`;
         }
         return await response.json();

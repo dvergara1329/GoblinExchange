@@ -2,7 +2,7 @@
 
 > Este proyecto es una copia derivada de Shatari (Erorus) para uso personal y local, no oficial. No esta afiliado a Erorus, Undermine Exchange, Blizzard Entertainment ni Battle.net. No esta pensado para distribucion publica ni uso comercial. Las funciones de pago de Undermine Exchange (Patreon) quedan habilitadas solo en esta copia local. Si usas el sitio original, apoya a su autor.
 
-Version local simplificada de Undermine Exchange (`shatari` + `shatari-front` + `shatari-data`) para escanear bajo demanda las casas de subastas de **Americas (US)** y buscar items o mascotas en todos los reinos a la vez con **Arbitrage Mode** y las funciones de pago habilitadas en esta copia local.
+Version local simplificada de Undermine Exchange (`shatari` + `shatari-front` + `shatari-data`) para escanear bajo demanda las casas de subastas de **Americas (US)** tanto en **World of Warcraft Retail (Midnight)** como en **WoW Forever (Classic Era / `usf`)**, buscar items o mascotas en todos los reinos/mercados a la vez con **Arbitrage Mode** y las funciones de pago habilitadas en esta copia local.
 
 El servidor y el escaner usan solo **Node.js** (sin Docker ni nginx). El frontend ya viene compilado en `frontend/dist/`. Los **datos estaticos del juego** (items, mascotas, bonuses, categorias y traducciones, derivados de los archivos DB2 de Blizzard) **no se incluyen en este repositorio: se generan localmente** en tu PC con `shatari-data` (seccion 3, se hace una vez por parche de WoW). La fuente de interfaz de Blizzard **Friz Quadrata** (`frizqt__.ttf`) tampoco se incluye; el texto usa una fuente del sistema.
 
@@ -69,11 +69,14 @@ sudo apt install -y php-cli php-gmp php-mbstring php-curl unzip git composer
 
    Los resultados quedan en `shatari-data/out/mainline/`.
 
-4. Desde la carpeta de GoblinExchange (en Windows, `cmd`), copia los resultados a su lugar (`backend\game\mainline\` y `frontend\json\mainline\`). Si generaste los datos en WSL, la ruta de Windows es `\\wsl$\Ubuntu\home\<usuario>\shatari-data\out\mainline`:
+4. Desde la carpeta de GoblinExchange (en Windows, `cmd`), copia los resultados a su lugar (`backend\game\mainline\` y `frontend\json\mainline\`; y si tambien generaste WoW Forever, `backend\game\forever\` y `frontend\json\forever\`). Si generaste los datos en WSL, la ruta de Windows es `\\wsl$\Ubuntu\home\<usuario>\shatari-data\out\mainline`:
 
    ```
    node tools\copy-generated-data.js <ruta a shatari-data>\out\mainline
+   node tools\copy-generated-data.js <ruta a shatari-data>\out\forever
    ```
+
+   Tambien puedes pasar directamente la carpeta padre `out` para copiar ambos clientes si estan presentes (`node tools\copy-generated-data.js <ruta a shatari-data>\out`). Si solo tienes los datos de Retail, la app arranca normalmente y avisa si faltan los de WoW Forever.
 
 Repite los pasos 2 a 4 cuando salga un parche con items o mascotas nuevas.
 
@@ -88,6 +91,17 @@ Repite los pasos 2 a 4 cuando salga un parche con items o mascotas nuevas.
    - Instalara las 3 dependencias del backend (`axios`, `dateformat`, `node-gzip`).
    - Descargara la lista de todos los reinos conectados de **US**.
 3. Se abrira tu navegador en **http://localhost:3000**. **No se escanea nada por si solo**: la pagina muestra los datos que ya existan (al principio, ninguno).
+
+### Selector de cliente: Retail vs WoW Forever
+
+Arriba a la izquierda hay dos selectores:
+
+1. **Cliente de WoW**: permite alternar entre **Retail** (`us`) y **WoW Forever** (`usf`) sin mezclar datos, favoritos ni historial de escaneo.
+2. **Reino / Mercado**:
+   - En **Retail**, muestra los reinos de US.
+   - En **WoW Forever**, muestra las 15 casas de subastas de Americas agrupadas por **ruleset y faccion**: `PvE`, `PvP`, `Roleplay`, `Roleplay PvP` y `Hardcore (aun sin salir)` — cada una con `Alianza`, `Horda` y `Blackwater (Neutral)`.
+   - **Hardcore** es seleccionable en la lista (muestra "Sin datos" mientras Blizzard no abra el ruleset), se omite por defecto al pulsar **Escanear todos**, y queda listo para funcionar automaticamente en cuanto Blizzard lo publique.
+   - En **WoW Forever**, las **commodities de cada casa** (`/data/wow/ruleset/{id}/auctions/{houseId}/commodities`) se descargan automaticamente junto a las subastas normales y participan en busqueda, comparacion entre casas, ofertas y **Arbitrage Mode** (que compara todas las casas y rulesets escaneados de Forever). Los filtros y categorias exclusivos de Retail (Era, Vivienda, Profesion, Mascotas de duelo enjauladas, Gemas, Glifos, Mejoras de objeto, WoW Token y la casilla regional de commodities) se ocultan automaticamente, y se soportan **Proyectiles (6)** y **Carcajes (11)**.
 
 ### Escanear bajo demanda (boton "Scan")
 
@@ -163,11 +177,12 @@ check-item.bat Tichondrius "Venthyr Anima Bottle"
 check-item.bat --realm illidan --pet-species 42 --region us
 check-item.bat --realm 11 --item 245678 --region us
 check-item.bat --commodity --item 210781 --region us
+check-item.bat --product forever --realm pve-a --item "Copper Ore"
 ```
 
-Tambien puedes ejecutarlo directamente con `node tools/check-item.js --help`. Detecta automaticamente si el item es apilable (commodity region-wide en `/data/wow/auctions/commodities`) o de reino conectado (`/data/wow/connected-realm/{id}/auctions`), y compara contra `backend/data/<reino>/state.bin` (y `backend/data/32512/state.bin` para commodities US).
+Tambien puedes ejecutarlo directamente con `node tools/check-item.js --help`. En Retail detecta automaticamente si el item es apilable (commodity region-wide en `/data/wow/auctions/commodities`) o de reino conectado (`/data/wow/connected-realm/{id}/auctions`), y compara contra `backend/data/<reino>/state.bin` (y `backend/data/32512/state.bin` para commodities US). En WoW Forever (`--product forever` o `--region usf`) consulta `/data/wow/ruleset/{id}/auctions/{houseId}` y `/commodities` usando `namespace=dynamic-forever-us` y compara contra `backend/data/<36864+houseId>/state.bin`.
 - `docs/plan.md`: plan tecnico del proyecto.
-- `backend/`: (`backend/game/` se genera localmente) logica de escaneo para region `us`. `node backend\src\main.js scan --realms all|id1,id2 [--commodities] [--history] [--clean] [--categories pets,tradegoods] [--concurrency N]` hace una pasada y termina (es lo que usa el boton Scan; `POST /api/scan` acepta igualmente `categories: 'all' | string[]` y `clean: boolean`, y `POST /api/scan/clear` borra datos guardados validando rutas dentro de `backend/data`). Sin `--history` corre en **modo rapido** (solo estado actual, sin escribir archivos por item). `--categories` acepta slugs (`pets`, `armor`, `weapons`, `housing`, `tradegoods`, `consumables`, `gems`, `recipes`, `containers`, `enhancements`, `profession`, `glyphs`, `quest`, `miscellaneous`, o `all`) o IDs numericos de clase de WoW. `--concurrency` vale de 1 a 12 (por defecto `min(6, max(1, os.cpus().length - 1))`). Sin argumentos `main.js` sigue siendo el escaner continuo original (ya no lo usa `start.bat`). Crea `backend/realms/`, `backend/data/` y `backend/scan-history.json`.
+- `backend/`: (`backend/game/` se genera localmente) logica de escaneo para regiones `us` (Retail) y `usf` (WoW Forever). `node backend\src\main.js scan --region us|usf --realms all|id1,id2 [--commodities] [--history] [--clean] [--categories pets,tradegoods] [--concurrency N]` hace una pasada y termina (es lo que usa el boton Scan; `POST /api/scan` y `POST /api/scan/clear` aceptan `region: 'us' | 'usf'`, manteniendo `region-us.bin`/`deals-us.bin` y `region-usf.bin`/`deals-usf.bin` completamente aislados). Sin `--history` corre en **modo rapido** (solo estado actual, sin escribir archivos por item). `--categories` acepta slugs (`pets`, `armor`, `weapons`, `housing`, `tradegoods`, `consumables`, `gems`, `recipes`, `containers`, `projectile`, `quiver`, `enhancements`, `profession`, `glyphs`, `quest`, `miscellaneous`, o `all`) o IDs numericos de clase de WoW. `--concurrency` vale de 1 a 12 (por defecto `min(6, max(1, os.cpus().length - 1))`). Sin argumentos `main.js` sigue siendo el escaner continuo original (ya no lo usa `start.bat`). Crea `backend/realms/`, `backend/data/` y `backend/scan-history.json`.
 
 ## 7. Notas
 

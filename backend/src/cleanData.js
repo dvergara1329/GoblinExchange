@@ -165,18 +165,32 @@ async function removeDirBatched(rootDir, onBatch) {
     return {filesRemoved, bytesFreed};
 }
 
+function belongsToRegion(id, region, regionRealmSet) {
+    if (regionRealmSet) {
+        return regionRealmSet.has(id);
+    }
+    if (region === 'usf' || region === 'euf' || region === 'twf' || region === 'krf') {
+        return id >= Constants.FOREVER_ID_BASE;
+    }
+
+    return id < Constants.FOREVER_ID_BASE;
+}
+
 /**
  * Safely deletes saved auction data (state.bin, per-item .bin files, auctionsMap.json) for the
  * requested realm IDs strictly within backend/data, updates scan-history.json and global/state.bin,
- * and resets region/deals files to empty when no realms remain on disk.
+ * and resets that region's region/deals files to empty when no realms of that region remain on disk.
  *
  * @param {number[]} realmIds
- * @param {{region?: string, onProgress?: (info: object) => void}} [options]
- * @returns {Promise<{removedIds: number[], remainingRealmIds: number[], filesRemoved: number, bytesFreed: number, durationMs: number}>}
+ * @param {{region?: string, regionRealmIds?: number[], onProgress?: (info: object) => void}} [options]
+ * @returns {Promise<{removedIds: number[], remainingRealmIds: number[], remainingRegionRealmIds: number[], filesRemoved: number, bytesFreed: number, durationMs: number}>}
  */
 async function cleanRealmData(realmIds, options = {}) {
     const startedAt = Date.now();
     const region = options.region || 'us';
+    const regionRealmSet = Array.isArray(options.regionRealmIds) && options.regionRealmIds.length
+        ? new Set(options.regionRealmIds.map(id => Number(id)))
+        : null;
     const onProgress = typeof options.onProgress === 'function' ? options.onProgress : null;
     const uniqueIds = [...new Set((realmIds || []).map(id => Number(id)))];
     const validatedTargets = uniqueIds.map(id => ({id, dir: resolveSafeRealmDir(id)}));
@@ -247,8 +261,9 @@ async function cleanRealmData(realmIds, options = {}) {
 
     const cleanedSet = new Set(uniqueIds);
 
-    // Update scan-history.json so deleted realms no longer appear as scanned.
+    // Update scan-history.json so deleted realms no longer appear as scanned (isolated per region).
     const history = await readScanHistory();
+    history.byRegion ??= {};
     let historyChanged = false;
     for (const id of cleanedSet) {
         if (Object.prototype.hasOwnProperty.call(history.realms, id)) {
@@ -256,18 +271,30 @@ async function cleanRealmData(realmIds, options = {}) {
             historyChanged = true;
         }
     }
-    const remainingHistoryEntries = Object.values(history.realms);
-    if (remainingHistoryEntries.length === 0) {
-        if (history.lastScanAt !== undefined || history.lastCategories !== undefined || history.dealsAt !== undefined) {
+
+    const remainingRegionHistory = Object.entries(history.realms)
+        .filter(([idStr]) => belongsToRegion(Number(idStr), region, regionRealmSet))
+        .map(([, rec]) => rec);
+
+    if (remainingRegionHistory.length === 0) {
+        if (history.byRegion[region]) {
+            delete history.byRegion[region];
+            historyChanged = true;
+        }
+        if (region === 'us' && (history.lastScanAt !== undefined || history.lastCategories !== undefined || history.dealsAt !== undefined)) {
             delete history.lastScanAt;
             delete history.lastCategories;
             delete history.dealsAt;
             historyChanged = true;
         }
     } else if (historyChanged) {
-        const newestAt = remainingHistoryEntries.reduce((max, rec) => Math.max(max, rec?.at || 0), 0);
-        if (newestAt > 0) {
-            history.lastScanAt = newestAt;
+        const newestRegionAt = remainingRegionHistory.reduce((max, rec) => Math.max(max, rec?.at || 0), 0);
+        if (newestRegionAt > 0) {
+            history.byRegion[region] ??= {};
+            history.byRegion[region].lastScanAt = newestRegionAt;
+            if (region === 'us') {
+                history.lastScanAt = newestRegionAt;
+            }
         }
     }
     if (historyChanged || fs.existsSync(SCAN_HISTORY_PATH)) {
@@ -299,7 +326,8 @@ async function cleanRealmData(realmIds, options = {}) {
     }
 
     const remainingRealmIds = await listExistingRealmDirs();
-    if (remainingRealmIds.length === 0) {
+    const remainingRegionRealmIds = remainingRealmIds.filter(id => belongsToRegion(id, region, regionRealmSet));
+    if (remainingRegionRealmIds.length === 0) {
         await Promise.all([
             RegionState.put(region, {items: {}, arbitrage: {}}),
             DealState.put(region, {items: {}}),
@@ -309,6 +337,7 @@ async function cleanRealmData(realmIds, options = {}) {
     return {
         removedIds,
         remainingRealmIds,
+        remainingRegionRealmIds,
         filesRemoved,
         bytesFreed,
         durationMs: Date.now() - startedAt,

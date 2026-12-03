@@ -13,7 +13,6 @@ import ScanState, {ClearProgress, FINISHED_PHASES, ScanCoverage, ScanProgress, S
 import Search from "./Search";
 import * as Types from "./Types";
 
-const REGION: Types.Region = 'us';
 const COMMODITY_REALM_ID = 0x7F00;
 const THREAD_OPTIONS = [1, 2, 3, 4, 5, 6, 8, 12];
 const DEFAULT_THREADS = 6;
@@ -24,7 +23,8 @@ const POLL_IDLE_AUTO = 15 * MS_SEC;
 const POLL_ERROR_RETRY = 10 * MS_SEC;
 const ELAPSED_TICK_MS = 1000;
 const ETA_EMA_ALPHA = 0.28;
-const STORAGE_KEY_CATEGORIES = 'scan-categories';
+const STORAGE_KEY_CATEGORIES_MAINLINE = 'scan-categories';
+const STORAGE_KEY_CATEGORIES_FOREVER = 'scan-categories-forever';
 
 type ScanCategoryDef = {
     classId: number;
@@ -32,7 +32,7 @@ type ScanCategoryDef = {
     name: string;
 };
 
-const FALLBACK_CATEGORIES: ScanCategoryDef[] = [
+const FALLBACK_CATEGORIES_MAINLINE: ScanCategoryDef[] = [
     {classId: 17, slug: 'pets', name: 'Mascotas de duelo'},
     {classId: 4, slug: 'armor', name: 'Armadura'},
     {classId: 2, slug: 'weapons', name: 'Armas'},
@@ -49,12 +49,47 @@ const FALLBACK_CATEGORIES: ScanCategoryDef[] = [
     {classId: 15, slug: 'miscellaneous', name: 'Miscelanea'},
 ];
 
+const FALLBACK_CATEGORIES_FOREVER: ScanCategoryDef[] = [
+    {classId: 2, slug: 'weapons', name: 'Armas'},
+    {classId: 4, slug: 'armor', name: 'Armadura'},
+    {classId: 1, slug: 'containers', name: 'Contenedores'},
+    {classId: 11, slug: 'quiver', name: 'Carcajes'},
+    {classId: 6, slug: 'projectile', name: 'Proyectiles'},
+    {classId: 0, slug: 'consumables', name: 'Consumibles'},
+    {classId: 7, slug: 'tradegoods', name: 'Objetos comerciables'},
+    {classId: 9, slug: 'recipes', name: 'Recetas'},
+    {classId: 12, slug: 'quest', name: 'Mision'},
+    {classId: 15, slug: 'miscellaneous', name: 'Miscelanea'},
+];
+
 const SLUG_BY_CLASS: Record<number, string> = {};
 const FALLBACK_NAME_BY_SLUG: Record<string, string> = {};
-FALLBACK_CATEGORIES.forEach(cat => {
+[...FALLBACK_CATEGORIES_MAINLINE, ...FALLBACK_CATEGORIES_FOREVER].forEach(cat => {
     SLUG_BY_CLASS[cat.classId] = cat.slug;
-    FALLBACK_NAME_BY_SLUG[cat.slug] = cat.name;
+    if (!FALLBACK_NAME_BY_SLUG[cat.slug]) {
+        FALLBACK_NAME_BY_SLUG[cat.slug] = cat.name;
+    }
 });
+
+function activeProduct(): Types.Product {
+    return Realms.getCurrentProduct();
+}
+
+function isForever(): boolean {
+    return activeProduct() === Types.Product.Forever;
+}
+
+function activeRegion(): Types.Region {
+    return isForever() ? 'usf' : 'us';
+}
+
+function hasRegionalCommodities(): boolean {
+    return Auctions.hasRegionalCommodities(activeRegion());
+}
+
+function categoryStorageKey(): string {
+    return isForever() ? STORAGE_KEY_CATEGORIES_FOREVER : STORAGE_KEY_CATEGORIES_MAINLINE;
+}
 
 function classIdToSlug(classId: number): string {
     return SLUG_BY_CLASS[classId] ?? String(classId);
@@ -63,7 +98,7 @@ function classIdToSlug(classId: number): string {
 function getAvailableCategories(): ScanCategoryDef[] {
     const live = Categories.getTopLevelCategories();
     if (!live.length) {
-        return FALLBACK_CATEGORIES;
+        return isForever() ? FALLBACK_CATEGORIES_FOREVER : FALLBACK_CATEGORIES_MAINLINE;
     }
 
     return live.map(cat => ({
@@ -76,10 +111,21 @@ function getAvailableCategories(): ScanCategoryDef[] {
 type Mode = 'all'|'current'|'unscanned'|'stale'|'manual';
 
 const MODES: {mode: Mode, label: () => string}[] = [
-    {mode: 'all', label: () => `Todos los reinos (${connectedRealms().length})`},
+    {mode: 'all', label: () => {
+        if (isForever()) {
+            const active = activeConnectedRealms().length;
+            const total = connectedRealms().length;
+            return total > active
+                ? `Todos los mercados activos (${active}; omite Hardcore)`
+                : `Todos los mercados (${total})`;
+        }
+        return `Todos los reinos (${connectedRealms().length})`;
+    }},
     {mode: 'current', label: () => {
         const realm = Realms.getCurrentRealm();
-
+        if (isForever()) {
+            return realm ? `Solo mi mercado actual (${realm.name})` : 'Solo mi mercado actual (elige un mercado arriba)';
+        }
         return realm ? `Solo mi reino actual (${realm.name})` : 'Solo mi reino actual (elige un reino arriba a la izquierda)';
     }},
     {mode: 'unscanned', label: () => 'Solo los que nunca se han escaneado'},
@@ -119,6 +165,7 @@ type ModuleVars = {
     error: string;
     rows: Map<number, {row: HTMLElement, checkbox: HTMLInputElement, time: HTMLElement, search: string}>;
     refs: {
+        title: HTMLElement,
         lastRun: HTMLElement,
         modeLabels: Map<Mode, HTMLElement>,
         manualBox: HTMLElement,
@@ -126,6 +173,10 @@ type ModuleVars = {
         categoryList: HTMLElement,
         categoriesHint: HTMLElement,
         lastCategoriesText: HTMLElement,
+        catOnlyPets: HTMLElement,
+        commoditiesLabel: HTMLElement,
+        foreverCommoditiesNote: HTMLElement,
+        missingDataNotice: HTMLElement,
         clean: HTMLInputElement,
         cleanWarning: HTMLElement,
         summary: HTMLElement,
@@ -143,7 +194,9 @@ type ModuleVars = {
         history: HTMLInputElement,
         commodities: HTMLInputElement,
         filter: HTMLInputElement,
+        selectCurrent: HTMLElement,
         threads: HTMLSelectElement,
+        note: HTMLElement,
     }|undefined;
 };
 
@@ -181,7 +234,16 @@ const my: ModuleVars = {
     refs: undefined,
 };
 
-const connectedRealms = () => Realms.getRegionConnectedRealms(REGION);
+const connectedRealms = () => Realms.getRegionConnectedRealms(activeRegion());
+const activeConnectedRealms = () => connectedRealms().filter(cr => !cr.canonical.upcoming);
+
+function unitSingular(): string {
+    return isForever() ? 'mercado' : 'reino';
+}
+
+function unitPlural(): string {
+    return isForever() ? 'mercados' : 'reinos';
+}
 
 function formatBytes(bytes: number): string {
     const safe = Math.max(0, Number.isFinite(bytes) ? bytes : 0);
@@ -232,9 +294,17 @@ function realmLabelById(id: number|null|undefined): string {
     if (id === COMMODITY_REALM_ID) {
         return 'Commodities (US)';
     }
+    const realm = Realms.getRealm(id);
+    if (realm) {
+        const cr = Realms.getConnectedRealm(realm);
+        if (cr) {
+            return Realms.getConnectedRealmNames(cr).name;
+        }
+        return realm.name;
+    }
     const cr = connectedRealms().find(item => item.id === id);
     if (!cr) {
-        return `reino #${id}`;
+        return `${unitSingular()} #${id}`;
     }
 
     return Realms.getConnectedRealmNames(cr).name;
@@ -309,7 +379,7 @@ function getDisplayedEtaMs(scan: ScanProgress|null|undefined): number|null {
 function loadStoredCategories(available: ScanCategoryDef[]) {
     const validSlugs = new Set(available.map(c => c.slug));
     try {
-        const raw = localStorage.getItem(STORAGE_KEY_CATEGORIES);
+        const raw = localStorage.getItem(categoryStorageKey());
         if (!raw || raw === 'all') {
             my.categoriesAll = true;
             my.selectedCategories = new Set(validSlugs);
@@ -334,7 +404,7 @@ function saveStoredCategories(available: ScanCategoryDef[]) {
     my.categoriesAll = available.length > 0 && available.every(c => my.selectedCategories.has(c.slug));
     try {
         localStorage.setItem(
-            STORAGE_KEY_CATEGORIES,
+            categoryStorageKey(),
             my.categoriesAll ? 'all' : JSON.stringify([...my.selectedCategories])
         );
     } catch (e) {
@@ -373,7 +443,7 @@ function syncCategoryList() {
         return;
     }
     const available = getAvailableCategories();
-    const signature = available.map(c => `${c.slug}:${c.name}`).join('|');
+    const signature = activeProduct() + '|' + available.map(c => `${c.slug}:${c.name}`).join('|');
     if (signature === my.categoriesSignature) {
         return;
     }
@@ -404,6 +474,40 @@ function syncCategoryList() {
         label.appendChild(ce('span', {}, ct(cat.name)));
         refs.categoryList.appendChild(label);
         my.categoryChecks.set(cat.slug, input);
+    });
+}
+
+function rebuildRealmList() {
+    const refs = my.refs;
+    if (!refs) {
+        return;
+    }
+    ee(refs.realmList);
+    my.rows.clear();
+    my.selected.clear();
+
+    connectedRealms().forEach(cr => {
+        const {name: crName, names} = Realms.getConnectedRealmNames(cr);
+        const checkbox = ce('input', {type: 'checkbox'});
+        checkbox.addEventListener('change', () => {
+            if (checkbox.checked) {
+                my.selected.add(cr.id);
+            } else {
+                my.selected.delete(cr.id);
+            }
+            renderPanel();
+        });
+        const time = ce('span', {className: 'scan-realm-time'});
+        const nameEle = ce('span', {className: 'scan-realm-name'}, ct(crName));
+        if (names.length > 1) {
+            nameEle.appendChild(ce('small', {}, ct(' + ' + names.slice(1).join(', '))));
+        }
+        nameEle.title = names.join(', ');
+        const row = ce('label', {className: 'scan-realm'}, checkbox);
+        row.appendChild(nameEle);
+        row.appendChild(time);
+        refs.realmList.appendChild(row);
+        my.rows.set(cr.id, {row, checkbox, time, search: names.join(' ').toLocaleLowerCase()});
     });
 }
 
@@ -456,7 +560,13 @@ function ago(timestamp: number): string {
 }
 
 function coverage(): ScanCoverage|undefined {
-    return my.status?.coverage;
+    const region = activeRegion();
+    return my.status?.coverageByRegion?.[region] ?? (my.status?.region === region ? my.status?.coverage : undefined);
+}
+
+function isProductBackendAvailable(): boolean {
+    const prodInfo = my.status?.products?.[activeProduct()];
+    return prodInfo ? prodInfo.available : true;
 }
 
 function isRunning(): boolean {
@@ -477,6 +587,7 @@ function isBusy(): boolean {
 function targetIds(): number[]|'all' {
     const cov = coverage();
     const all = connectedRealms();
+    const active = activeConnectedRealms();
     switch (my.mode) {
         case 'all':
             return 'all';
@@ -486,9 +597,9 @@ function targetIds(): number[]|'all' {
             return realm ? [realm.connectedId] : [];
         }
         case 'unscanned':
-            return all.filter(cr => !cov?.realms[cr.id]).map(cr => cr.id);
+            return active.filter(cr => !cov?.realms[cr.id]).map(cr => cr.id);
         case 'stale':
-            return all.filter(cr => {
+            return active.filter(cr => {
                 const at = cov?.realms[cr.id]?.at;
 
                 return !at || Date.now() - at > STALE_AFTER;
@@ -501,16 +612,16 @@ function targetIds(): number[]|'all' {
 function targetCount(): number {
     const ids = targetIds();
 
-    return ids === 'all' ? connectedRealms().length : ids.length;
+    return ids === 'all' ? activeConnectedRealms().length : ids.length;
 }
 
 function getClearTarget(): {realms: 'all'|number[]; commodities: boolean; savedRealms: number; hasCommodities: boolean} {
     const cov = coverage();
-    const hasCommSaved = !!cov?.commodities;
+    const hasCommSaved = hasRegionalCommodities() && !!cov?.commodities;
     if (my.mode === 'all') {
         return {
             realms: 'all',
-            commodities: true,
+            commodities: hasRegionalCommodities(),
             savedRealms: cov?.scanned ?? 0,
             hasCommodities: hasCommSaved,
         };
@@ -521,9 +632,9 @@ function getClearTarget(): {realms: 'all'|number[]; commodities: boolean; savedR
 
     return {
         realms: savedIds,
-        commodities: my.commodities && hasCommSaved,
+        commodities: hasRegionalCommodities() && my.commodities && hasCommSaved,
         savedRealms: savedIds.length,
-        hasCommodities: my.commodities && hasCommSaved,
+        hasCommodities: hasRegionalCommodities() && my.commodities && hasCommSaved,
     };
 }
 
@@ -544,16 +655,17 @@ function scanSummaryText(): string {
     if (!cov) {
         return '';
     }
+    const clientTag = isForever() ? '[WoW Forever] ' : '';
     const lastAt = lastGlobalScanAt(cov);
     if (!cov.scanned && !cov.commodities) {
-        return 'Todavia no hay datos: pulsa Scan para escanear reinos.';
+        return `${clientTag}Todavia no hay datos: pulsa Scan para escanear ${unitPlural()}.`;
     }
 
     const lastCats = formatCategoryList(cov.lastCategories);
     const catsSuffix = lastCats && cov.lastCategories !== 'all' ? ` (ultima pasada: ${lastCats})` : '';
     const lastPart = lastAt ? ` Ultimo escaneo: ${formatLocalDateTime(lastAt)} (${ago(lastAt)})` : '';
 
-    return `Datos escaneados: ${cov.scanned} de ${cov.total} reinos.${lastPart}${catsSuffix}.`;
+    return `${clientTag}Datos escaneados: ${cov.scanned} de ${cov.total} ${unitPlural()}.${lastPart}${catsSuffix}.`;
 }
 
 function realmTimeInfo(id: number): {text: string; title: string} {
@@ -575,8 +687,12 @@ function realmTimeInfo(id: number): {text: string; title: string} {
         }
     }
     const rec = coverage()?.realms[id];
+    const realm = Realms.getRealm(id);
     if (!rec?.at) {
-        return {text: 'nunca escaneado', title: 'Este reino aun no tiene datos guardados.'};
+        if (realm?.upcoming) {
+            return {text: 'aún sin salir', title: 'Hardcore aún no tiene subastas publicadas.'};
+        }
+        return {text: 'nunca escaneado', title: `Este ${unitSingular()} aun no tiene datos guardados.`};
     }
     const parts = [`Escaneado: ${formatLocalDateTime(rec.at)}`];
     if (rec.snapshot) {
@@ -598,6 +714,9 @@ function describeActiveScanStage(scan: ScanProgress): {
 } {
     const elapsedMs = Math.max(0, Date.now() - scan.startedAt);
     const elapsedLabel = formatDuration(elapsedMs);
+    const scanIsForever = scan.region === 'usf';
+    const uSing = scanIsForever ? 'mercado' : 'reino';
+    const uPlur = scanIsForever ? 'mercados' : 'reinos';
 
     if (scan.stage === 'cleaning' || (scan.phase === 'starting' && scan.cleanProgress)) {
         const cp = scan.cleanProgress;
@@ -608,7 +727,7 @@ function describeActiveScanStage(scan: ScanProgress): {
             const realmPart = realmName ? ` (${realmName})` : '';
             const stageLine = cp.stage === 'updating-state'
                 ? 'Actualizando estado global antes de escanear...'
-                : `Borrando datos antiguos: reino ${shown} de ${cp.total} (${pct}%)${realmPart}...`;
+                : `Borrando datos antiguos: ${uSing} ${shown} de ${cp.total} (${pct}%)${realmPart}...`;
             const metaLine = `Archivos: ${cp.filesRemoved.toLocaleString()} · Liberado: ${formatBytes(cp.bytesFreed)} · Transcurrido: ${elapsedLabel}`;
 
             return {
@@ -645,7 +764,7 @@ function describeActiveScanStage(scan: ScanProgress): {
 
     if (scan.phase === 'deals' || scan.stage === 'rebuilding') {
         const stageLine = 'Reconstruyendo region y ofertas (deals)...';
-        const metaLine = `Reinos procesados: ${scan.done}/${scan.total} · Transcurrido: ${elapsedLabel}`;
+        const metaLine = `${scanIsForever ? 'Mercados' : 'Reinos'} procesados: ${scan.done}/${scan.total} · Transcurrido: ${elapsedLabel}`;
 
         return {
             pct: 100,
@@ -678,7 +797,7 @@ function describeActiveScanStage(scan: ScanProgress): {
         activityParts.push(`procesando ${processing.slice(0, 2).join(', ')}${extra}`);
     }
 
-    let stageLine = `Escaneando: ${scan.done} de ${scan.total} reinos (${pct}%)`;
+    let stageLine = `Escaneando: ${scan.done} de ${scan.total} ${uPlur} (${pct}%)`;
     if (scan.cancelled) {
         stageLine += ' — cancelando, terminando en curso...';
     } else if (activityParts.length) {
@@ -720,6 +839,7 @@ function describeActiveClear(clear: ClearProgress): {
     const elapsedMs = Math.max(0, Date.now() - clear.startedAt);
     const elapsedLabel = formatDuration(elapsedMs);
     const freedLabel = formatBytes(clear.bytesFreed);
+    const uSing = clear.region === 'usf' ? 'mercado' : 'reino';
 
     if (clear.stage === 'rebuilding-deals' || clear.phase === 'rebuilding') {
         const stageLine = 'Reconstruyendo region y ofertas (deals)...';
@@ -752,7 +872,7 @@ function describeActiveClear(clear: ClearProgress): {
         const shown = Math.min(clear.total, clear.done + (clear.done < clear.total ? 1 : 0));
         const realmName = realmLabelById(clear.currentId);
         const realmPart = realmName ? ` (${realmName})` : '';
-        const stageLine = `Borrando datos: reino ${shown} de ${clear.total} (${pct}%)${realmPart}...`;
+        const stageLine = `Borrando datos: ${uSing} ${shown} de ${clear.total} (${pct}%)${realmPart}...`;
         const metaLine = `Archivos eliminados: ${clear.filesRemoved.toLocaleString()} · Liberado: ${freedLabel} · Transcurrido: ${elapsedLabel}`;
 
         return {
@@ -760,7 +880,7 @@ function describeActiveClear(clear: ClearProgress): {
             indeterminate: false,
             stageLine,
             metaLine,
-            stripLine: `Borrando datos: reino ${shown} de ${clear.total} (${pct}%) · ${freedLabel} liberados. `,
+            stripLine: `Borrando datos: ${uSing} ${shown} de ${clear.total} (${pct}%) · ${freedLabel} liberados. `,
         };
     }
 
@@ -780,7 +900,8 @@ function formatClearFinishedMessage(clear: ClearProgress): string {
         return `No habia archivos guardados que borrar (estado actualizado en ${durLabel}).`;
     }
     const count = clear.removedIds.length;
-    const noun = count === 1 ? 'reino' : 'reinos';
+    const isF = clear.region === 'usf';
+    const noun = count === 1 ? (isF ? 'mercado' : 'reino') : (isF ? 'mercados' : 'reinos');
     const freed = formatBytes(clear.bytesFreed);
 
     return `Datos borrados: ${count} ${noun}, ${freed} liberados, en ${durLabel}.`;
@@ -813,7 +934,11 @@ function renderStrip() {
         delete strip.dataset.running;
     }
     strip.appendChild(ct(scanSummaryText() + ' '));
-    strip.appendChild(ce('b', {}, ct('El Arbitrage Mode solo compara los reinos ya escaneados.')));
+    strip.appendChild(ce('b', {}, ct(
+        isForever()
+            ? 'El Arbitrage Mode compara todos los mercados/rulesets ya escaneados de WoW Forever.'
+            : 'El Arbitrage Mode solo compara los reinos ya escaneados.'
+    )));
 }
 
 function renderButton() {
@@ -846,15 +971,39 @@ function renderPanel() {
     const scan = my.status?.scan ?? undefined;
     const clear = my.status?.clear ?? undefined;
     const cov = coverage();
+    const forever = isForever();
+    const regionalComm = hasRegionalCommodities();
+    const backendAvailable = isProductBackendAvailable();
+    const regionCode = activeRegion();
+
+    refs.title.textContent = forever
+        ? 'Escanear subastas (US — WoW Forever)'
+        : 'Escanear subastas (US — Retail)';
+    refs.filter.placeholder = forever ? 'Buscar ruleset o faccion...' : 'Buscar reino...';
+    refs.selectCurrent.textContent = forever ? 'Mi mercado' : 'Mi reino';
+
+    refs.catOnlyPets.style.display = forever ? 'none' : '';
+    refs.commoditiesLabel.style.display = regionalComm ? '' : 'none';
+    refs.foreverCommoditiesNote.style.display = regionalComm ? 'none' : '';
+
+    if (!backendAvailable) {
+        refs.missingDataNotice.style.display = '';
+        refs.missingDataNotice.textContent = forever
+            ? 'Faltan los datos del juego de WoW Forever (backend/game/forever/items.all.json). Copia los datos generados de Forever para habilitar el escaneo.'
+            : 'Faltan los datos del juego de Retail (backend/game/mainline/items.all.json).';
+    } else {
+        refs.missingDataNotice.style.display = 'none';
+        refs.missingDataNotice.textContent = '';
+    }
 
     const lastAt = lastGlobalScanAt(cov);
     if (cov && lastAt) {
-        let text = `Ultimo escaneo: ${formatLocalDateTime(lastAt)} (${ago(lastAt)}) — ${cov.scanned}/${cov.total} reinos`;
-        if (cov.commodities?.at) {
+        let text = `Ultimo escaneo: ${formatLocalDateTime(lastAt)} (${ago(lastAt)}) — ${cov.scanned}/${cov.total} ${unitPlural()}`;
+        if (regionalComm && cov.commodities?.at) {
             text += `; commodities: ${formatLocalShort(cov.commodities.at)}`;
         }
         refs.lastRun.textContent = text;
-        refs.lastRun.title = cov.commodities?.at
+        refs.lastRun.title = (regionalComm && cov.commodities?.at)
             ? `Commodities: ${formatLocalDateTime(cov.commodities.at)}`
             : formatLocalDateTime(lastAt);
     } else if (cov) {
@@ -883,13 +1032,13 @@ function renderPanel() {
     refs.history.disabled = busy;
     refs.history.checked = my.history;
     refs.commodities.disabled = busy;
-    refs.commodities.checked = my.commodities;
+    refs.commodities.checked = regionalComm && my.commodities;
     refs.clean.disabled = busy;
     refs.clean.checked = my.clean;
     refs.threads.disabled = busy;
     refs.threads.value = String(my.concurrency);
     if (my.status?.defaults) {
-        refs.threads.title = `Cuantos reinos se procesan a la vez (por defecto ${my.status.defaults.concurrency} segun ${my.status.defaults.cpus} nucleos de CPU, tope 6). Si Battle.net limita, el escaner baja este numero solo.`;
+        refs.threads.title = `Cuantos ${unitPlural()} se procesan a la vez (por defecto ${my.status.defaults.concurrency} segun ${my.status.defaults.cpus} nucleos de CPU, tope 6). Si Battle.net limita, el escaner baja este numero solo.`;
     }
 
     my.categoryChecks.forEach((input, slug) => {
@@ -901,15 +1050,15 @@ function renderPanel() {
     const isFilteredCategories = catPayload !== 'all';
 
     refs.categoriesHint.textContent = my.clean
-        ? 'Con "Borrar datos antiguos" activo, las categorias desmarcadas quedaran vacias en los reinos escaneados.'
-        : 'Las categorias desmarcadas conservan los datos ya escaneados del reino.';
+        ? `Con "Borrar datos antiguos" activo, las categorias desmarcadas quedaran vacias en los ${unitPlural()} escaneados.`
+        : `Las categorias desmarcadas conservan los datos ya escaneados del ${unitSingular()}.`;
 
     if (my.clean) {
-        let warn = 'Se borraran state.bin y los archivos .bin por item de los reinos seleccionados' +
-            (my.commodities ? ' y commodities (32512)' : '') +
-            ' antes de escanear, y se reconstruiran las medianas y arbitraje globales sin mezclar datos viejos. El catalogo de items del buscador se mantiene intacto.';
+        let warn = `Se borraran state.bin y los archivos .bin por item de los ${unitPlural()} seleccionados` +
+            (regionalComm && my.commodities ? ' y commodities (32512)' : '') +
+            ` antes de escanear, y se reconstruiran region-${regionCode}.bin y deals-${regionCode}.bin sin afectar al otro cliente. El catalogo de items del buscador se mantiene intacto.`;
         if (isFilteredCategories) {
-            warn += ' Atencion: tienes un filtro de categorias activo; las categorias no seleccionadas quedaran vacias en esos reinos.';
+            warn += ` Atencion: tienes un filtro de categorias activo; las categorias no seleccionadas quedaran vacias en esos ${unitPlural()}.`;
         }
         refs.cleanWarning.style.display = '';
         refs.cleanWarning.textContent = warn;
@@ -918,7 +1067,7 @@ function renderPanel() {
         refs.cleanWarning.textContent = '';
     }
 
-    const lastCatsSpec = my.status?.coverage?.lastCategories ?? my.status?.scan?.categories ?? null;
+    const lastCatsSpec = cov?.lastCategories ?? (scan?.region === regionCode ? scan.categories : null) ?? null;
     const lastCatsLabel = formatCategoryList(lastCatsSpec);
     refs.lastCategoriesText.style.display = lastCatsLabel ? '' : 'none';
     refs.lastCategoriesText.textContent = lastCatsLabel ? `Ultima pasada: ${lastCatsLabel}.` : '';
@@ -944,18 +1093,22 @@ function renderPanel() {
     if (noCategories) {
         refs.summary.textContent = 'Selecciona al menos una categoria para escanear.';
     } else {
+        const commSuffix = regionalComm && my.commodities ? ' y las commodities' : '';
         refs.summary.textContent = my.mode === 'manual' ?
-            `${my.selected.size} reino(s) seleccionado(s)${threadsNote}.` :
-            `Se escanearan ${count} reino(s)` + (my.commodities ? ' y las commodities' : '') + `${threadsNote}.`;
+            `${my.selected.size} ${unitSingular()}(s) seleccionado(s)${threadsNote}.` :
+            `Se escanearan ${count} ${unitSingular()}(s)${commSuffix}${threadsNote}.`;
     }
-    refs.start.disabled = busy || noCategories || (count === 0 && !my.commodities);
+    const effectiveCommodities = regionalComm && my.commodities;
+    refs.start.disabled = busy || !backendAvailable || noCategories || (count === 0 && !effectiveCommodities);
     refs.start.textContent = running ? 'Escaneando...' : 'Escanear';
 
     const clearTarget = getClearTarget();
     const hasAnythingToClear = clearTarget.savedRealms > 0 || clearTarget.hasCommodities;
+    const nounOne = unitSingular();
+    const nounMany = unitPlural();
     const clearScopeText = clearTarget.realms === 'all'
-        ? `todos los datos guardados (${clearTarget.savedRealms} ${clearTarget.savedRealms === 1 ? 'reino' : 'reinos'}${clearTarget.hasCommodities ? ' + commodities' : ''})`
-        : `solo ${clearTarget.savedRealms} ${clearTarget.savedRealms === 1 ? 'reino' : 'reinos'} seleccionado(s)${clearTarget.hasCommodities ? ' + commodities' : ''}`;
+        ? `todos los datos guardados de ${forever ? 'WoW Forever' : 'Retail'} (${clearTarget.savedRealms} ${clearTarget.savedRealms === 1 ? nounOne : nounMany}${clearTarget.hasCommodities ? ' + commodities' : ''})`
+        : `solo ${clearTarget.savedRealms} ${clearTarget.savedRealms === 1 ? nounOne : nounMany} seleccionado(s)${clearTarget.hasCommodities ? ' + commodities' : ''}`;
     let clearButtonLabel = 'Borrar datos guardados';
     if (clearing) {
         clearButtonLabel = 'Borrando...';
@@ -967,7 +1120,7 @@ function renderPanel() {
                 clearButtonLabel = 'Borrar datos guardados (commodities)';
             }
         } else if (clearTarget.savedRealms > 0) {
-            const noun = clearTarget.savedRealms === 1 ? 'reino' : 'reinos';
+            const noun = clearTarget.savedRealms === 1 ? nounOne : nounMany;
             clearButtonLabel = clearTarget.hasCommodities
                 ? `Borrar datos guardados (${clearTarget.savedRealms} selec. + comm.)`
                 : `Borrar datos guardados (${clearTarget.savedRealms} ${noun})`;
@@ -978,8 +1131,8 @@ function renderPanel() {
     refs.clear.disabled = busy || !hasAnythingToClear;
     refs.clear.textContent = clearButtonLabel;
     refs.clear.title = hasAnythingToClear
-        ? `Borra ahora mismo sin escanear: ${clearScopeText}. A diferencia de la casilla "Borrar datos antiguos antes de escanear", no inicia ningun escaneo. El catalogo de items se mantiene intacto.`
-        : 'Borra datos guardados ahora mismo sin escanear (no hay datos guardados en el alcance actual). A diferencia de la casilla "Borrar datos antiguos antes de escanear", no inicia ningun escaneo.';
+        ? `Borra ahora mismo sin escanear: ${clearScopeText}. No afecta al otro cliente de WoW. El catalogo de items se mantiene intacto.`
+        : 'Borra datos guardados ahora mismo sin escanear (no hay datos guardados en el alcance actual).';
 
     refs.cancel.style.display = running ? '' : 'none';
     refs.cancel.disabled = !!scan?.cancelled;
@@ -987,7 +1140,7 @@ function renderPanel() {
 
     const showActiveClear = clearing;
     const showActiveScan = !clearing && running && !!scan;
-    const showFinishedScan = !busy && !!scan && FINISHED_PHASES.includes(scan.phase);
+    const showFinishedScan = !busy && !!scan && FINISHED_PHASES.includes(scan.phase) && (!scan.region || scan.region === regionCode);
     const showProgress = showActiveClear || showActiveScan || showFinishedScan;
 
     refs.bar.style.display = showProgress ? '' : 'none';
@@ -1031,6 +1184,10 @@ function renderPanel() {
         refs.progressMeta.style.display = 'none';
     }
 
+    refs.note.textContent = forever
+        ? 'En WoW Forever cada mercado descarga subastas y commodities de su casa. El Arbitrage Mode compara todos los mercados/rulesets escaneados. Sin cambios = Blizzard aun no publico datos nuevos.'
+        : 'El Arbitrage Mode (y la busqueda en cada reino) solo usa los reinos ya escaneados. Escanea mas reinos para ampliar la comparacion. Sin cambios = Blizzard aun no publico datos nuevos.';
+
     refs.resultText.style.display = my.resultMessage ? '' : 'none';
     refs.resultText.textContent = my.resultMessage || '';
     refs.errorText.textContent = my.error || '';
@@ -1043,7 +1200,8 @@ function finalMessage(scan: ScanProgress): string {
     const durationMs = scan.finishedAt ? Math.max(0, scan.finishedAt - scan.startedAt) : 0;
     const catLabel = formatCategoryList(scan.categories);
     const catTag = catLabel ? ` [${catLabel}]` : '';
-    const base = `${results.length - errors} reino(s) escaneado(s)` +
+    const unit = scan.region === 'usf' ? 'mercado(s)' : 'reino(s)';
+    const base = `${results.length - errors} ${unit} escaneado(s)` +
         (unchanged ? ` (${unchanged} sin cambios: ya estaban al dia)` : '') +
         (errors ? `, ${errors} con error` : '') + ` en ${formatDuration(durationMs)}${catTag}.`;
 
@@ -1154,29 +1312,6 @@ function buildPanel() {
     });
 
     const realmList = ce('div', {className: 'scan-realm-list'});
-    connectedRealms().forEach(cr => {
-        const {name: crName, names} = Realms.getConnectedRealmNames(cr);
-        const checkbox = ce('input', {type: 'checkbox'});
-        checkbox.addEventListener('change', () => {
-            if (checkbox.checked) {
-                my.selected.add(cr.id);
-            } else {
-                my.selected.delete(cr.id);
-            }
-            renderPanel();
-        });
-        const time = ce('span', {className: 'scan-realm-time'});
-        const nameEle = ce('span', {className: 'scan-realm-name'}, ct(crName));
-        if (names.length > 1) {
-            nameEle.appendChild(ce('small', {}, ct(' + ' + names.slice(1).join(', '))));
-        }
-        nameEle.title = names.join(', ');
-        const row = ce('label', {className: 'scan-realm'}, checkbox);
-        row.appendChild(nameEle);
-        row.appendChild(time);
-        realmList.appendChild(row);
-        my.rows.set(cr.id, {row, checkbox, time, search: names.join(' ').toLocaleLowerCase()});
-    });
 
     const manualBox = ce('div', {className: 'scan-manual'});
     const tools = ce('div', {className: 'scan-tools'}, filter);
@@ -1192,7 +1327,7 @@ function buildPanel() {
     const currentState = ce('input', {type: 'checkbox', checked: true, disabled: true});
     const currentStateLabel = ce('label', {
         className: 'scan-option scan-option-locked',
-        title: 'Siempre activo: actualiza los precios y cantidades actuales de cada reino para busqueda, medianas de region y Arbitrage Mode.',
+        title: 'Siempre activo: actualiza los precios y cantidades actuales de cada mercado para busqueda, medianas de region y Arbitrage Mode.',
     }, currentState);
     currentStateLabel.appendChild(ct(' Estado actual (precios para busqueda y arbitraje)'));
 
@@ -1218,6 +1353,11 @@ function buildPanel() {
     }, commodities);
     commoditiesLabel.appendChild(ct(' Incluir commodities (materiales apilables; descarga grande)'));
 
+    const foreverCommoditiesNote = ce('div', {className: 'scan-option-help'}, ct(
+        'En WoW Forever las commodities de cada casa se descargan automaticamente junto con sus subastas.'
+    ));
+    foreverCommoditiesNote.style.display = 'none';
+
     const clean = ce('input', {type: 'checkbox'});
     clean.addEventListener('change', () => {
         my.clean = clean.checked;
@@ -1225,11 +1365,11 @@ function buildPanel() {
     });
     const cleanLabel = ce('label', {
         className: 'scan-option scan-option-danger',
-        title: 'No borra nada ahora: solo limpia los datos previos de los reinos elegidos justo antes de iniciar un nuevo escaneo. Para borrar ahora sin escanear, usa el boton "Borrar datos guardados".',
+        title: 'No borra nada ahora: solo limpia los datos previos de los mercados elegidos justo antes de iniciar un nuevo escaneo. Para borrar ahora sin escanear, usa el boton "Borrar datos guardados".',
     }, clean);
     cleanLabel.appendChild(ct(' Borrar datos antiguos antes de escanear'));
     const cleanHelp = ce('div', {className: 'scan-option-help'}, ct(
-        'Solo al pulsar Escanear: limpia los datos previos de los reinos elegidos justo antes de descargar.'
+        'Solo al pulsar Escanear: limpia los datos previos elegidos justo antes de descargar.'
     ));
     const cleanWarning = ce('div', {className: 'scan-clean-warning'});
     cleanWarning.style.display = 'none';
@@ -1271,13 +1411,14 @@ function buildPanel() {
 
     const categoryList = ce('div', {className: 'scan-category-list'});
     const categoriesHint = ce('div', {className: 'scan-categories-hint'}, ct(
-        'Las categorias desmarcadas conservan los datos ya escaneados del reino.'
+        'Las categorias desmarcadas conservan los datos ya escaneados.'
     ));
     const lastCategoriesText = ce('div', {className: 'scan-last-categories'});
 
     optionsBox.appendChild(currentStateLabel);
     optionsBox.appendChild(historyLabel);
     optionsBox.appendChild(commoditiesLabel);
+    optionsBox.appendChild(foreverCommoditiesNote);
     optionsBox.appendChild(cleanLabel);
     optionsBox.appendChild(cleanHelp);
     optionsBox.appendChild(cleanWarning);
@@ -1286,6 +1427,9 @@ function buildPanel() {
     optionsBox.appendChild(categoriesHint);
     optionsBox.appendChild(lastCategoriesText);
 
+    const missingDataNotice = ce('div', {className: 'scan-clean-warning'});
+    missingDataNotice.style.display = 'none';
+
     const summary = ce('div', {className: 'scan-summary'});
 
     const start = ce('button', {className: 'scan-start'}, ct('Escanear'));
@@ -1293,26 +1437,28 @@ function buildPanel() {
         my.error = '';
         my.resultMessage = '';
         resetEta();
+        const region = activeRegion();
         const ids = targetIds();
         const catPayload = getCategoryPayload();
+        const sendCommodities = hasRegionalCommodities() && my.commodities;
         if (my.clean) {
             const count = targetCount();
             const scopeText = ids === 'all'
-                ? `todos los reinos (${count})`
-                : `${count} reino(s) seleccionado(s)`;
-            const commText = my.commodities ? ' y commodities (32512)' : '';
+                ? `todos los ${unitPlural()} (${count})`
+                : `${count} ${unitSingular()}(s) seleccionado(s)`;
+            const commText = sendCommodities ? ' y commodities (32512)' : '';
             const catWarn = catPayload !== 'all'
-                ? '\n\nATENCION: tienes un filtro de categorias activo. Al borrar los datos antiguos, las categorias no seleccionadas quedaran vacias en esos reinos.'
+                ? `\n\nATENCION: tienes un filtro de categorias activo. Al borrar los datos antiguos, las categorias no seleccionadas quedaran vacias en esos ${unitPlural()}.`
                 : '';
             const confirmed = window.confirm(
-                `Se borraran los datos guardados de ${scopeText}${commText} (state.bin y archivos .bin por item) antes de escanear, y se reconstruiran region-us.bin y deals-us.bin sin datos viejos.\n\nEl catalogo de items del buscador se mantiene intacto.${catWarn}\n\nDeseas continuar?`
+                `Se borraran los datos guardados de ${scopeText}${commText} (state.bin y archivos .bin por item) antes de escanear, y se reconstruiran region-${region}.bin y deals-${region}.bin sin afectar al otro cliente.\n\nEl catalogo de items del buscador se mantiene intacto.${catWarn}\n\nDeseas continuar?`
             );
             if (!confirmed) {
                 return;
             }
         }
         try {
-            await ScanState.start(ids, my.commodities, my.concurrency, my.history, catPayload, my.clean);
+            await ScanState.start(region, ids, sendCommodities, my.concurrency, my.history, catPayload, my.clean);
         } catch (e) {
             my.error = e instanceof Error ? e.message : String(e);
         }
@@ -1324,15 +1470,17 @@ function buildPanel() {
         if (isBusy()) {
             return;
         }
+        const region = activeRegion();
         const target = getClearTarget();
         if (target.savedRealms === 0 && !target.hasCommodities) {
             return;
         }
+        const clientLabel = isForever() ? 'WoW Forever' : 'Retail';
         const scopeDesc = target.realms === 'all'
-            ? `TODOS los datos guardados (${target.savedRealms} ${target.savedRealms === 1 ? 'reino' : 'reinos'}${target.hasCommodities ? ' + commodities' : ''})`
-            : `SOLO los datos guardados de ${target.savedRealms} ${target.savedRealms === 1 ? 'reino' : 'reinos'} seleccionado(s)${target.hasCommodities ? ' y commodities (32512)' : ''}`;
+            ? `TODOS los datos guardados de ${clientLabel} (${target.savedRealms} ${target.savedRealms === 1 ? unitSingular() : unitPlural()}${target.hasCommodities ? ' + commodities' : ''})`
+            : `SOLO los datos guardados de ${target.savedRealms} ${target.savedRealms === 1 ? unitSingular() : unitPlural()} seleccionado(s)${target.hasCommodities ? ' y commodities (32512)' : ''}`;
         const confirmed = window.confirm(
-            `Vas a borrar ahora mismo (sin escanear) ${scopeDesc} dentro de backend/data (state.bin y archivos .bin por item) y reconstruir el estado global (region-us.bin y deals-us.bin).\n\nEl catalogo de items del buscador se mantiene intacto (los items sin datos mostraran "Sin datos" hasta que vuelvas a escanear).\n\nEsta accion no se puede deshacer. Continuar?`
+            `Vas a borrar ahora mismo (sin escanear) ${scopeDesc} dentro de backend/data (state.bin y archivos .bin por item) y reconstruir region-${region}.bin y deals-${region}.bin.\n\nLos datos del otro cliente de WoW y el catalogo de items del buscador se mantienen intactos.\n\nEsta accion no se puede deshacer. Continuar?`
         );
         if (!confirmed) {
             return;
@@ -1343,7 +1491,7 @@ function buildPanel() {
         renderAll();
         syncElapsedTimer();
         try {
-            const res = await ScanState.clear(target.realms, target.commodities);
+            const res = await ScanState.clear(region, target.realms, target.commodities);
             if (my.status) {
                 my.status.clearing = res.clearing;
                 my.status.clear = res.clear;
@@ -1417,15 +1565,14 @@ function buildPanel() {
     const resultText = ce('div', {className: 'scan-result'});
     const errorText = ce('div', {className: 'scan-error'});
 
-    const note = ce('div', {className: 'scan-note'}, ct(
-        'El Arbitrage Mode (y la busqueda en cada reino) solo usa los reinos ya escaneados. ' +
-        'Escanea mas reinos para ampliar la comparacion. Sin cambios = Blizzard aun no publico datos nuevos.'
-    ));
+    const note = ce('div', {className: 'scan-note'});
 
     const lastRun = ce('div', {className: 'scan-last-run'});
+    const title = ce('h3', {}, ct('Escanear subastas (US)'));
 
-    panel.appendChild(ce('h3', {}, ct('Escanear subastas (US)')));
+    panel.appendChild(title);
     panel.appendChild(lastRun);
+    panel.appendChild(missingDataNotice);
     panel.appendChild(modeList);
     panel.appendChild(manualBox);
     panel.appendChild(optionsBox);
@@ -1438,11 +1585,13 @@ function buildPanel() {
     panel.appendChild(note);
 
     my.refs = {
-        lastRun, modeLabels, manualBox, realmList, categoryList, categoriesHint, lastCategoriesText,
+        title, lastRun, modeLabels, manualBox, realmList, categoryList, categoriesHint, lastCategoriesText,
+        catOnlyPets, commoditiesLabel, foreverCommoditiesNote, missingDataNotice,
         clean, cleanWarning, summary, start, clear, cancel, bar, barFill,
         spinner, progressRow, progressText, progressMeta, resultText, errorText,
-        history, commodities, filter, threads,
+        history, commodities, filter, selectCurrent, threads, note,
     };
+    rebuildRealmList();
     syncCategoryList();
 }
 
@@ -1502,7 +1651,7 @@ async function poll() {
     my.pollInFlight = true;
 
     try {
-        const status = await ScanState.getStatus();
+        const status = await ScanState.getStatus(activeRegion());
         const wasRunning = my.wasRunning;
         const wasClearing = my.wasClearing;
         my.status = status;
@@ -1537,7 +1686,6 @@ async function poll() {
         syncElapsedTimer();
         my.pollInFlight = false;
         scheduleNextPoll(POLL_ERROR_RETRY);
-
         return;
     }
 
@@ -1593,7 +1741,21 @@ export function init() {
             }
         }
     });
-    qs('.main .search-bar select')?.addEventListener('change', () => renderPanel());
+    qs('.main .search-bar select.realm-select')?.addEventListener('change', () => renderPanel());
+    Realms.registerProductCallback(() => {
+        my.categoriesTouched = false;
+        my.categoriesSignature = '';
+        my.resultMessage = '';
+        my.error = '';
+        my.filter = '';
+        if (my.refs) {
+            my.refs.filter.value = '';
+            rebuildRealmList();
+            syncCategoryList();
+        }
+        renderAll();
+        poll();
+    });
 
     poll();
 }

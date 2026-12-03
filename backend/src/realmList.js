@@ -10,10 +10,114 @@ const ShatariWriter = require('./shatariWriter');
 const api = new BNet();
 const regions = [
     api.REGION_US,
+    api.REGION_US_FOREVER,
 ];
 const Constants = require('./constants');
 
 const SEED_PATH = Path.resolve(__dirname, '..', 'realms-seed.json');
+
+/**
+ * Builds the canonical WoW Forever ruleset × faction auction house entries for a region.
+ *
+ * @param {string} region
+ * @param {Set<number>|null} [activeRulesetIds]
+ * @return {{ids: Object<number, object>, names: Object<string, Object<number, {name: string, category: string}>>}}
+ */
+function buildForeverRealms(region, activeRulesetIds = null) {
+    const ids = {};
+    const names = {};
+
+    for (const ruleset of Constants.FOREVER_RULESETS) {
+        const isUpcoming = activeRulesetIds
+            ? (ruleset.upcoming && !activeRulesetIds.has(ruleset.rulesetId))
+            : ruleset.upcoming;
+
+        for (const house of ruleset.houses) {
+            const syntheticId = api.encodeForeverHouseId(house.houseId);
+            const realmResult = {
+                region,
+                slug: `${ruleset.slug}-${house.faction.substring(0, 1)}`,
+                population: isUpcoming ? 0 : 4,
+                id: syntheticId,
+                connectedId: syntheticId,
+                faction: house.faction,
+                ruleset: ruleset.slug,
+                rulesetId: ruleset.rulesetId,
+                houseId: house.houseId,
+            };
+            if (isUpcoming) {
+                realmResult.upcoming = true;
+            }
+            ids[syntheticId] = realmResult;
+
+            for (const locale of Constants.LOCALES) {
+                names[locale] ??= {};
+                names[locale][syntheticId] = {
+                    name: ruleset.name,
+                    category: '',
+                };
+            }
+        }
+    }
+
+    return {ids, names};
+}
+
+/**
+ * Ensures an existing realms directory (e.g. from an earlier Retail-only install) also contains
+ * the canonical WoW Forever (`usf`) entries in realm-list.json and realm-names.<locale>.json.
+ *
+ * @param {string} [realmsDir]
+ * @return {Promise<boolean>} true when files were updated
+ */
+async function ensureForeverRealmsOnDisk(realmsDir = Path.resolve(__dirname, '..', 'realms')) {
+    const listPath = Path.resolve(realmsDir, 'realm-list.json');
+    let list;
+    try {
+        list = JSON.parse(await fs.readFile(listPath, 'utf8'));
+    } catch (err) {
+        if (err.code === 'ENOENT') {
+            return false;
+        }
+        throw err;
+    }
+
+    const hasUsf = Object.values(list).some(rec => rec && rec.region === api.REGION_US_FOREVER);
+    if (hasUsf) {
+        return false;
+    }
+
+    const forever = buildForeverRealms(api.REGION_US_FOREVER);
+    const mergedList = {...list, ...forever.ids};
+    const orderedList = {};
+    Object.keys(mergedList)
+        .sort((a, b) => parseInt(a, 10) - parseInt(b, 10))
+        .forEach(k => orderedList[k] = mergedList[k]);
+
+    const writes = [ShatariWriter(listPath, JSON.stringify(orderedList))];
+
+    for (const locale of Constants.LOCALES) {
+        const namesPath = Path.resolve(realmsDir, `realm-names.${locale}.json`);
+        let existingNames = {};
+        try {
+            existingNames = JSON.parse(await fs.readFile(namesPath, 'utf8'));
+        } catch (err) {
+            if (err.code !== 'ENOENT') {
+                throw err;
+            }
+        }
+        const mergedNames = {...existingNames, ...(forever.names[locale] || {})};
+        const orderedNames = {};
+        Object.keys(mergedNames)
+            .sort((a, b) => parseInt(a, 10) - parseInt(b, 10))
+            .forEach(k => orderedNames[k] = mergedNames[k]);
+        writes.push(ShatariWriter(namesPath, JSON.stringify(orderedNames)));
+    }
+
+    await Promise.all(writes);
+
+    return true;
+}
 
 /**
  * Nombres de respaldo (un nombre representativo por connected realm) para cuando la API no devuelve nombre.
@@ -203,6 +307,43 @@ async function fetchRealmList() {
     const seedNames = loadSeedNames();
 
     for (let region, x = 0; region = regions[x]; x++) {
+        if (api.isForeverRegion(region)) {
+            logMsg("Fetching " + region + " WoW Forever rulesets");
+            let activeRulesetIds = null;
+            try {
+                const rulesetResponse = await api.fetch(region, '/data/wow/ruleset/index');
+                const rulesets = rulesetResponse.data?.rulesets || [];
+                activeRulesetIds = new Set();
+                for (const rec of rulesets) {
+                    const id = rec.id ?? parseInt(rec.key?.href?.match(/\/ruleset\/(\d+)/)?.[1] || '', 10);
+                    if (Number.isInteger(id) && id > 0) {
+                        activeRulesetIds.add(id);
+                    }
+                }
+                logMsg(`Found ${activeRulesetIds.size} active rulesets in ${region}: [${[...activeRulesetIds].join(', ')}].`);
+                const probeRuleset = activeRulesetIds.has(Constants.FOREVER_DEFAULT_QUERY_RULESET_ID)
+                    ? Constants.FOREVER_DEFAULT_QUERY_RULESET_ID
+                    : ([...activeRulesetIds][0] || Constants.FOREVER_DEFAULT_QUERY_RULESET_ID);
+                try {
+                    const housesResponse = await api.fetch(region, `/data/wow/ruleset/${probeRuleset}/auctions/`);
+                    const housesCount = (housesResponse.data?.auctions || housesResponse.data?.auction_houses || []).length;
+                    logMsg(`Verified ${region} auction house index on ruleset ${probeRuleset} (${housesCount} entries).`);
+                } catch (probeErr) {
+                    logMsg(`Could not verify ${region} auction house index: ${probeErr?.message ?? probeErr}`);
+                }
+            } catch (foreverErr) {
+                logMsg(`Warning: could not fetch ${region} ruleset index (${foreverErr?.message ?? foreverErr}); using canonical WoW Forever ruleset table.`);
+            }
+
+            const forever = buildForeverRealms(region, activeRulesetIds);
+            Object.assign(result.ids, forever.ids);
+            for (const locale of Constants.LOCALES) {
+                result.names[locale] ??= {};
+                Object.assign(result.names[locale], forever.names[locale]);
+            }
+            continue;
+        }
+
         logMsg("Fetching " + region + " realm list");
         const response = await api.fetch(region, '/data/wow/connected-realm/index');
         logMsg("Found " + response.data.connected_realms.length + " connected realms in " + region + ".");
@@ -284,9 +425,17 @@ async function fetchRealmList() {
     return result;
 }
 
-main().catch(function (e) {
-    console.error("Unhandled exception:");
-    console.error(e);
+module.exports = {
+    buildForeverRealms,
+    ensureForeverRealmsOnDisk,
+    fetchRealmList,
+};
 
-    process.exit(2);
-});
+if (require.main === module) {
+    main().catch(function (e) {
+        console.error("Unhandled exception:");
+        console.error(e);
+
+        process.exit(2);
+    });
+}

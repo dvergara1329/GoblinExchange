@@ -40,9 +40,12 @@ export const enum IconSize {
 
 export const enum ItemClass {
     Consumable = 0,
+    Container = 1,
     Weapon = 2,
     Gem = 3,
     Armor = 4,
+    Projectile = 6,
+    Quiver = 11,
     Miscellaneous = 15,
     BattlePet = 17,
     WowToken = 18,
@@ -387,7 +390,7 @@ export async function search(searchMode: SearchMode): Promise<Types.Item[]> {
         .map((option: HTMLOptionElement): number => parseInt(option.value))
         .filter((value: number): boolean => !isNaN(value))
         .reduce((prev: number, cur: number): number => Math.max(prev, cur));
-    if (paid) {
+    if (paid && Realms.getCurrentProduct() !== Types.Product.Forever) {
         const selected = expansionSelect.options[expansionSelect.selectedIndex].value;
         if (selected !== '') {
             expansion = parseInt(selected);
@@ -668,14 +671,29 @@ function escapeRegExp(string: string): string {
 }
 
 /**
+ * Returns whether item catalog data is loaded for the currently selected product.
+ */
+export function hasCatalogData(): boolean {
+    return Object.keys(my.items).length > 0;
+}
+
+/**
  * Fetches the list of battle pet names and stores it locally.
  */
 async function fetchBattlePetNames() {
     const locale = getCurrentLocale();
     const product = Realms.getCurrentProduct();
 
-    const response = await Progress.fetch(`json/${product}/battlepets.${locale}.json`, {mode: 'same-origin'});
+    let response = await Progress.fetch(`json/${product}/battlepets.${locale}.json`, {mode: 'same-origin'});
+    if (!response.ok && product === Types.Product.Forever && locale !== Locale.enus) {
+        response = await Progress.fetch(`json/${product}/battlepets.${Locale.enus}.json`, {mode: 'same-origin'});
+    }
     if (!response.ok) {
+        if (product === Types.Product.Forever) {
+            my.battlePetNames = {};
+            my.searchBattlePetNames = {};
+            return;
+        }
         throw 'Cannot get list of battle pet names!';
     }
 
@@ -691,6 +709,10 @@ async function fetchBattlePets() {
 
     const response = await Progress.fetch(`json/${product}/battlepets.json`, {mode: 'same-origin'});
     if (!response.ok) {
+        if (product === Types.Product.Forever) {
+            my.battlePets = {};
+            return;
+        }
         throw 'Cannot get list of battle pets!';
     }
 
@@ -711,6 +733,10 @@ async function fetchCraftingQualities() {
 
     const response = await Progress.fetch(`json/${product}/craftingQualities.json`, {mode: 'same-origin'});
     if (!response.ok) {
+        if (product === Types.Product.Forever) {
+            my.craftingQualities = {};
+            return;
+        }
         throw 'Cannot get list of crafting qualities!';
     }
 
@@ -737,6 +763,10 @@ async function fetchItemIds() {
     ]);
 
     if (!unboundResponse.ok) {
+        if (product === Types.Product.Forever) {
+            my.items = {};
+            return;
+        }
         throw 'Cannot get list of item IDs!';
     }
     my.items = await unboundResponse.json();
@@ -770,15 +800,24 @@ async function fetchItemNames() {
     const locale = getCurrentLocale();
     const product = Realms.getCurrentProduct();
 
-    let unboundResponse;
-    let boundResponse;
-
-    [unboundResponse, boundResponse] = await Promise.all([
+    let [unboundResponse, boundResponse] = await Promise.all([
         Progress.fetch(`json/${product}/names.unbound.${locale}.json`, {mode: 'same-origin'}),
         Progress.fetch(`json/${product}/names.bound.${locale}.json`, {mode: 'same-origin'}),
     ]);
 
+    if (!unboundResponse.ok && product === Types.Product.Forever && locale !== Locale.enus) {
+        [unboundResponse, boundResponse] = await Promise.all([
+            Progress.fetch(`json/${product}/names.unbound.${Locale.enus}.json`, {mode: 'same-origin'}),
+            Progress.fetch(`json/${product}/names.bound.${Locale.enus}.json`, {mode: 'same-origin'}),
+        ]);
+    }
+
     if (!unboundResponse.ok) {
+        if (product === Types.Product.Forever) {
+            my.names = {};
+            my.searchNames = {};
+            return;
+        }
         throw 'Cannot get list of item names!';
     }
 
@@ -790,14 +829,21 @@ async function fetchItemNames() {
 }
 
 /**
- * Fetches the list of item names and stores it locally.
+ * Fetches the list of item suffixes and stores it locally.
  */
 async function fetchItemSuffixes() {
     const locale = getCurrentLocale();
     const product = Realms.getCurrentProduct();
 
-    const response = await Progress.fetch(`json/${product}/name-suffixes.${locale}.json`, {mode: 'same-origin'});
+    let response = await Progress.fetch(`json/${product}/name-suffixes.${locale}.json`, {mode: 'same-origin'});
+    if (!response.ok && product === Types.Product.Forever && locale !== Locale.enus) {
+        response = await Progress.fetch(`json/${product}/name-suffixes.${Locale.enus}.json`, {mode: 'same-origin'});
+    }
     if (!response.ok) {
+        if (product === Types.Product.Forever) {
+            my.suffixes = {};
+            return;
+        }
         throw 'Cannot get list of item suffixes!';
     }
 
@@ -818,6 +864,10 @@ async function fetchVendor() {
 
     const response = await Progress.fetch(`json/${product}/vendor.json`, {mode: 'same-origin'});
     if (!response.ok) {
+        if (product === Types.Product.Forever) {
+            my.vendor = {quality: {}, [ItemClass.Weapon]: {}, [ItemClass.Armor]: {}};
+            return;
+        }
         throw 'Cannot get vendor pricing data!';
     }
 

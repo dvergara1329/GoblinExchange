@@ -107,7 +107,7 @@ export const getGlobalStrings = (): Record<Product, Record<GlobalString, string>
  * Returns a map of global string => localized string for the current/given product.
  */
 export const getProductGlobalStrings = (product?: Product): Record<GlobalString, string> =>
-    my.globalStrings[product ?? Realms.getCurrentProduct()];
+    my.globalStrings[product ?? Realms.getCurrentProduct()] ?? my.globalStrings[Product.Mainline];
 
 /**
  * Returns an ordered list of localized population names per product.
@@ -220,7 +220,8 @@ function isLocale(value: string): value is Locale {
 }
 
 /**
- * Loads globalstrings for all products into memory.
+ * Loads globalstrings for all available products into memory.
+ * If WoW Forever data files are not installed yet, falls back safely to Mainline strings.
  */
 async function loadGlobalStrings() {
     const locale = getCurrent();
@@ -230,6 +231,9 @@ async function loadGlobalStrings() {
         .map(async product => {
             const response = await Progress.fetch(`json/${product}/globalStrings.${locale}.json`, {mode: 'same-origin'});
             if (!response.ok) {
+                if (product === Product.Forever) {
+                    return;
+                }
                 throw `Cannot get list of global strings for [${product}] [${locale}]!`;
             }
             my.globalStrings[product] = await response.json();

@@ -7,6 +7,9 @@ module.exports = function (product, existingItemData, options = {}) {
         ? null
         : JSON.parse(fs.readFileSync(Path.resolve(Constants.GAME_DIR(product), 'bonuses.json')));
     const itemData = existingItemData || JSON.parse(fs.readFileSync(Path.resolve(Constants.GAME_DIR(product), 'items.all.json')));
+    const isForever = product === Constants.PRODUCT_FOREVER;
+    const equipmentClasses = Constants.getEquipmentClasses(product);
+    const playerLevelCap = Constants.PLAYER_LEVEL_CAP_BY_PRODUCT[product] ?? Constants.PLAYER_LEVEL_CAP;
 
     /**
      * @typedef {object} Modifier
@@ -43,17 +46,17 @@ module.exports = function (product, existingItemData, options = {}) {
         };
 
         const item = itemData[auctionItem.id] || {};
-        if (item['class'] === Constants.CLASS_BATTLE_PET) {
+        if (!isForever && item['class'] === Constants.CLASS_BATTLE_PET) {
             result.itemLevel = auctionItem.pet_species_id || 0;
             result.itemSuffix = (((auctionItem.pet_breed_id || 3) - 3) % 10) + 3;
         }
-        if (!Constants.CLASSES_EQUIPMENT.includes(item['class'])) {
+        if (!equipmentClasses.includes(item['class'])) {
             return result;
         }
 
         result.itemLevel = getItemLevel(item, auctionItem);
 
-        if (auctionItem.bonus_lists) {
+        if (auctionItem.bonus_lists && bonusData?.names) {
             auctionItem.bonus_lists
                 .map(bonus => bonusData.names[bonus])
                 .filter(row => row)
@@ -93,8 +96,8 @@ module.exports = function (product, existingItemData, options = {}) {
      * @return {number}
      */
     function getCurvePoint(curveId, x) {
-        let curve = (typeof curveId === 'number') ? bonusData.curvePoints[curveId] : curveId;
-        if (!curve) {
+        let curve = (typeof curveId === 'number') ? bonusData?.curvePoints?.[curveId] : curveId;
+        if (!curve || !curve.length) {
             return 0;
         }
 
@@ -124,18 +127,19 @@ module.exports = function (product, existingItemData, options = {}) {
      * @return {number}
      */
     function getItemLevel(item, auctionItem) {
-        let result = item.itemLevel;
+        let result = item.itemLevel || 1;
         let era = item.squishEra ?? 0;
 
         let eraAdjust = {};
+        const levelData = bonusData?.levelData;
 
-        if (auctionItem.bonus_lists) {
+        if (auctionItem.bonus_lists && levelData) {
             let bonuses = auctionItem.bonus_lists;
 
             const exists = row => row;
             const byPrio = (a, b) => b[0] - a[0];
 
-            let playerLevelTemp = Constants.PLAYER_LEVEL_CAP;
+            let playerLevelTemp = playerLevelCap;
             auctionItem.modifiers?.forEach(function (modifier) {
                 if (modifier.type === Constants.MODIFIER_TIMEWALKER_LEVEL) {
                     playerLevelTemp = modifier.value;
@@ -144,100 +148,115 @@ module.exports = function (product, existingItemData, options = {}) {
             const playerLevel = playerLevelTemp;
 
             // Legacy Set, type 42
-            bonuses
-                .map(bonus => bonusData.levelData.legacySet[bonus])
-                .filter(exists)
-                .sort(byPrio)
-                .some(([prio, level]) => {
-                    result = level;
+            if (levelData.legacySet) {
+                bonuses
+                    .map(bonus => levelData.legacySet[bonus])
+                    .filter(exists)
+                    .sort(byPrio)
+                    .some(([prio, level]) => {
+                        result = level;
 
-                    return true;
-                });
+                        return true;
+                    });
+            }
 
             // Content Tuning, type 13
-            bonuses
-                .map(bonus => bonusData.levelData.contentTuning[bonus])
-                .filter(exists)
-                .sort(byPrio)
-                .some(([prio, curve, playerMax]) => {
-                    result = Math.round(getCurvePoint(curve, Math.min(playerLevel, playerMax || playerLevel)));
+            if (levelData.contentTuning) {
+                bonuses
+                    .map(bonus => levelData.contentTuning[bonus])
+                    .filter(exists)
+                    .sort(byPrio)
+                    .some(([prio, curve, playerMax]) => {
+                        result = Math.round(getCurvePoint(curve, Math.min(playerLevel, playerMax || playerLevel)));
 
-                    return true;
-                });
+                        return true;
+                    });
+            }
 
             // Legacy Adjust, type 1
-            bonuses
-                .map(bonus => bonusData.levelData.legacyAdjust[bonus])
-                .filter(exists)
-                .forEach(amount => {
-                    result += amount;
-                });
+            if (levelData.legacyAdjust) {
+                bonuses
+                    .map(bonus => levelData.legacyAdjust[bonus])
+                    .filter(exists)
+                    .forEach(amount => {
+                        result += amount;
+                    });
+            }
 
             // Item Scaling Config, type 49
-            bonuses
-                .map(bonus => bonusData.levelData.itemScalingSet[bonus])
-                .filter(exists)
-                .sort(byPrio)
-                .some(([prio, level, curve, offset, setEra]) => {
-                    result = (curve ? Math.round(getCurvePoint(curve, level || result)) : level) + offset;
-                    era = setEra;
+            if (levelData.itemScalingSet) {
+                bonuses
+                    .map(bonus => levelData.itemScalingSet[bonus])
+                    .filter(exists)
+                    .sort(byPrio)
+                    .some(([prio, level, curve, offset, setEra]) => {
+                        result = (curve ? Math.round(getCurvePoint(curve, level || result)) : level) + offset;
+                        era = setEra;
 
-                    return true;
-                });
+                        return true;
+                    });
+            }
 
             // Era Curve, type 48
-            bonuses
-                .map(bonus => bonusData.levelData.eraCurveSet[bonus])
-                .filter(exists)
-                .forEach(([curve, level, setEra]) => {
-                    result = Math.round(getCurvePoint(curve, level || result));
-                    era = setEra;
-                });
+            if (levelData.eraCurveSet) {
+                bonuses
+                    .map(bonus => levelData.eraCurveSet[bonus])
+                    .filter(exists)
+                    .forEach(([curve, level, setEra]) => {
+                        result = Math.round(getCurvePoint(curve, level || result));
+                        era = setEra;
+                    });
+            }
 
             // Item Scaling Config by Drop Level, type 51
-            bonuses
-                .map(bonus => bonusData.levelData.itemScalingSetByPlayer[bonus])
-                .filter(exists)
-                .sort(byPrio)
-                .some(([prio, level, curve, offset, setEra]) => {
-                    result = (curve ? Math.round(getCurvePoint(curve, level || playerLevel)) : level) + offset;
-                    era = setEra;
+            if (levelData.itemScalingSetByPlayer) {
+                bonuses
+                    .map(bonus => levelData.itemScalingSetByPlayer[bonus])
+                    .filter(exists)
+                    .sort(byPrio)
+                    .some(([prio, level, curve, offset, setEra]) => {
+                        result = (curve ? Math.round(getCurvePoint(curve, level || playerLevel)) : level) + offset;
+                        era = setEra;
 
-                    return true;
-                });
+                        return true;
+                    });
+            }
 
             // Era Adjust, type 52
-            // This whole bonus is weird. It seems to be used only on profession tools/accessories and makes no sense.
-            bonuses
-                .map(bonus => bonusData.levelData.eraAdjust[bonus])
-                .filter(exists)
-                .forEach(([amount, fallbackAmount, checkEra]) => {
-                    // All of this is shaky speculation.
-                    if (checkEra > era) {
-                        eraAdjust[checkEra] ??= 0;
-                        eraAdjust[checkEra] += amount;
-                        if (era === 0) {
-                            eraAdjust[2] ??= 0
-                            eraAdjust[2] += 4; // Kludge. This makes our results match in-game, but I don't know why.
+            if (levelData.eraAdjust) {
+                bonuses
+                    .map(bonus => levelData.eraAdjust[bonus])
+                    .filter(exists)
+                    .forEach(([amount, fallbackAmount, checkEra]) => {
+                        if (checkEra > era) {
+                            eraAdjust[checkEra] ??= 0;
+                            eraAdjust[checkEra] += amount;
+                            if (era === 0) {
+                                eraAdjust[2] ??= 0;
+                                eraAdjust[2] += 4;
+                            }
+                        } else {
+                            result += checkEra < era ? fallbackAmount : amount;
                         }
-                    } else {
-                        result += checkEra < era ? fallbackAmount : amount;
-                    }
-                });
+                    });
+            }
 
             // Adjust, type 53
-            bonuses
-                .map(bonus => bonusData.levelData.adjust[bonus])
-                .filter(exists)
-                .sort(byPrio)
-                .some(([prio, amount]) => {
-                    result += amount;
+            if (levelData.adjust) {
+                bonuses
+                    .map(bonus => levelData.adjust[bonus])
+                    .filter(exists)
+                    .sort(byPrio)
+                    .some(([prio, amount]) => {
+                        result += amount;
 
-                    return true;
-                });
+                        return true;
+                    });
+            }
         }
 
-        for (let eraData, x = 0; eraData = bonusData.squishEras[x]; x++) {
+        const squishEras = bonusData?.squishEras || [];
+        for (let eraData, x = 0; eraData = squishEras[x]; x++) {
             if (eraData.id > era && eraData.curve.length) {
                 result = Math.round(getCurvePoint(eraData.curve, result));
             }

@@ -76,8 +76,9 @@ const Search = {
      */
     getFavorites(): Types.ItemKeyString[] {
         let favorites;
+        const key = Realms.getCurrentProduct() === Types.Product.Forever ? 'favorites-forever' : 'favorites';
         try {
-            favorites = localStorage.getItem('favorites');
+            favorites = localStorage.getItem(key);
         } catch (e) {
             // Ignore
         }
@@ -153,6 +154,9 @@ const Search = {
         });
 
         Suggestions.init();
+        Realms.registerProductCallback(() => {
+            updateFavoritesButton(Search.getFavorites().length > 0);
+        });
     },
 
     /**
@@ -181,7 +185,7 @@ const Search = {
         const thisRealm = Realms.getCurrentRealm();
         if (!thisRealm) {
             alert('Please select a realm in the top left corner.');
-            (qs('.main .search-bar select') as HTMLSelectElement|null)?.focus();
+            (qs('.main .search-bar select.realm-select') as HTMLSelectElement|null)?.focus();
 
             return;
         }
@@ -395,7 +399,7 @@ function createRow(
     }
 
     const restrictedName = restricted && (Categories.getBonusStat() != null);
-    const isCommodity = item.isCommodity ?? ((item.stack ?? 1) > 1);
+    const isCommodity = item.isCommodity ?? Auctions.isRegionalCommodity(item, Realms.getCurrentRegion());
     const noData = !restricted && (!!item.noData || ((item.quantity || 0) === 0 && (item.price || 0) === 0 && (item.snapshot || 0) === 0));
 
     let tr: HTMLTableRowElement = document.createElement('tr');
@@ -644,8 +648,11 @@ function emptyItemList() {
  * Returns a list of items which are deals from the given list of priced items.
  */
 async function findDeals(itemsList: Types.PricedItem[]): Promise<Types.PricedItem[]> {
-    // Items must be in stock, and must not be commodities.
-    itemsList = itemsList.filter(pricedItem => pricedItem.quantity > 0 && !((pricedItem.stack ?? 1) > 1));
+    const region = Realms.getCurrentRegion();
+    // Items must be in stock; skip region-wide commodities (Retail), but include per-house commodities in Forever.
+    itemsList = itemsList.filter(pricedItem =>
+        pricedItem.quantity > 0 && !Auctions.isRegionalCommodity(pricedItem, region)
+    );
 
     let dealsData = await Auctions.getDeals();
 
@@ -741,11 +748,12 @@ function onRowLeave(event: MouseEvent) {
  * @param {ItemKeyString[]} favorites
  */
 function setFavorites(favorites: Types.ItemKeyString[]) {
+    const key = Realms.getCurrentProduct() === Types.Product.Forever ? 'favorites-forever' : 'favorites';
     try {
         if (favorites.length) {
-            localStorage.setItem('favorites', favorites.join(','));
+            localStorage.setItem(key, favorites.join(','));
         } else {
-            localStorage.removeItem('favorites');
+            localStorage.removeItem(key);
         }
         updateFavoritesButton(favorites.length > 0);
     } catch (e) {
@@ -800,7 +808,10 @@ async function showItemList(itemsList: Types.PricedItem[], includeNeverSeen: boo
     const hasRealmData = arbitrage ? true : !!realmState?.hasRealmData;
     const hasCommodityData = arbitrage ? false : !!realmState?.hasCommodityData;
     const hasArbitrageData = arbitrage ? Object.keys(regionState?.arbitrage ?? {}).length > 0 : true;
-    const currentRealmName = Realms.getCurrentRealm()?.name ?? 'este reino';
+    const currentRealm = Realms.getCurrentRealm();
+    const currentRealmName = currentRealm?.name ?? 'este reino';
+    const currentRegion = currentRealm?.region ?? Realms.getCurrentRegion();
+    const hasRegionalCommodities = Auctions.hasRegionalCommodities(currentRegion);
 
     if (bonusStat != null && realmState) {
         itemKeyAllowList = realmState.bonusStatItems[bonusStat] || [];
@@ -867,7 +878,7 @@ async function showItemList(itemsList: Types.PricedItem[], includeNeverSeen: boo
             }
         }
         const restricted = !paid && !!(item.bonusSuffix || (item.bonusLevel && item.id !== ITEM_PET_CAGE));
-        const isCommodity = item.isCommodity ?? ((item.stack ?? 1) > 1);
+        const isCommodity = item.isCommodity ?? Auctions.isRegionalCommodity(item, currentRegion);
         const noData = !restricted && (!!item.noData || ((item.quantity || 0) === 0 && (item.price || 0) === 0 && (item.snapshot || 0) === 0));
         const missingScanForItem = !showingDeals && noData && (
             arbitrage ? (!hasArbitrageData && includeNeverSeen) : (isCommodity ? !hasCommodityData : !hasRealmData)
@@ -977,11 +988,13 @@ async function showItemList(itemsList: Types.PricedItem[], includeNeverSeen: boo
 
     if (my.rows.length === 0) {
         tbody.appendChild(ce('tr', {className: 'message'}, td = ce('td', {colSpan: colSpan})));
-        if (showingDeals) {
+        if (!Items.hasCatalogData() && Realms.getCurrentProduct() === Types.Product.Forever) {
+            td.appendChild(ct('Faltan los datos del catálogo de WoW Forever (frontend/json/forever/). Copia los archivos generados de Forever y recarga la página.'));
+        } else if (showingDeals) {
             td.appendChild(ct('No hay ofertas disponibles: aun no hay datos de subastas escaneados. Haz un nuevo escaneo en Scan. '));
             td.appendChild(createOpenScanButton());
         } else if (arbitrage && !hasArbitrageData) {
-            td.appendChild(ct('No hay datos de arbitraje guardados. Haz un nuevo escaneo de reinos en Scan para comparar precios entre reinos. '));
+            td.appendChild(ct('No hay datos de arbitraje guardados. Haz un nuevo escaneo en Scan para comparar precios entre mercados. '));
             td.appendChild(createOpenScanButton());
         } else {
             td.appendChild(ct('No results found. Double-check your category and filter settings.'));
@@ -990,9 +1003,13 @@ async function showItemList(itemsList: Types.PricedItem[], includeNeverSeen: boo
         let bannerText = '';
         if (arbitrage && !hasArbitrageData) {
             bannerText = 'Sin datos de arbitraje guardados (mostrando catalogo de items). Haz un nuevo escaneo en Scan para ver precios.';
+        } else if (!arbitrage && currentRealm?.upcoming && !hasRealmData) {
+            bannerText = `Sin datos: ${currentRealmName} todavía no ha salido. Cuando Blizzard lo abra podrás escanearlo en Scan.`;
         } else if (!arbitrage && !hasRealmData && !hasCommodityData) {
-            bannerText = `Sin datos de subastas para ${currentRealmName} (mostrando catalogo del juego). Haz un nuevo escaneo en Scan (con "Incluir commodities" si buscas commodities).`;
-        } else if (!arbitrage && !hasCommodityData && shownHasMissingCommodity) {
+            bannerText = hasRegionalCommodities
+                ? `Sin datos de subastas para ${currentRealmName} (mostrando catalogo del juego). Haz un nuevo escaneo en Scan (con "Incluir commodities" si buscas commodities).`
+                : `Sin datos de subastas para ${currentRealmName} (mostrando catalogo del juego). Haz un nuevo escaneo en Scan para descargar subastas y commodities de esta casa.`;
+        } else if (!arbitrage && hasRegionalCommodities && !hasCommodityData && shownHasMissingCommodity) {
             bannerText = 'Commodities sin escanear: haz un nuevo escaneo con "Incluir commodities" habilitado para ver precios de materiales apilables.';
         } else if (!arbitrage && !hasRealmData && hasCommodityData) {
             bannerText = `${currentRealmName} no tiene datos escaneados todavia (solo commodities). Haz un nuevo escaneo en Scan para ver items del reino.`;
