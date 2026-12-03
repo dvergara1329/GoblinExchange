@@ -1,6 +1,8 @@
 # GoblinExchange - Undermine Exchange local (Windows 10/11 - Region US)
 
-Version local simplificada de Undermine Exchange (`shatari` + `shatari-front` + `shatari-data`) para escanear bajo demanda las casas de subastas de **Americas (US)** y buscar items o mascotas en todos los reinos a la vez con **Arbitrage Mode** y funciones de Patreon habilitadas.
+> Este proyecto es una copia derivada de Shatari (Erorus) para uso personal y local, no oficial. No esta afiliado a Erorus, Undermine Exchange, Blizzard Entertainment ni Battle.net. No esta pensado para distribucion publica ni uso comercial. Las funciones de pago de Undermine Exchange (Patreon) quedan habilitadas solo en esta copia local. Si usas el sitio original, apoya a su autor.
+
+Version local simplificada de Undermine Exchange (`shatari` + `shatari-front` + `shatari-data`) para escanear bajo demanda las casas de subastas de **Americas (US)** y buscar items o mascotas en todos los reinos a la vez con **Arbitrage Mode** y las funciones de pago habilitadas en esta copia local.
 
 El servidor y el escaner usan solo **Node.js** (sin Docker ni nginx). El frontend ya viene compilado en `frontend/dist/`. Los **datos estaticos del juego** (items, mascotas, bonuses, categorias y traducciones, derivados de los archivos DB2 de Blizzard) **no se incluyen en este repositorio: se generan localmente** en tu PC con `shatari-data` (seccion 3, se hace una vez por parche de WoW). La fuente de interfaz de Blizzard **Friz Quadrata** (`frizqt__.ttf`) tampoco se incluye; el texto usa una fuente del sistema.
 
@@ -172,4 +174,6 @@ Tambien puedes ejecutarlo directamente con `node tools/check-item.js --help`. De
 - Los iconos y tooltips de items/mascotas se cargan desde Wowhead (`wowhead.com` / `wow.zamimg.com`) si tienes internet.
 - Este paquete mantiene ~48 horas de historial minimo en disco y omite el generador de addons LUA, pingbacks externos y otras regiones (EU/KR/TW/Classic).
 - Los datos del juego derivan de archivos de Blizzard Entertainment y se generan solo en tu equipo; no los subas a ningun repositorio publico. Las credenciales de Battle.net tambien se quedan en tu `credentials` local.
-- Este proyecto se basa en [shatari](https://github.com/erorus/shatari), [shatari-front](https://github.com/erorus/shatari-front) y [shatari-data](https://github.com/erorus/shatari-data) de Gerard Dombroski (Erorus), licenciados bajo Apache-2.0 (ver `LICENSE`), con cambios para uso local.
+## Creditos y licencia
+
+El proyecto base es [Shatari](https://github.com/erorus/shatari), [shatari-front](https://github.com/erorus/shatari-front) y [shatari-data](https://github.com/erorus/shatari-data), de Gerard Dombroski (Erorus), licenciados bajo Apache-2.0. Este repositorio mantiene el archivo `LICENSE` original y declara que los cambios son propios (scan local en Windows, `server.js`, `scan-control.js`, categorias, nombres de reinos, borrado con progreso, `check-item`). World of Warcraft, Battle.net, Blizzard Entertainment y los nombres relacionados son marcas de Blizzard Entertainment. Los datos del juego se generan localmente desde archivos de Blizzard y no se redistribuyen.
