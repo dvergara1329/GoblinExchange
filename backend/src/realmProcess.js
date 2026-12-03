@@ -46,11 +46,12 @@ const realmProcess = new function () {
      * @param {number} connectedRealmId
      * @param {number} thisSnapshot
      * @param {object} data  The parsed JSON response from the API
+     * @param {boolean} [saveHistory=false]  When true, also maintains per-item .bin history/listing files and auctionsMap.json
      * @return {object} All the item stats from the snapshot, keyed by item key.
      */
-    this.processConnectedRealmAuctions = async function (product, connectedRealmId, thisSnapshot, data) {
+    this.processConnectedRealmAuctions = async function (product, connectedRealmId, thisSnapshot, data, saveHistory = false) {
         tooOld = thisSnapshot - Constants.MAX_HISTORY;
-        const ItemKey = new ItemKeyClass(product);
+        const ItemKey = new ItemKeyClass(product, itemList);
 
         const stats = {};
         const bonusStatItems = {};
@@ -62,144 +63,150 @@ const realmProcess = new function () {
             pet_species_id: Constants.MODIFIER_BATTLE_PET_SPECIES,
         };
 
-        const curAucMap = {};
+        const curAucMap = saveHistory ? {} : null;
+        const auctions = data.auctions || [];
+        const orderedAuctions = saveHistory ? auctions.sort((a, b) => a.id - b.id) : auctions;
 
-        (data.auctions || []).sort((a, b) => a.id - b.id).forEach(auction => {
+        for (let i = 0; i < orderedAuctions.length; i++) {
+            const auction = orderedAuctions[i];
             const itemId = auction.item.id;
             const itemData = itemList[itemId];
             if (!itemData) {
-                return;
+                continue;
             }
 
             const price = auction.unit_price || auction.buyout || auction.bid;
             const quantity = auction.quantity;
 
             if (!price || !quantity) {
-                return;
+                continue;
             }
 
-            const aucKey = `${auction.id.toString(36)}-${quantity},`;
+            const aucKey = saveHistory ? `${auction.id.toString(36)}-${quantity},` : '';
 
             // Simple (transmog mode) stats, in the auc array.
             {
                 const itemKey = itemData['class'] === Constants.CLASS_BATTLE_PET ?
                     ItemKeySerialize.stringify({itemId: itemId, itemSuffix: 0, itemLevel: auction.item.pet_species_id || 0}) :
                     ItemKeySerialize.stringify({itemId: itemId, itemSuffix: 0, itemLevel: 0});
-                if (!stats[itemKey]) {
-                    stats[itemKey] = {
-                        p: 0,
-                        q: 0,
-                        auc: {},
-                    };
+                let item = stats[itemKey];
+                if (!item) {
+                    item = saveHistory ? {p: 0, q: 0, auc: {}} : {p: 0, q: 0};
+                    stats[itemKey] = item;
                 }
-                curAucMap[itemKey] ??= '';
-                curAucMap[itemKey] += aucKey;
-
-                const item = stats[itemKey];
                 if (!item.p || item.p > price) {
                     item.p = price;
                 }
                 item.q += quantity;
 
-                item.auc[price] = (item.auc[price] || 0) + quantity;
+                if (saveHistory) {
+                    curAucMap[itemKey] ??= '';
+                    curAucMap[itemKey] += aucKey;
+                    item.auc[price] = (item.auc[price] || 0) + quantity;
+                }
             }
 
             // Specifics for equipment and battle pets.
             if (Constants.CLASSES_WITH_SPECIFICS.includes(itemData['class'])) {
                 const itemKeyFull = ItemKeySerialize.stringify(ItemKey.get(auction.item));
-                if (!stats[itemKeyFull]) {
-                    stats[itemKeyFull] = {
-                        p: 0,
-                        q: 0,
-                        specifics: [],
-                    };
+                let item = stats[itemKeyFull];
+                if (!item) {
+                    item = saveHistory ? {p: 0, q: 0, specifics: []} : {p: 0, q: 0};
+                    stats[itemKeyFull] = item;
                 }
-                curAucMap[itemKeyFull] ??= '';
-                curAucMap[itemKeyFull] += aucKey;
-
-                const item = stats[itemKeyFull];
                 if (!item.p || item.p > price) {
                     item.p = price;
                 }
                 item.q += quantity;
 
-                const spec = [
-                    price,
-                    [],
-                    auction.item.bonus_lists || [],
-                ];
-                const foundModifiers = {};
-                (auction.item.modifiers || []).forEach(modifier => {
-                    foundModifiers[modifier.type] = true;
-                    spec[1].push([modifier.type, modifier.value]);
-                });
-                if (itemData['class'] === Constants.CLASS_BATTLE_PET) {
-                    // Blizzard pulls out some pet attributes from the modifiers, but we push them back in.
-                    for (let petKeyName in petKeysToModifiers) {
-                        if (
-                            petKeysToModifiers.hasOwnProperty(petKeyName) &&
-                            !foundModifiers[petKeysToModifiers[petKeyName]] &&
-                            auction.item.hasOwnProperty(petKeyName)
-                        ) {
-                            spec[1].push([petKeysToModifiers[petKeyName], auction.item[petKeyName]]);
+                if (saveHistory) {
+                    curAucMap[itemKeyFull] ??= '';
+                    curAucMap[itemKeyFull] += aucKey;
+
+                    const spec = [
+                        price,
+                        [],
+                        auction.item.bonus_lists || [],
+                    ];
+                    const foundModifiers = {};
+                    (auction.item.modifiers || []).forEach(modifier => {
+                        foundModifiers[modifier.type] = true;
+                        spec[1].push([modifier.type, modifier.value]);
+                    });
+                    if (itemData['class'] === Constants.CLASS_BATTLE_PET) {
+                        // Blizzard pulls out some pet attributes from the modifiers, but we push them back in.
+                        for (let petKeyName in petKeysToModifiers) {
+                            if (
+                                petKeysToModifiers.hasOwnProperty(petKeyName) &&
+                                !foundModifiers[petKeysToModifiers[petKeyName]] &&
+                                auction.item.hasOwnProperty(petKeyName)
+                            ) {
+                                spec[1].push([petKeysToModifiers[petKeyName], auction.item[petKeyName]]);
+                            }
                         }
                     }
+                    item.specifics.push(spec);
                 }
-                item.specifics.push(spec);
 
                 ItemKey.getBonusStats(auction.item)
                     .forEach(statId => bonusStatItems[statId] = (bonusStatItems[statId] || new Set()).add(itemKeyFull));
             }
-        });
-
-        aliveness.checkIn();
-
-        const prevAucMap = await getPriorAuctionsMap(connectedRealmId);
-        const isEmptyObj = obj => {
-            for (const _ in obj) {
-                if (Object.hasOwn(obj, _)) {
-                    return false;
-                }
-            }
-            return true;
-        };
-        if (isEmptyObj(prevAucMap)) {
-            const realmState = await RealmState.get(connectedRealmId);
-            realmState.summary ??= {};
-            for (let itemKeyString in realmState.summary) {
-                const [snapshot, price, quantity] = realmState.summary[itemKeyString];
-                if (quantity > 0) {
-                    prevAucMap[itemKeyString] = '';
-                }
-            }
         }
 
-        const itemKeysToUpdate = new Set();
-        Object.keys(curAucMap).forEach(itemKeyString => {
-            if (curAucMap[itemKeyString] === prevAucMap[itemKeyString]) {
-                delete prevAucMap[itemKeyString];
-            } else {
-                itemKeysToUpdate.add(itemKeyString);
-            }
-        });
-        Object.keys(prevAucMap).forEach(itemKeyString => itemKeysToUpdate.add(itemKeyString));
-
         aliveness.checkIn();
 
-        logMsg("found " + itemKeysToUpdate.size + " items to update", connectedRealmId);
-
-        let running = [];
-        for (const itemKey of itemKeysToUpdate) {
-            while (running.length >= CONCURRENT_ITEM_LIMIT) {
-                await Runner.waitForOne(running);
+        if (saveHistory) {
+            const prevAucMap = await getPriorAuctionsMap(connectedRealmId);
+            const isEmptyObj = obj => {
+                for (const _ in obj) {
+                    if (Object.hasOwn(obj, _)) {
+                        return false;
+                    }
+                }
+                return true;
+            };
+            if (isEmptyObj(prevAucMap)) {
+                const realmState = await RealmState.get(connectedRealmId);
+                realmState.summary ??= {};
+                for (let itemKeyString in realmState.summary) {
+                    const [snapshot, price, quantity] = realmState.summary[itemKeyString];
+                    if (quantity > 0) {
+                        prevAucMap[itemKeyString] = '';
+                    }
+                }
             }
+
+            const itemKeysToUpdate = new Set();
+            Object.keys(curAucMap).forEach(itemKeyString => {
+                if (curAucMap[itemKeyString] === prevAucMap[itemKeyString]) {
+                    delete prevAucMap[itemKeyString];
+                } else {
+                    itemKeysToUpdate.add(itemKeyString);
+                }
+            });
+            Object.keys(prevAucMap).forEach(itemKeyString => itemKeysToUpdate.add(itemKeyString));
 
             aliveness.checkIn();
 
-            stats[itemKey] ??= {};
-            running.push(Runner.wrap(updateRealmItem(connectedRealmId, itemKey, thisSnapshot, stats[itemKey])));
+            logMsg("found " + itemKeysToUpdate.size + " items to update", connectedRealmId);
+
+            let running = [];
+            for (const itemKey of itemKeysToUpdate) {
+                while (running.length >= CONCURRENT_ITEM_LIMIT) {
+                    await Runner.waitForOne(running);
+                }
+
+                aliveness.checkIn();
+
+                stats[itemKey] ??= {};
+                running.push(Runner.wrap(updateRealmItem(connectedRealmId, itemKey, thisSnapshot, stats[itemKey])));
+            }
+            await Promise.all(running);
+
+            await putPriorAuctionsMap(connectedRealmId, curAucMap);
+        } else {
+            logMsg("fast mode: skipping per-item history files (" + Object.keys(stats).length + " items)", connectedRealmId);
         }
-        await Promise.all(running);
 
         const results = {
             stats: stats,
@@ -207,8 +214,6 @@ const realmProcess = new function () {
         };
         Object.keys(bonusStatItems)
             .forEach(statKey => results.bonusStatItems[statKey] = Array.from(bonusStatItems[statKey].values()));
-
-        await putPriorAuctionsMap(connectedRealmId, curAucMap);
 
         return results;
     }
@@ -221,6 +226,7 @@ const realmProcess = new function () {
      * @param {number} thisSnapshot
      * @param {object} items
      * @param {object} bonusStatItems
+     * @param {boolean} [saveHistory=false]
      * @return {Promise<number[]>} Updated snapshots list.
      */
     this.updateRealmState = async function (
@@ -229,11 +235,30 @@ const realmProcess = new function () {
         thisSnapshot,
         items,
         bonusStatItems,
+        saveHistory = false,
     ){
         const realmState = await RealmState.get(connectedRealmId);
         realmState.lastCheck = checkStart;
         realmState.snapshot = thisSnapshot;
         realmState.summary ??= {};
+
+        if (!saveHistory) {
+            // In fast mode, items that vanished since the previous scan were not added to `items` by updateRealmItem.
+            // Preserve their last-seen timestamp and price while resetting quantity to 0, matching full mode.
+            for (let itemKey in realmState.summary) {
+                if (!Object.prototype.hasOwnProperty.call(realmState.summary, itemKey)) {
+                    continue;
+                }
+                if (!Object.prototype.hasOwnProperty.call(items, itemKey) && realmState.summary[itemKey][2] > 0) {
+                    realmState.summary[itemKey] = [
+                        realmState.summary[itemKey][0],
+                        realmState.summary[itemKey][1],
+                        0,
+                    ];
+                }
+            }
+        }
+
         for (let itemKey in items) {
             if (!items.hasOwnProperty(itemKey)) {
                 continue;
@@ -380,15 +405,23 @@ async function main () {
         switch (m.action) {
             case 'start': {
                 region = m.data.region;
-                itemList = m.data.itemList;
+                const saveHistory = !!m.data.saveHistory;
 
                 let result;
                 try {
+                    if (m.data.itemList) {
+                        itemList = m.data.itemList;
+                    } else {
+                        const listPath = Path.resolve(Constants.GAME_DIR(m.data.product), 'items.all.json');
+                        itemList = JSON.parse(await fs.readFile(listPath, 'utf8'));
+                    }
+
                     result = await realmProcess.processConnectedRealmAuctions(
                         m.data.product,
                         m.data.connectedRealmId,
                         m.data.thisSnapshot,
                         m.data.data,
+                        saveHistory,
                     );
 
                     logMsg(`logging ${Object.keys(result.stats).length} updates in realm state summary`, m.data.connectedRealmId);
@@ -399,6 +432,7 @@ async function main () {
                         m.data.thisSnapshot,
                         result.stats,
                         result.bonusStatItems,
+                        saveHistory,
                     );
 
                     logMsg(`returning to parent`, m.data.connectedRealmId);

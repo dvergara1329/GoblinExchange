@@ -13,7 +13,7 @@ import Search from "./Search";
 import * as Types from "./Types";
 
 const REGION: Types.Region = 'us';
-const THREAD_OPTIONS = [2, 4, 6, 8, 12];
+const THREAD_OPTIONS = [1, 2, 3, 4, 5, 6, 8, 12];
 const DEFAULT_THREADS = 6;
 const STALE_AFTER = MS_HOUR;
 const POLL_RUNNING = 1 * MS_SEC;
@@ -39,7 +39,9 @@ type ModuleVars = {
     mode: Mode;
     selected: Set<number>;
     commodities: boolean;
+    history: boolean;
     concurrency: number;
+    concurrencyCustom: boolean;
     filter: string;
     built: boolean;
     pollTimer: number|undefined;
@@ -57,6 +59,7 @@ type ModuleVars = {
         progressText: HTMLElement,
         resultText: HTMLElement,
         errorText: HTMLElement,
+        history: HTMLInputElement,
         commodities: HTMLInputElement,
         filter: HTMLInputElement,
         threads: HTMLSelectElement,
@@ -69,7 +72,9 @@ const my: ModuleVars = {
     mode: 'all',
     selected: new Set(),
     commodities: false,
+    history: false,
     concurrency: DEFAULT_THREADS,
+    concurrencyCustom: false,
     filter: '',
     built: false,
     pollTimer: undefined,
@@ -231,10 +236,15 @@ function renderPanel() {
     });
 
     refs.manualBox.style.display = my.mode === 'manual' ? '' : 'none';
+    refs.history.disabled = running;
+    refs.history.checked = my.history;
     refs.commodities.disabled = running;
     refs.commodities.checked = my.commodities;
     refs.threads.disabled = running;
     refs.threads.value = String(my.concurrency);
+    if (my.status?.defaults) {
+        refs.threads.title = `Cuantos reinos se procesan a la vez (por defecto ${my.status.defaults.concurrency} segun ${my.status.defaults.cpus} nucleos de CPU, tope 6). Si Battle.net limita, el escaner baja este numero solo.`;
+    }
 
     my.rows.forEach((rec, id) => {
         rec.time.textContent = realmTimeText(id);
@@ -247,7 +257,8 @@ function renderPanel() {
     });
 
     const count = targetCount();
-    const threadsNote = ` con ${my.concurrency} hilos`;
+    const modeNote = my.history ? 'con historial por item' : 'modo rapido';
+    const threadsNote = ` (${modeNote}, ${my.concurrency} hilos)`;
     refs.summary.textContent = my.mode === 'manual' ?
         `${my.selected.size} reino(s) seleccionado(s)${threadsNote}.` :
         `Se escanearan ${count} reino(s)` + (my.commodities ? ' y las commodities' : '') + `${threadsNote}.`;
@@ -385,16 +396,41 @@ function buildPanel() {
     manualBox.appendChild(tools);
     manualBox.appendChild(realmList);
 
+    const optionsBox = ce('div', {className: 'scan-options'});
+    optionsBox.appendChild(ce('div', {className: 'scan-options-title'}, ct('Que escanear')));
+
+    const currentState = ce('input', {type: 'checkbox', checked: true, disabled: true});
+    const currentStateLabel = ce('label', {
+        className: 'scan-option scan-option-locked',
+        title: 'Siempre activo: actualiza los precios y cantidades actuales de cada reino para busqueda, medianas de region y Arbitrage Mode.',
+    }, currentState);
+    currentStateLabel.appendChild(ct(' Estado actual (precios para busqueda y arbitraje)'));
+
+    const history = ce('input', {type: 'checkbox'});
+    history.addEventListener('change', () => {
+        my.history = history.checked;
+        renderPanel();
+    });
+    const historyLabel = ce('label', {
+        className: 'scan-option',
+        title: 'Escribe un archivo por item con todas las subastas individuales y el historial de precios para graficos. Muy lento en disco (miles de archivos por reino).',
+    }, history);
+    historyLabel.appendChild(ct(' Guardar historial por item (lento)'));
+
     const commodities = ce('input', {type: 'checkbox'});
     commodities.addEventListener('change', () => {
         my.commodities = commodities.checked;
         renderPanel();
     });
     const commoditiesLabel = ce('label', {
-        className: 'scan-commodities',
+        className: 'scan-option',
         title: 'Materiales y otros items apilables se publican una sola vez para toda la region. La descarga es grande y lenta; no hace falta para mascotas ni equipo.',
     }, commodities);
     commoditiesLabel.appendChild(ct(' Incluir commodities (materiales apilables; descarga grande)'));
+
+    optionsBox.appendChild(currentStateLabel);
+    optionsBox.appendChild(historyLabel);
+    optionsBox.appendChild(commoditiesLabel);
 
     const summary = ce('div', {className: 'scan-summary'});
 
@@ -403,7 +439,7 @@ function buildPanel() {
         my.error = '';
         const ids = targetIds();
         try {
-            await ScanState.start(ids, my.commodities, my.concurrency);
+            await ScanState.start(ids, my.commodities, my.concurrency, my.history);
         } catch (e) {
             my.error = e instanceof Error ? e.message : String(e);
         }
@@ -432,11 +468,12 @@ function buildPanel() {
     THREAD_OPTIONS.forEach(count => {
         threads.appendChild(ce('option', {value: String(count)}, ct(String(count))));
     });
-    threads.value = String(DEFAULT_THREADS);
+    threads.value = String(my.concurrency);
     threads.addEventListener('change', () => {
         const parsed = parseInt(threads.value, 10);
         if (THREAD_OPTIONS.includes(parsed)) {
             my.concurrency = parsed;
+            my.concurrencyCustom = true;
             renderPanel();
         }
     });
@@ -460,7 +497,7 @@ function buildPanel() {
     panel.appendChild(ce('h3', {}, ct('Escanear subastas (US)')));
     panel.appendChild(modeList);
     panel.appendChild(manualBox);
-    panel.appendChild(commoditiesLabel);
+    panel.appendChild(optionsBox);
     panel.appendChild(summary);
     panel.appendChild(actions);
     panel.appendChild(barRow);
@@ -471,7 +508,7 @@ function buildPanel() {
 
     my.refs = {
         modeLabels, manualBox, realmList, summary, start, cancel, bar, barFill,
-        progressText, resultText, errorText, commodities, filter, threads,
+        progressText, resultText, errorText, history, commodities, filter, threads,
     };
 }
 
@@ -508,6 +545,9 @@ async function poll() {
         const wasRunning = my.wasRunning;
         my.status = status;
         my.wasRunning = status.running;
+        if (!my.concurrencyCustom && status.defaults?.concurrency && THREAD_OPTIONS.includes(status.defaults.concurrency)) {
+            my.concurrency = status.defaults.concurrency;
+        }
         if (status.scan && wasRunning && !status.running) {
             onFinished(status.scan);
         }

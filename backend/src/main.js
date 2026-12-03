@@ -11,7 +11,7 @@ const ItemKeySerialize = require('./itemKeySerialize');
 const Runner = require('./runner');
 const RunOnce = require('./runOnce');
 const ShatariWriter = require('./shatariWriter');
-const {mapPool} = require('./pool');
+const {mapPool, getCpuCount, getDefaultConcurrency} = require('./pool');
 const RealmState = require('./realmState');
 const RegionState = require('./regionState');
 const TokenState = require('./tokenState');
@@ -30,7 +30,7 @@ const regions = [
 ];
 
 const CONCURRENT_REALM_LIMIT = 4;
-const SCAN_CONCURRENCY_DEFAULT = 6;
+const SCAN_CONCURRENCY_DEFAULT = getDefaultConcurrency();
 const SCAN_CONCURRENCY_MAX = 12;
 
 const scanMinutes = Math.max(5, parseInt(process.env.SCAN_INTERVAL_MINUTES || '60', 10) || 60);
@@ -47,6 +47,7 @@ let dealsLastRun = {};
 let dealsRunning = false;
 let pendingDealsRefresh = false;
 let scanMode = false;
+let saveItemHistory = process.argv.includes('--history');
 
 const realmQueue = {
     pending: [],
@@ -587,7 +588,7 @@ async function readScanHistory() {
  * One-shot scan of the requested connected realms, then a deals/arbitrage refresh. When started with fork(), progress
  * is reported to the parent via process.send, and {action: 'cancel'} on the IPC channel stops after in-flight realms.
  *
- * Args: --realms all|<id,id,...> [--commodities] [--concurrency N]
+ * Args: --realms all|<id,id,...> [--commodities] [--history] [--concurrency N]
  */
 function parseScanConcurrency(args) {
     const index = args.indexOf('--concurrency');
@@ -608,6 +609,8 @@ async function runScan(args) {
     const optIndex = args.indexOf('--realms');
     const realmsArg = optIndex >= 0 ? (args[optIndex + 1] || '') : 'all';
     const includeCommodities = args.includes('--commodities');
+    const includeHistory = args.includes('--history');
+    saveItemHistory = includeHistory;
     let concurrency = parseScanConcurrency(args);
 
     const status = {
@@ -621,6 +624,7 @@ async function runScan(args) {
         error: null,
         message: '',
         commodities: includeCommodities,
+        history: includeHistory,
         realms: {},
     };
     const report = () => {
@@ -708,7 +712,10 @@ async function runScan(args) {
         status.concurrency = concurrency;
         ids.forEach(id => status.realms[id] = {state: 'pending'});
         report();
-        logMsg(`Scan: ${ids.length} realms requested, concurrency ${concurrency}.`);
+        logMsg(
+            `Scan: ${ids.length} realms requested, concurrency ${concurrency} (${getCpuCount()} CPUs), ` +
+            `mode ${includeHistory ? 'full (per-item history)' : 'fast (current state only)'}.`
+        );
 
         api.setRateLimitHandler(statusCode => {
             const next = Math.max(1, concurrency - 1);
@@ -925,11 +932,11 @@ function processConnectedRealmAuctions(connectedRealmId, checkStart, thisSnapsho
             data: {
                 product,
                 region,
-                itemList: itemList[product],
                 connectedRealmId,
                 checkStart,
                 thisSnapshot,
                 data,
+                saveHistory: saveItemHistory,
             }
         });
     });

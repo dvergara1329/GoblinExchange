@@ -2,6 +2,7 @@ const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
 const {fork} = require('child_process');
+const {getCpuCount, getDefaultConcurrency} = require('./backend/src/pool');
 
 const ROOT_DIR = __dirname;
 const MAIN_JS = path.join(ROOT_DIR, 'backend', 'src', 'main.js');
@@ -11,6 +12,8 @@ const HISTORY_FILE = path.join(ROOT_DIR, 'backend', 'scan-history.json');
 
 const COMMODITY_REALM_ID = 0x7F00;
 const CANCEL_GRACE_MS = 90 * 1000;
+const CPU_COUNT = getCpuCount();
+const DEFAULT_CONCURRENCY = getDefaultConcurrency();
 
 const autoMinutes = Math.max(0, parseInt(process.env.AUTO_SCAN_MINUTES || '0', 10) || 0);
 
@@ -105,19 +108,20 @@ async function getStatus() {
         scan: current,
         coverage: await buildCoverage(),
         auto: {minutes: autoMinutes, nextAt: nextAutoAt},
+        defaults: {concurrency: DEFAULT_CONCURRENCY, cpus: CPU_COUNT},
     };
 }
 
 function normalizeConcurrency(value) {
     const parsed = parseInt(value, 10);
     if (!Number.isInteger(parsed)) {
-        return 6;
+        return DEFAULT_CONCURRENCY;
     }
 
     return Math.min(12, Math.max(1, parsed));
 }
 
-async function start({realms, commodities, concurrency}) {
+async function start({realms, commodities, concurrency, history}) {
     if (child) {
         throw new ApiError(409, 'Ya hay un escaneo en curso.');
     }
@@ -141,9 +145,13 @@ async function start({realms, commodities, concurrency}) {
         throw new ApiError(400, 'Parametro "realms" invalido.');
     }
 
-    const args = ['scan', '--realms', realmsArg || 'none', '--concurrency', String(normalizeConcurrency(concurrency))];
+    const resolvedConcurrency = normalizeConcurrency(concurrency);
+    const args = ['scan', '--realms', realmsArg || 'none', '--concurrency', String(resolvedConcurrency)];
     if (commodities) {
         args.push('--commodities');
+    }
+    if (history) {
+        args.push('--history');
     }
 
     current = {
@@ -157,6 +165,8 @@ async function start({realms, commodities, concurrency}) {
         error: null,
         message: '',
         commodities: !!commodities,
+        history: !!history,
+        concurrency: resolvedConcurrency,
         realms: {},
     };
 
@@ -164,7 +174,10 @@ async function start({realms, commodities, concurrency}) {
     child = proc;
     let killTimer = null;
 
-    console.log(`[scan] Iniciando escaneo (${realms === 'all' ? 'todos los reinos' : realmsArg.split(',').filter(Boolean).length + ' reinos'}${commodities ? ' + commodities' : ''}, ${normalizeConcurrency(concurrency)} hilos).`);
+    console.log(
+        `[scan] Iniciando escaneo (${realms === 'all' ? 'todos los reinos' : realmsArg.split(',').filter(Boolean).length + ' reinos'}` +
+        `${commodities ? ' + commodities' : ''}, ${history ? 'con historial por item' : 'modo rapido'}, ${resolvedConcurrency} hilos).`
+    );
 
     proc.on('message', m => {
         if (m && m.type === 'scan-status' && child === proc) {

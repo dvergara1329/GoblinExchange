@@ -2,9 +2,9 @@ const fs = require('fs');
 const Path = require('path');
 const Constants = require('./constants');
 
-module.exports = function (product) {
+module.exports = function (product, existingItemData) {
     const bonusData = JSON.parse(fs.readFileSync(Path.resolve(Constants.GAME_DIR(product), 'bonuses.json')));
-    const itemData = JSON.parse(fs.readFileSync(Path.resolve(Constants.GAME_DIR(product), 'items.all.json')));
+    const itemData = existingItemData || JSON.parse(fs.readFileSync(Path.resolve(Constants.GAME_DIR(product), 'items.all.json')));
 
     /**
      * @typedef {object} Modifier

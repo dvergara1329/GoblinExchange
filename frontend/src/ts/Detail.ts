@@ -540,6 +540,13 @@ function populateAuctions(item: Types.Item, itemState: Types.ItemState) {
     const table = ce('table');
     scroller.appendChild(table);
 
+    if (itemState.quantity > 0 && itemState.auctions.length === 0 && itemState.specifics.length === 0) {
+        scroller.appendChild(ce('div', {className: 'fast-mode-note'}, ct(
+            'Modo rapido: solo se guardo el estado actual (precio y cantidad). ' +
+            'Activa "Guardar historial por item" en Scan para ver cada subasta y los graficos historicos.'
+        )));
+    }
+
     const onRowClick = (tr: HTMLTableRowElement) => {
         const input = qs('.main .main-result .item .details .quantity-calc input') as HTMLInputElement;
         input.value = tr.dataset.runningQuantity ?? '1';

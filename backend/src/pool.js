@@ -1,4 +1,34 @@
+const os = require('os');
+
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+const SCAN_CONCURRENCY_DEFAULT_CAP = 6;
+
+/**
+ * Returns the logical CPU core count on this host (minimum 1).
+ *
+ * @return {number}
+ */
+function getCpuCount() {
+    const cpus = os.cpus();
+
+    return Array.isArray(cpus) && cpus.length > 0 ? cpus.length : 1;
+}
+
+/**
+ * Default scan concurrency when each realm runs in its own child process:
+ * leaves one core free for the parent process / local server / OS when possible,
+ * and caps at 6 to stay within Battle.net rate limits.
+ *
+ * @param {number} [cap]
+ * @return {number}
+ */
+function getDefaultConcurrency(cap = SCAN_CONCURRENCY_DEFAULT_CAP) {
+    const cpus = getCpuCount();
+    const cpuBound = cpus > 1 ? cpus - 1 : 1;
+
+    return Math.max(1, Math.min(cap, cpuBound));
+}
 
 /**
  * Runs worker(item) over items with at most getLimit() calls in flight.
@@ -44,4 +74,4 @@ async function mapPool(items, worker, getLimit) {
     }
 }
 
-module.exports = {mapPool};
+module.exports = {mapPool, getCpuCount, getDefaultConcurrency};

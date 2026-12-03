@@ -91,13 +91,18 @@ Repite los pasos 2 a 4 cuando salga un parche con items o mascotas nuevas.
 
 Arriba, junto al boton rojo **Search**, esta el boton **Scan**. Al pulsarlo se abre un panel:
 
-- **Todos los reinos**: escanea todos los reinos conectados de US (lento).
+- **Todos los reinos**: escanea todos los reinos conectados de US.
 - **Solo mi reino actual**: el reino elegido en el selector de arriba a la izquierda.
 - **Solo los que nunca se han escaneado** / **los que nunca se escanearon o tienen mas de 1 hora**: para completar o refrescar.
 - **Seleccion manual**: buscador de reinos, casillas por reino y atajos (*Marcar visibles*, *Desmarcar todos*, *Mi reino*).
+
+En **Que escanear** puedes elegir que datos guardar:
+
+- **Estado actual (precios para busqueda y arbitraje)** (siempre activo): guarda el resumen actual de cada reino (`<reino>/state.bin`) y calcula medianas de region (`global/region-us.bin`) y ofertas/arbitraje (`global/deals-us.bin`). Este es el **modo rapido por defecto**: omite la escritura de miles de archivos individuales por item y acelera drasticamente el escaneo en Windows. En la vista de detalle de un item seguiras viendo estadisticas base y la tabla de precios actuales por reino; los graficos historicos y el listado individual de subastas simplemente no se muestran.
+- **Guardar historial por item (lento)** (desactivado por defecto): ademas escribe un archivo `.bin` por cada item de cada reino (y `auctionsMap.json`) con cada subasta individual y el historial horario/diario para los graficos. Solo activalo si necesitas esos graficos o el detalle por subasta, ya que crea/actualiza decenas de miles de archivos por reino.
 - **Incluir commodities** (desactivado por defecto): materiales y otros items apilables; es una descarga grande que no hace falta para mascotas ni equipo.
 
-Pulsa **Escanear**: veras una barra de progreso, el estado de cada reino y el boton muestra `Scan N/M`. En esa misma barra, el selector **Hilos** (2, 4, 6, 8 o 12; por defecto 6) indica cuantos reinos se descargan y procesan a la vez. Si Battle.net responde 429 o un error 5xx, el escaner reintenta con espera creciente y baja la concurrencia (nunca por encima de 12). Puedes **Cancelar** (termina los reinos que ya estan en curso y calcula el arbitraje con lo escaneado). Solo puede haber un escaneo a la vez.
+Pulsa **Escanear**: veras una barra de progreso, el estado de cada reino y el boton muestra `Scan N/M`. En esa misma barra, el selector **Hilos** (de 1 a 12) indica cuantos reinos se descargan y procesan a la vez. Como cada reino usa su propio proceso hijo en Node.js, la concurrencia por defecto se limita automaticamente segun los nucleos de CPU detectados (`min(6, max(1, os.cpus().length - 1))`), dejando un nucleo libre para el servidor/sistema y evitando saturar CPU o disparar limites de Battle.net. Si Battle.net responde 429 o un error 5xx, el escaner reintenta con espera creciente y baja la concurrencia (nunca por encima de 12). Puedes **Cancelar** (termina los reinos que ya estan en curso y calcula el arbitraje con lo escaneado). Solo puede haber un escaneo a la vez.
 
 Al terminar, la pagina recarga sola los datos y repite tu ultima busqueda. Debajo de la barra superior, una linea indica **cuantos reinos tienen datos y cuando se escaneo el mas reciente y el mas antiguo**; en el panel, cada reino muestra "escaneado hace X". **El Arbitrage Mode solo compara los reinos ya escaneados**, y el porcentaje que muestra es sobre esos reinos, no sobre los 80+ de la region. "Sin cambios" significa que Blizzard aun no publico un snapshot nuevo (los datos ya estaban al dia; Blizzard actualiza cada hora aproximadamente).
 
@@ -133,12 +138,12 @@ Escanea todos los reinos al arrancar y luego cada 60 minutos (omite el ciclo si 
 
 - `start.bat`: launcher para Windows.
 - `check-port.js`: comprueba que el puerto este libre antes de arrancar.
-- `server.js`: servidor HTTP local (escucha en 127.0.0.1 y ::1, asi `localhost` funciona en Windows) en Node.js (sirve `frontend/dist/`, `/json/` y `/data/` con `Content-Encoding: gzip` y rewrite de `/data/cached/`, y la API local `/api/scan*`).
+- `server.js`: servidor HTTP local (escucha en 127.0.0.1 y ::1, asi `localhost` funciona en Windows) en Node.js (sirve `frontend/dist/`, `/json/` y `/data/` con `Content-Encoding: gzip`, rewrite de `/data/cached/`, respaldo desde `<reino>/state.bin` cuando no existen archivos por item en modo rapido, y la API local `/api/scan*`).
 - `scan-control.js`: lanza y controla el escaneo bajo demanda (un proceso a la vez, progreso y cancelacion).
 - `frontend/`: codigo fuente de la interfaz (`src/`) y su compilacion en `dist/` (para recompilar: `cd frontend && npm install && npm run build`). `frontend/json/` (tablas del juego) se genera localmente y no esta en el repositorio.
 - `tools/copy-generated-data.js`: copia la salida de `shatari-data` a `backend/game/` y `frontend/json/`.
 - `docs/plan.md`: plan tecnico del proyecto.
-- `backend/`: (`backend/game/` se genera localmente) logica de escaneo para region `us`. `node backend\src\main.js scan --realms all|id1,id2 [--concurrency N]` hace una pasada y termina (es lo que usa el boton Scan). `--concurrency` vale de 1 a 12 (por defecto 6). Sin argumentos `main.js` sigue siendo el escaner continuo original (ya no lo usa `start.bat`). Crea `backend/realms/`, `backend/data/` y `backend/scan-history.json`.
+- `backend/`: (`backend/game/` se genera localmente) logica de escaneo para region `us`. `node backend\src\main.js scan --realms all|id1,id2 [--commodities] [--history] [--concurrency N]` hace una pasada y termina (es lo que usa el boton Scan). Sin `--history` corre en **modo rapido** (solo estado actual, sin escribir archivos por item). `--concurrency` vale de 1 a 12 (por defecto `min(6, max(1, os.cpus().length - 1))`). Sin argumentos `main.js` sigue siendo el escaner continuo original (ya no lo usa `start.bat`). Crea `backend/realms/`, `backend/data/` y `backend/scan-history.json`.
 
 ## 7. Notas
 

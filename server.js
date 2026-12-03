@@ -2,8 +2,15 @@ const http = require('http');
 const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
+const zlib = require('zlib');
+const {promisify} = require('util');
 const {spawnSync} = require('child_process');
 const Scan = require('./scan-control');
+
+const gunzipAsync = promisify(zlib.gunzip);
+const REALM_SUMMARY_CACHE_LIMIT = 120;
+const realmSummaryCache = new Map();
+const ITEM_BIN_RE = /^(\d+)\/(?:pet\/)?\d+\/(\d+)(?:-(\d+)(?:-(\d+))?)?\.bin$/;
 
 const HOSTS = (process.env.HOST ? [process.env.HOST] : ['127.0.0.1', '::1']);
 const PORT = parseInt(process.env.PORT || '3000', 10) || 3000;
@@ -77,6 +84,118 @@ function parseRange(rangeHeader, fileSize) {
     return {start, end};
 }
 
+async function getRealmSummaryIndex(realmId) {
+    const statePath = path.resolve(DATA_DIR, realmId, 'state.bin');
+    let stat;
+    try {
+        stat = await fsp.stat(statePath);
+        if (!stat.isFile()) {
+            return null;
+        }
+    } catch (err) {
+        return null;
+    }
+
+    const cached = realmSummaryCache.get(realmId);
+    if (cached && cached.mtimeMs === stat.mtimeMs) {
+        realmSummaryCache.delete(realmId);
+        realmSummaryCache.set(realmId, cached);
+        return cached;
+    }
+
+    let buf;
+    try {
+        buf = await gunzipAsync(await fsp.readFile(statePath));
+    } catch (err) {
+        return null;
+    }
+    if (buf.length < 15) {
+        return null;
+    }
+    const version = buf.readUInt8(0);
+    if (version !== 3 && version !== 4) {
+        return null;
+    }
+    const snapshotsCount = buf.readUInt16LE(9);
+    const summaryOffset = 1 + 4 + 4 + 2 + snapshotsCount * 4;
+    if (summaryOffset + 4 > buf.length) {
+        return null;
+    }
+    const summaryCount = buf.readUInt32LE(summaryOffset);
+    const recordsStart = summaryOffset + 4;
+    if (recordsStart + summaryCount * 20 > buf.length) {
+        return null;
+    }
+
+    const entry = {
+        mtimeMs: stat.mtimeMs,
+        mtimeUtc: stat.mtime.toUTCString(),
+        buf,
+        recordsStart,
+        summaryCount,
+    };
+    realmSummaryCache.set(realmId, entry);
+    if (realmSummaryCache.size > REALM_SUMMARY_CACHE_LIMIT) {
+        const oldestKey = realmSummaryCache.keys().next().value;
+        realmSummaryCache.delete(oldestKey);
+    }
+
+    return entry;
+}
+
+/**
+ * In fast scan mode, per-item .bin files are not written. Synthesize a minimal v5 ItemState
+ * (current price, quantity, snapshot; empty listings/history) from <realmId>/state.bin so
+ * Detail view's Base Stats and Current Regional Prices table keep working seamlessly.
+ */
+async function tryServeItemFallback(req, res, rel) {
+    const match = ITEM_BIN_RE.exec(rel);
+    if (!match) {
+        return false;
+    }
+    const realmId = match[1];
+    const itemId = parseInt(match[2], 10);
+    const itemLevel = match[3] ? parseInt(match[3], 10) : 0;
+    const itemSuffix = match[4] ? parseInt(match[4], 10) : 0;
+
+    const index = await getRealmSummaryIndex(realmId);
+    if (!index) {
+        return false;
+    }
+
+    const {buf, recordsStart, summaryCount} = index;
+    for (let i = 0, pos = recordsStart; i < summaryCount; i++, pos += 20) {
+        if (
+            buf.readUInt32LE(pos) === itemId &&
+            buf.readUInt16LE(pos + 4) === itemLevel &&
+            buf.readUInt16LE(pos + 6) === itemSuffix
+        ) {
+            const out = Buffer.alloc(21);
+            out.writeUInt8(5, 0);
+            out.writeUInt32LE(buf.readUInt32LE(pos + 8), 1);
+            out.writeUInt32LE(buf.readUInt32LE(pos + 12), 5);
+            out.writeUInt32LE(buf.readUInt32LE(pos + 16), 9);
+
+            const gz = zlib.gzipSync(out);
+            res.writeHead(200, {
+                'Content-Type': 'application/octet-stream',
+                'Content-Encoding': 'gzip',
+                'Content-Length': gz.length,
+                'Last-Modified': index.mtimeUtc,
+                'Cache-Control': 'no-store',
+            });
+            if (req.method === 'HEAD') {
+                res.end();
+            } else {
+                res.end(gz);
+            }
+            return true;
+        }
+    }
+
+    return false;
+}
+
 async function serveFile(req, res, filePath, options = {}) {
     let stat;
     try {
@@ -88,6 +207,9 @@ async function serveFile(req, res, filePath, options = {}) {
         }
     } catch (err) {
         if (err.code === 'ENOENT') {
+            if (options.itemFallbackRel && await tryServeItemFallback(req, res, options.itemFallbackRel)) {
+                return;
+            }
             if (options.fallbackEmptyJson) {
                 const body = Buffer.from('{}');
                 res.writeHead(200, {
@@ -243,6 +365,7 @@ async function handleApi(req, res, pathname) {
                 realms: body.realms,
                 commodities: !!body.commodities,
                 concurrency: body.concurrency,
+                history: !!body.history,
             }));
         }
 
@@ -294,6 +417,7 @@ const requestHandler = async (req, res) => {
             contentType: 'application/octet-stream',
             contentEncoding: 'gzip',
             cacheControl: 'no-store',
+            itemFallbackRel: rel,
         });
         return;
     }
