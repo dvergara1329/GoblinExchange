@@ -22,16 +22,14 @@ echo [OK] Node.js detectado: %NODE_VER%
 
 if not exist "%~dp0frontend\json\mainline\items.unbound.json" goto :missing_data
 if not exist "%~dp0backend\game\mainline\items.all.json" goto :missing_data
-echo [OK] Datos de Retail (mainline) presentes.
+echo [OK] Datos de Retail ^(mainline^) presentes.
 
-if exist "%~dp0frontend\json\forever\items.unbound.json" (
-    if exist "%~dp0backend\game\forever\items.all.json" (
-        echo [OK] Datos de WoW Forever (forever) presentes.
-    ) else (
-        echo [AVISO] Falta backend\game\forever\items.all.json ^(Retail funciona igual; revisa README.md para WoW Forever^).
-    )
-) else (
+if not exist "%~dp0frontend\json\forever\items.unbound.json" (
     echo [AVISO] Datos de WoW Forever no encontrados ^(Retail funciona igual; revisa README.md si quieres activar WoW Forever^).
+) else if not exist "%~dp0backend\game\forever\items.all.json" (
+    echo [AVISO] Falta backend\game\forever\items.all.json ^(Retail funciona igual; revisa README.md para WoW Forever^).
+) else (
+    echo [OK] Datos de WoW Forever ^(forever^) presentes.
 )
 
 set "CRED_FILE=%~dp0credentials"
@@ -145,10 +143,11 @@ echo.
 
 set "OPEN_BROWSER=1"
 node "%~dp0server.js"
+set "SERVER_EXIT=%ERRORLEVEL%"
 echo.
 echo [AVISO] El servidor web se detuvo. Revisa los mensajes anteriores.
 pause
-exit /b 0
+exit /b %SERVER_EXIT%
 
 :missing_data
 echo.
