@@ -1736,6 +1736,7 @@ export function init() {
     getPanel()?.addEventListener('click', event => event.stopPropagation());
     getStrip()?.addEventListener('click', () => togglePanel(true));
     document.addEventListener('click', () => togglePanel(false));
+    document.addEventListener('undermine:close-scan', () => togglePanel(false));
     document.addEventListener('undermine:open-scan', () => togglePanel(true));
     document.addEventListener('keydown', event => {
         if (event.key === 'Escape') {

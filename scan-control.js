@@ -29,6 +29,7 @@ const autoMinutes = Math.max(0, parseInt(process.env.AUTO_SCAN_MINUTES || '0', 1
 
 let child = null;
 let clearing = false;
+let rebuildingDealsByRegion = {};
 let current = null;
 let clearOp = null;
 let nextAutoAt = null;
@@ -199,6 +200,7 @@ async function buildCoverage(region = api.REGION_US) {
         commodities,
         hasRegionalCommodities: CommodityRealm.hasRegionalCommodities(region),
         dealsAt: regionHistory.dealsAt ?? null,
+        dealsMinMedianGold: typeof regionHistory.dealsMinMedianGold === 'number' ? regionHistory.dealsMinMedianGold : null,
         lastCategories: regionHistory.lastCategories ?? null,
     };
 }
@@ -407,6 +409,31 @@ function rebuildDeals(region = api.REGION_US) {
     });
 }
 
+async function rebuildDealsNow(rawRegion = api.REGION_US) {
+    const region = normalizeRegion(rawRegion);
+    if (rebuildingDealsByRegion[region]) {
+        return rebuildingDealsByRegion[region];
+    }
+    if (child || clearing) {
+        throw new ApiError(409, 'Hay un escaneo o limpieza en curso; el indice de deals se actualizara al terminar.');
+    }
+    const product = api.getProduct(region);
+    if (!fs.existsSync(getItemsAllPath(product))) {
+        throw new ApiError(400, `Faltan los datos de catalogo para ${product}.`);
+    }
+    if (!fs.existsSync(REALMS_FILE)) {
+        throw new ApiError(400, 'Todavia no hay lista de reinos escaneada.');
+    }
+
+    const promise = rebuildDeals(region)
+        .then(() => ({ok: true, region, dealsMinMedianGold: 0}))
+        .finally(() => {
+            delete rebuildingDealsByRegion[region];
+        });
+    rebuildingDealsByRegion[region] = promise;
+    return promise;
+}
+
 async function clear({region: rawRegion, realms, commodities, onFinished} = {}) {
     if (child || clearing) {
         throw new ApiError(409, 'No se pueden borrar datos mientras hay un escaneo o limpieza en curso.');
@@ -599,4 +626,4 @@ function stopForShutdown() {
     }
 }
 
-module.exports = {ApiError, getStatus, start, clear, cancel, isRunning, startAutoScan, stopForShutdown};
+module.exports = {ApiError, getStatus, start, clear, cancel, rebuildDealsNow, isRunning, startAutoScan, stopForShutdown};

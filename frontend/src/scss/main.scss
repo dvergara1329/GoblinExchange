@@ -420,6 +420,120 @@ body {
       button {max-width: unset}
     }
 
+    > .deals-wrap {
+      flex: 0 0 auto;
+      position: relative;
+      z-index: 30;
+
+      a.deals {
+        display: block;
+
+        &[data-open] {
+          background-color: $background20;
+          box-shadow: none;
+        }
+      }
+    }
+
+    .deals-panel {
+      @include tooltip();
+      background-color: $background10;
+      box-sizing: border-box;
+      color: $text10;
+      font: $fontSizeFriz * 0.8 $fontFriz;
+      left: 0;
+      max-width: 90vw;
+      min-width: 17.5em;
+      padding: $marginStep * 0.85 $marginStep;
+      position: absolute;
+      text-align: left;
+      top: calc(100% + #{$marginStep * 0.5});
+      user-select: none;
+      width: 19em;
+
+      h3 {
+        color: $text10;
+        font-size: 108%;
+        margin: 0 0 $marginStep * 0.7;
+      }
+
+      .deals-field {
+        margin-bottom: $marginStep * 0.7;
+
+        > .q {
+          display: block;
+          margin-bottom: $marginStep * 0.25;
+        }
+      }
+
+      .deals-range {
+        align-items: center;
+        display: flex;
+        gap: $marginStep * 0.4;
+
+        input[type="number"] {
+          background-color: $background20;
+          border: $bevel solid;
+          border-color: $background00 $background00 $background40;
+          border-radius: $borderRadius;
+          color: $text10;
+          padding: 2px 0.45em;
+          text-align: right;
+          width: 4.5em;
+        }
+
+        &.deals-range-gold input[type="number"] {
+          width: 5.5em;
+        }
+      }
+
+      table.rarity {
+        td:first-child {
+          padding-right: $marginStep * 0.4;
+          text-align: right;
+        }
+      }
+
+      .deals-checkbox {
+        cursor: pointer;
+        display: block;
+        margin: $marginStep * 0.5 0 $marginStep * 0.85;
+
+        input[type="checkbox"] {
+          margin: 0 $marginStep * 0.45 0 0;
+          vertical-align: middle;
+        }
+      }
+
+      .deals-actions {
+        align-items: center;
+        border-top: 1px solid $background30;
+        display: flex;
+        gap: $marginStep * 0.6;
+        justify-content: space-between;
+        padding-top: $marginStep * 0.7;
+
+        button.deals-reset {
+          font-size: 92%;
+          max-width: unset;
+          padding: 0.35em 0.75em;
+        }
+
+        .button-border {
+          margin: 0;
+          max-width: unset;
+        }
+
+        button.deals-search {
+          @include button-red();
+          font-size: 92%;
+          max-width: unset;
+          padding: 0.35em 0.9em;
+          white-space: nowrap;
+        }
+      }
+    }
+
     > .scan-wrap {
       flex: 0 1 6em;
       margin: $marginStep - 3px $marginStep;
@@ -1072,6 +1186,48 @@ body {
               @media (hover: hover) {
                 &:hover {
                   background: unset;
+                }
+              }
+            }
+
+            &.deals-section-header {
+              background-color: $background20;
+              cursor: pointer;
+
+              td {
+                border-bottom: $thin solid $background30;
+                border-top: $thin solid $background40;
+                color: $text10;
+                font: $fontSizeFriz * 0.85 $fontFriz;
+                padding: math.div($marginStep, 2) $marginStep * 0.75;
+                text-align: left;
+              }
+
+              .deals-section-chevron {
+                color: $text30;
+                display: inline-block;
+                margin-right: $marginStep * 0.45;
+                width: 0.9em;
+              }
+
+              .deals-section-star {
+                color: #ffd100;
+                margin-right: $marginStep * 0.35;
+              }
+
+              .deals-section-count {
+                color: $text30;
+                font-size: 90%;
+                margin-left: $marginStep * 0.45;
+              }
+
+              &.deals-section-favorites td {
+                background: linear-gradient(90deg, rgba(255, 209, 0, 0.12) 0%, rgba(255, 209, 0, 0.03) 60%, transparent 100%);
+              }
+
+              @media (hover: hover) {
+                &:hover {
+                  background: $columnHeaderHoverBackground;
                 }
               }
             }

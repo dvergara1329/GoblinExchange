@@ -68,6 +68,7 @@ export type ScanCoverage = {
     realms: Record<string, {at: number; snapshot?: number|null; source: 'scan'|'file'; outcome: string|null}>;
     commodities: {at: number; snapshot?: number|null}|null;
     dealsAt: number|null;
+    dealsMinMedianGold?: number|null;
     lastCategories?: 'all'|string[]|null;
 };
 
@@ -145,6 +146,11 @@ const ScanState = {
         commodities?: boolean,
     ): Promise<ScanClearStartResult> =>
         call('api/scan/clear', {region, realms, commodities}),
+
+    rebuildDeals: (
+        region: Types.Region,
+    ): Promise<{ok: boolean; region: Types.Region; dealsMinMedianGold: number}> =>
+        call('api/deals/rebuild', {region}),
 
     cancel: (): Promise<void> => call('api/scan/cancel', {}),
 };

@@ -101,8 +101,23 @@ async function main() {
     aliveness = new Aliveness(MAX_ALIVENESS_DELAY);
 
     if ((process.argv[2] || '') === 'deals') {
-        await initLists(process.argv[3]);
-        await updateDeals(process.argv[3] || 'us');
+        const targetRegion = process.argv[3] || 'us';
+        await initLists(targetRegion);
+        await updateDeals(targetRegion);
+        const dealsAt = Date.now();
+        try {
+            const history = await readScanHistory();
+            history.byRegion ??= {};
+            history.byRegion[targetRegion] ??= {};
+            history.byRegion[targetRegion].dealsAt = dealsAt;
+            history.byRegion[targetRegion].dealsMinMedianGold = DEALS_MIN_MEDIAN_GOLD;
+            if (targetRegion === 'us') {
+                history.dealsAt = dealsAt;
+            }
+            await ShatariWriter(SCAN_HISTORY_PATH, JSON.stringify(history));
+        } catch (e) {
+            logMsg(`Could not save scan history after deals rebuild: ${e?.message ?? e}`);
+        }
 
         aliveness.close();
 
@@ -337,6 +352,8 @@ function setPendingTokenTimer(region, tokenState) {
 // Deals Lists //
 //             //
 
+const DEALS_MIN_MEDIAN_GOLD = 0;
+
 async function updateDeals(region) {
     const product = api.getProduct(region);
     if (!itemList[product]) {
@@ -345,7 +362,7 @@ async function updateDeals(region) {
     }
     const hasRegionalCommodities = CommodityRealm.hasRegionalCommodities(region);
     const isForever = product === Constants.PRODUCT_FOREVER;
-    const minDealMedian = (isForever ? 5 : 150) * Constants.COPPER_GOLD;
+    const minDealMedian = DEALS_MIN_MEDIAN_GOLD * Constants.COPPER_GOLD;
     const minOfferedForPercentile = isForever ? 6 : 15;
 
     dealsLastRun[region] = Date.now();
@@ -968,6 +985,7 @@ async function runScan(args) {
             history.byRegion ??= {};
             history.byRegion[targetRegion] ??= {};
             history.byRegion[targetRegion].dealsAt = dealsAt;
+            history.byRegion[targetRegion].dealsMinMedianGold = DEALS_MIN_MEDIAN_GOLD;
             if (targetRegion === 'us') {
                 history.dealsAt = dealsAt;
             }

@@ -7,8 +7,8 @@
     <link rel="apple-touch-icon" href="/images/favicon/favicon.svg">
     <meta name="viewport" content="width=device-width">
     <meta http-equiv="Content-Security-Policy" content="base-uri 'none'; default-src 'none'; frame-src 'self'; manifest-src 'self'; font-src 'self' https://wow.zamimg.com; style-src 'self' https://wow.zamimg.com; style-src-attr 'unsafe-inline'; connect-src 'self' https://*.wowhead.com; img-src 'self' data: https://wow.zamimg.com; script-src 'self'">
-  <script type="module" crossorigin src="/assets/index-C9d1rzbV.js"></script>
-  <link rel="stylesheet" crossorigin href="/assets/index-DnJ47Aug.css">
+  <script type="module" crossorigin src="/assets/index-BMorHd9-.js"></script>
+  <link rel="stylesheet" crossorigin href="/assets/index-B-GPRm3N.css">
 </head>
 <body class="product-retail" data-product="mainline">
 <div class="main product-retail" data-product="mainline">
@@ -21,7 +21,56 @@
             <option value="">Choose a realm:</option>
         </select>
         <a class="small-button favorite" data-default-tooltip="Mark items as favorites by clicking the star on their search result rows, and this button will search only those favorites."></a>
-        <a class="small-button deals" data-simple-tooltip="Deals Search"></a>
+        <div class="deals-wrap">
+            <a class="small-button deals" data-simple-tooltip="Deals Search"></a>
+            <div class="deals-panel" style="display: none">
+                <h3>Deals Search</h3>
+                <div class="deals-field">
+                    <span class="q">Nivel</span>
+                    <div class="deals-range">
+                        <input type="number" name="deals-level-min" min="0" max="999" placeholder="Mín">
+                        <span>-</span>
+                        <input type="number" name="deals-level-max" min="0" max="999" placeholder="Máx">
+                    </div>
+                </div>
+                <div class="deals-field">
+                    <span class="q">Mediana regional (oro)</span>
+                    <div class="deals-range deals-range-gold">
+                        <input type="number" name="deals-median-min" min="0" step="1" placeholder="Mín">
+                        <span>-</span>
+                        <input type="number" name="deals-median-max" min="0" step="1" placeholder="Máx">
+                    </div>
+                </div>
+                <div class="deals-field">
+                    <span class="q">Calidad</span>
+                    <table class="rarity">
+                        <tr><td>Desde</td>
+                            <td><select class="rarity q0" name="deals-rarity-from">
+                            <option value="0" class="q0" SELECTED>Poor</option>
+                            <option value="1" class="q1">Common</option>
+                            <option value="2" class="q2">Uncommon</option>
+                            <option value="3" class="q3">Rare</option>
+                            <option value="4" class="q4">Epic</option>
+                            <option value="5" class="q5">Legendary</option>
+                        </select></td></tr>
+                        <tr><td>Hasta</td>
+                        <td><select class="rarity q5" name="deals-rarity-to">
+                            <option value="0" class="q0">Poor</option>
+                            <option value="1" class="q1">Common</option>
+                            <option value="2" class="q2">Uncommon</option>
+                            <option value="3" class="q3">Rare</option>
+                            <option value="4" class="q4">Epic</option>
+                            <option value="5" class="q5" SELECTED>Legendary</option>
+                        </select></td></tr>
+                    </table>
+                </div>
+                <label class="deals-checkbox" data-simple-tooltip="Incluye tus favoritos que sean deals aunque no cumplan los filtros de nivel, calidad o mediana."><input type="checkbox" name="deals-include-favorites"> Incluir favoritos</label>
+                <div class="deals-actions">
+                    <button type="button" class="deals-reset">Restablecer</button>
+                    <div class="button-border"><button type="button" class="deals-search">Buscar Deals</button></div>
+                </div>
+            </div>
+        </div>
         <div class="text-container">
             <input type="text" placeholder="Search">
             <div class="text-reset"></div>

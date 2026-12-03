@@ -8,7 +8,7 @@ import {
     querySelectorAll as qsa,
     updateDeltaTimestamps
 } from "./utils";
-import {ITEM_PET_CAGE} from "./constants";
+import {COPPER_GOLD, ITEM_PET_CAGE} from "./constants";
 
 import {isPaid, showBenefitsText} from "./Account";
 import Auctions from "./Auctions";
@@ -18,7 +18,8 @@ import Hash from "./Hash";
 import * as Items from "./Items";
 import {getWowheadDomain, getProductGlobalStrings, GlobalString} from "./Locales";
 import Realms from "./Realms";
-import Settings from "./Settings";
+import ScanState from "./ScanState";
+import Settings, {ResolvedDealsFilterSettings, getDefaultDealsSettings} from "./Settings";
 import Suggestions from "./Suggestions";
 import * as Types from "./Types";
 
@@ -53,12 +54,27 @@ const SEARCH_FAVORITES_BUTTON = qs('.main .search-bar .favorite') as HTMLElement
 
 const MAX_RESULTS_SHOWN = 500;
 
+type DealsSection = {
+    key: string;
+    name: string;
+    isFavorites?: boolean;
+    rows: SortRow[];
+    headerTr?: HTMLTableRowElement;
+};
+
+type DealsSearchMeta = {
+    totalIndexed: number;
+    staleFloorGold: number | null;
+};
+
 type ModuleVars = {
     clickForDetailsText: string,
     hash: string|undefined,
     hashRealm: Types.Realm|undefined,
     lastSearch: {favoritesOnly: boolean, dealsOnly: boolean}|undefined,
     rows: SortRow[],
+    dealsSections: DealsSection[]|undefined,
+    dealsMeta: DealsSearchMeta|undefined,
 }
 const my: ModuleVars = {
     clickForDetailsText: '',
@@ -66,9 +82,13 @@ const my: ModuleVars = {
     hashRealm: undefined,
     lastSearch: undefined,
     rows: [],
+    dealsSections: undefined,
+    dealsMeta: undefined,
 };
 
 let restoringFilters = false;
+let dealsPanelOpen = false;
+let activeSearchSeq = 0;
 
 function syncArbitrageDisabledState(checked: boolean) {
     qsa('.main .search-bar .filter .arbitrage-mode-ignored').forEach(label => {
@@ -150,9 +170,135 @@ function applyProductFiltersFromSettings(product: Types.Product) {
                 expansionSelect.selectedIndex = 0;
             }
         }
+        applyDealsFiltersFromSettings(product);
     } finally {
         restoringFilters = false;
     }
+}
+
+function parseOptionalNonNegativeInt(raw: string | undefined): number | undefined {
+    const trimmed = (raw ?? '').trim();
+    if (!/^\d+$/.test(trimmed)) {
+        return undefined;
+    }
+    const parsed = parseInt(trimmed, 10);
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
+}
+
+function syncRaritySelectClass(select: HTMLSelectElement | null) {
+    if (!select) {
+        return;
+    }
+    select.querySelectorAll('option').forEach(option => {
+        if (option.selected) {
+            select.classList.add(option.className);
+        } else {
+            select.classList.remove(option.className);
+        }
+    });
+}
+
+function getResolvedDealsSettings(product: Types.Product): ResolvedDealsFilterSettings {
+    const defaults = getDefaultDealsSettings(product);
+    const saved = Settings.getProduct(product).deals;
+    if (!saved) {
+        return defaults;
+    }
+    return {
+        levelMin: saved.levelMin ?? defaults.levelMin,
+        levelMax: saved.levelMax ?? defaults.levelMax,
+        medianMin: saved.medianMin ?? defaults.medianMin,
+        medianMax: saved.medianMax ?? defaults.medianMax,
+        rarityFrom: saved.rarityFrom ?? defaults.rarityFrom,
+        rarityTo: saved.rarityTo ?? defaults.rarityTo,
+        includeFavorites: saved.includeFavorites ?? defaults.includeFavorites,
+    };
+}
+
+function applyDealsFiltersFromSettings(product: Types.Product) {
+    const cfg = getResolvedDealsSettings(product);
+    const levelMin = qs('.main .search-bar .deals-panel input[name="deals-level-min"]') as HTMLInputElement | null;
+    const levelMax = qs('.main .search-bar .deals-panel input[name="deals-level-max"]') as HTMLInputElement | null;
+    const medianMin = qs('.main .search-bar .deals-panel input[name="deals-median-min"]') as HTMLInputElement | null;
+    const medianMax = qs('.main .search-bar .deals-panel input[name="deals-median-max"]') as HTMLInputElement | null;
+    const rarityFrom = qs('.main .search-bar .deals-panel select[name="deals-rarity-from"]') as HTMLSelectElement | null;
+    const rarityTo = qs('.main .search-bar .deals-panel select[name="deals-rarity-to"]') as HTMLSelectElement | null;
+    const includeFavorites = qs('.main .search-bar .deals-panel input[name="deals-include-favorites"]') as HTMLInputElement | null;
+
+    if (levelMin) levelMin.value = cfg.levelMin;
+    if (levelMax) levelMax.value = cfg.levelMax;
+    if (medianMin) medianMin.value = cfg.medianMin;
+    if (medianMax) medianMax.value = cfg.medianMax;
+    if (rarityFrom) {
+        selectOptionByValue(rarityFrom, String(cfg.rarityFrom));
+        syncRaritySelectClass(rarityFrom);
+    }
+    if (rarityTo) {
+        selectOptionByValue(rarityTo, String(cfg.rarityTo));
+        syncRaritySelectClass(rarityTo);
+    }
+    if (includeFavorites) {
+        includeFavorites.checked = cfg.includeFavorites;
+    }
+}
+
+function readDealsFiltersFromUI(product: Types.Product): ResolvedDealsFilterSettings {
+    const defaults = getDefaultDealsSettings(product);
+    const levelMin = qs('.main .search-bar .deals-panel input[name="deals-level-min"]') as HTMLInputElement | null;
+    const levelMax = qs('.main .search-bar .deals-panel input[name="deals-level-max"]') as HTMLInputElement | null;
+    const medianMin = qs('.main .search-bar .deals-panel input[name="deals-median-min"]') as HTMLInputElement | null;
+    const medianMax = qs('.main .search-bar .deals-panel input[name="deals-median-max"]') as HTMLInputElement | null;
+    const rarityFrom = qs('.main .search-bar .deals-panel select[name="deals-rarity-from"]') as HTMLSelectElement | null;
+    const rarityTo = qs('.main .search-bar .deals-panel select[name="deals-rarity-to"]') as HTMLSelectElement | null;
+    const includeFavorites = qs('.main .search-bar .deals-panel input[name="deals-include-favorites"]') as HTMLInputElement | null;
+
+    const fromNum = rarityFrom ? parseInt(rarityFrom.value, 10) : defaults.rarityFrom;
+    const toNum = rarityTo ? parseInt(rarityTo.value, 10) : defaults.rarityTo;
+    const safeFrom = Number.isFinite(fromNum) ? Math.min(5, Math.max(0, fromNum)) : defaults.rarityFrom;
+    const safeTo = Number.isFinite(toNum) ? Math.min(5, Math.max(safeFrom, toNum)) : Math.max(safeFrom, defaults.rarityTo);
+
+    return {
+        levelMin: levelMin ? levelMin.value.trim() : defaults.levelMin,
+        levelMax: levelMax ? levelMax.value.trim() : defaults.levelMax,
+        medianMin: medianMin ? medianMin.value.trim() : defaults.medianMin,
+        medianMax: medianMax ? medianMax.value.trim() : defaults.medianMax,
+        rarityFrom: safeFrom,
+        rarityTo: safeTo,
+        includeFavorites: includeFavorites ? includeFavorites.checked : defaults.includeFavorites,
+    };
+}
+
+function setDealsPanelOpen(open: boolean) {
+    const panel = qs('.main .search-bar .deals-panel') as HTMLDivElement | null;
+    const btn = qs('.main .search-bar .deals') as HTMLElement | null;
+    if (!panel || !btn) {
+        return;
+    }
+    dealsPanelOpen = open;
+    panel.style.display = open ? '' : 'none';
+    if (open) {
+        btn.dataset.open = '1';
+        document.dispatchEvent(new CustomEvent('undermine:close-scan'));
+    } else {
+        delete btn.dataset.open;
+    }
+}
+
+function getDealsCollapsedSet(product: Types.Product): Set<string> {
+    return new Set(Settings.getProduct(product).dealsCollapsed ?? []);
+}
+
+function toggleDealsSectionCollapsed(sectionKey: string): boolean {
+    const product = Realms.getCurrentProduct();
+    const set = getDealsCollapsedSet(product);
+    const nowCollapsed = !set.has(sectionKey);
+    if (nowCollapsed) {
+        set.add(sectionKey);
+    } else {
+        set.delete(sectionKey);
+    }
+    Settings.updateProduct(product, {dealsCollapsed: Array.from(set)});
+    return nowCollapsed;
 }
 
 /**
@@ -184,12 +330,116 @@ const Search = {
             }
         });
 
-        qs('.main .search-bar .deals')?.addEventListener('click', () => Search.perform(false, true));
+        qs('.main .search-bar .deals')?.addEventListener('click', event => {
+            event.preventDefault();
+            event.stopPropagation();
+            setDealsPanelOpen(!dealsPanelOpen);
+        });
+
+        document.addEventListener('click', event => {
+            if (!dealsPanelOpen) {
+                return;
+            }
+            const wrap = qs('.main .search-bar .deals-wrap');
+            if (wrap && !wrap.contains(event.target as Node)) {
+                setDealsPanelOpen(false);
+            }
+        });
+        document.addEventListener('keydown', event => {
+            if (dealsPanelOpen && event.key === 'Escape') {
+                setDealsPanelOpen(false);
+            }
+        });
+        document.addEventListener('undermine:open-deals', () => {
+            setDealsPanelOpen(true);
+        });
+        document.addEventListener('undermine:open-scan', () => {
+            setDealsPanelOpen(false);
+        });
+        qs('.main .search-bar button.scan')?.addEventListener('click', () => {
+            setDealsPanelOpen(false);
+        });
 
         applyGlobalFiltersFromSettings();
         applyProductFiltersFromSettings(Realms.getCurrentProduct());
 
         const canPersist = () => !restoringFilters && !Settings.isApplyingHash();
+
+        {
+            const dealsLevelMin = qs('.main .search-bar .deals-panel input[name="deals-level-min"]') as HTMLInputElement | null;
+            const dealsLevelMax = qs('.main .search-bar .deals-panel input[name="deals-level-max"]') as HTMLInputElement | null;
+            const dealsMedianMin = qs('.main .search-bar .deals-panel input[name="deals-median-min"]') as HTMLInputElement | null;
+            const dealsMedianMax = qs('.main .search-bar .deals-panel input[name="deals-median-max"]') as HTMLInputElement | null;
+            const dealsRarityFrom = qs('.main .search-bar .deals-panel select[name="deals-rarity-from"]') as HTMLSelectElement | null;
+            const dealsRarityTo = qs('.main .search-bar .deals-panel select[name="deals-rarity-to"]') as HTMLSelectElement | null;
+            const dealsIncludeFav = qs('.main .search-bar .deals-panel input[name="deals-include-favorites"]') as HTMLInputElement | null;
+            const dealsResetBtn = qs('.main .search-bar .deals-panel button.deals-reset') as HTMLButtonElement | null;
+            const dealsSearchBtn = qs('.main .search-bar .deals-panel button.deals-search') as HTMLButtonElement | null;
+
+            let dealsTimer: number | undefined;
+            const persistDeals = () => {
+                window.clearTimeout(dealsTimer);
+                dealsTimer = undefined;
+                if (canPersist()) {
+                    const prod = Realms.getCurrentProduct();
+                    Settings.updateProduct(prod, {deals: readDealsFiltersFromUI(prod)});
+                }
+            };
+            const scheduleDeals = () => {
+                if (!canPersist()) {
+                    return;
+                }
+                window.clearTimeout(dealsTimer);
+                dealsTimer = window.setTimeout(persistDeals, 300);
+            };
+            const triggerDealsSearch = () => {
+                persistDeals();
+                setDealsPanelOpen(false);
+                Search.perform(false, true);
+            };
+
+            for (const input of [dealsLevelMin, dealsLevelMax, dealsMedianMin, dealsMedianMax]) {
+                input?.addEventListener('input', scheduleDeals);
+                input?.addEventListener('change', persistDeals);
+                input?.addEventListener('keydown', event => {
+                    if (event.key === 'Enter') {
+                        event.preventDefault();
+                        triggerDealsSearch();
+                    }
+                });
+            }
+
+            dealsRarityFrom?.addEventListener('change', () => {
+                if (dealsRarityTo) {
+                    dealsRarityTo.selectedIndex = Math.max(dealsRarityFrom.selectedIndex, dealsRarityTo.selectedIndex);
+                    syncRaritySelectClass(dealsRarityTo);
+                }
+                syncRaritySelectClass(dealsRarityFrom);
+                persistDeals();
+            });
+            dealsRarityTo?.addEventListener('change', () => {
+                if (dealsRarityFrom) {
+                    dealsRarityFrom.selectedIndex = Math.min(dealsRarityFrom.selectedIndex, dealsRarityTo.selectedIndex);
+                    syncRaritySelectClass(dealsRarityFrom);
+                }
+                syncRaritySelectClass(dealsRarityTo);
+                persistDeals();
+            });
+            dealsIncludeFav?.addEventListener('change', persistDeals);
+
+            dealsResetBtn?.addEventListener('click', () => {
+                const prod = Realms.getCurrentProduct();
+                const defaults = getDefaultDealsSettings(prod);
+                Settings.updateProduct(prod, {deals: defaults});
+                restoringFilters = true;
+                try {
+                    applyDealsFiltersFromSettings(prod);
+                } finally {
+                    restoringFilters = false;
+                }
+            });
+            dealsSearchBtn?.addEventListener('click', triggerDealsSearch);
+        }
 
         {
             const checkbox = getArbitrageModeControl();
@@ -353,6 +603,7 @@ const Search = {
 
         Detail.hide();
         emptyItemList();
+        const searchSeq = ++activeSearchSeq;
         Realms.savePreferredRealm();
         if (!Settings.isApplyingHash()) {
             Settings.update({showRegionMedian: getRegionMedianControl().checked});
@@ -369,17 +620,45 @@ const Search = {
         const hasSearchText = /\S/.test(searchBox.value);
 
         my.lastSearch = {favoritesOnly, dealsOnly};
+        my.dealsSections = undefined;
+        my.dealsMeta = undefined;
 
-        let itemsList: Types.PricedItem[] = await Auctions.hydrateList(
-            await Items.search(favoritesOnly ? Items.SearchMode.Favorites : Items.SearchMode.Normal),
-            {arbitrage: Search.isArbitrageMode(), regionMedian: isPaid() && getRegionMedianControl().checked},
-        );
-
+        let itemsList: Types.PricedItem[];
         if (dealsOnly) {
-            itemsList = await findDeals(itemsList);
+            const product = Realms.getCurrentProduct();
+            const dealsCfg = readDealsFiltersFromUI(product);
+            const favoritesSet = new Set(Search.getFavorites());
+            const overrides: Items.SearchOverrides = {
+                ignoreCategory: true,
+                ignoreText: true,
+                ignoreEra: true,
+                useVariants: true,
+                rarityFrom: dealsCfg.rarityFrom,
+                rarityTo: dealsCfg.rarityTo,
+                levelMin: parseOptionalNonNegativeInt(dealsCfg.levelMin),
+                levelMax: parseOptionalNonNegativeInt(dealsCfg.levelMax),
+                alwaysIncludeKeys: dealsCfg.includeFavorites && favoritesSet.size > 0 ? favoritesSet : undefined,
+            };
+            const matchedItems = await Items.search(Items.SearchMode.Normal, overrides);
+            if (searchSeq !== activeSearchSeq) return;
+            itemsList = await Auctions.hydrateList(
+                matchedItems,
+                {arbitrage: Search.isArbitrageMode(), regionMedian: false},
+            );
+            if (searchSeq !== activeSearchSeq) return;
+            const dealsResult = await findDeals(itemsList, dealsCfg, favoritesSet);
+            if (searchSeq !== activeSearchSeq) return;
+            itemsList = dealsResult.items;
+            my.dealsMeta = dealsResult.meta;
+        } else {
+            itemsList = await Auctions.hydrateList(
+                await Items.search(favoritesOnly ? Items.SearchMode.Favorites : Items.SearchMode.Normal),
+                {arbitrage: Search.isArbitrageMode(), regionMedian: isPaid() && getRegionMedianControl().checked},
+            );
+            if (searchSeq !== activeSearchSeq) return;
         }
 
-        await showItemList(itemsList, hasSearchText || favoritesOnly, dealsOnly);
+        await showItemList(itemsList, hasSearchText || favoritesOnly, dealsOnly, searchSeq);
     },
 
     /**
@@ -399,17 +678,27 @@ const Search = {
     toggleFavorite(itemKeyString: Types.ItemKeyString, favSpan?: HTMLElement) {
         const favorites = Search.getFavorites();
         const pos = favorites.indexOf(itemKeyString);
+        const nowFav = pos < 0;
         if (pos >= 0) {
             favorites.splice(pos, 1);
-            if (favSpan) {
-                delete favSpan.dataset.favorite;
-            }
         } else {
             favorites.push(itemKeyString);
-            if (favSpan) {
-                favSpan.dataset.favorite = '1';
-            }
         }
+        const syncEl = (el: HTMLElement) => {
+            if (nowFav) {
+                el.dataset.favorite = '1';
+            } else {
+                delete el.dataset.favorite;
+            }
+        };
+        if (favSpan) {
+            syncEl(favSpan);
+        }
+        qsa('.main .search-result-target span.favorite').forEach(el => {
+            if ((el as HTMLElement).dataset.itemKey === itemKeyString) {
+                syncEl(el as HTMLElement);
+            }
+        });
         setFavorites(favorites);
     },
 };
@@ -418,25 +707,8 @@ export default Search;
 /**
  * Sorts the result table by the given column.
  */
-function columnSort(headerTd: HTMLTableCellElement) {
-    let dir: SortDirection = SortDirection.Ascending;
-    if (headerTd.dataset.sort === SortDirection.Ascending) {
-        dir = SortDirection.Descending;
-    }
-
-    const headerTr = headerTd.parentNode as HTMLTableRowElement;
-    const tbody = headerTr.closest('table')?.querySelector('tbody') as HTMLTableSectionElement;
-    const potentialColumn = parseInt(headerTd.dataset.colPos ?? `${Column.Price}`);
-    const columnPos: SortableColumn = isSortableColumn(potentialColumn) ? potentialColumn : Column.Price;
-    const hasDetail = !!headerTr.querySelector('td[data-col-name="detail"]');
-
-    (headerTr.querySelectorAll('td[data-sort]') as NodeListOf<HTMLTableCellElement>)
-        .forEach(td => delete td.dataset.sort);
-    setPreferredSort(columnPos, dir);
-
-    headerTd.dataset.sort = dir;
-
-    my.rows.sort(function (a, b) {
+function sortRowsArray(rows: SortRow[], columnPos: SortableColumn, dir: SortDirection, hasDetail: boolean) {
+    rows.sort(function (a, b) {
         {
             let valDiff: number;
             if (columnPos === Column.Name) {
@@ -494,8 +766,130 @@ function columnSort(headerTd: HTMLTableCellElement) {
     });
 
     if (dir === SortDirection.Descending) {
-        my.rows.reverse();
+        rows.reverse();
     }
+}
+
+function updateDealsSectionHeaderVisual(section: DealsSection, collapsed: boolean) {
+    const headerTr = section.headerTr;
+    if (!headerTr) {
+        return;
+    }
+    if (collapsed) {
+        headerTr.dataset.collapsed = '1';
+    } else {
+        delete headerTr.dataset.collapsed;
+    }
+    const chevron = headerTr.querySelector('.deals-section-chevron');
+    if (chevron) {
+        chevron.textContent = collapsed ? '▸' : '▾';
+    }
+}
+
+function renderDealsSectionRows(section: DealsSection, tbody: HTMLTableSectionElement, collapsed: boolean, colSpan: number) {
+    const headerTr = section.headerTr;
+    if (!headerTr || headerTr.parentNode !== tbody) {
+        return;
+    }
+    // Remove any existing rows belonging to this section.
+    let cursor = headerTr.nextElementSibling;
+    while (cursor && !cursor.classList.contains('deals-section-header')) {
+        const next = cursor.nextElementSibling;
+        if (cursor.classList.contains('result') || cursor.classList.contains('deals-section-more')) {
+            tbody.removeChild(cursor);
+        }
+        cursor = next;
+    }
+
+    updateDealsSectionHeaderVisual(section, collapsed);
+    if (collapsed) {
+        return;
+    }
+
+    const favorites = Search.getFavorites();
+    const insertBeforeNode = headerTr.nextSibling;
+    const limit = Math.min(MAX_RESULTS_SHOWN, section.rows.length);
+    for (let x = 0; x < limit; x++) {
+        let tr = section.rows[x][0];
+        if (typeof tr === 'function') {
+            tr = tr(favorites);
+            section.rows[x][0] = tr;
+        }
+        tbody.insertBefore(tr, insertBeforeNode);
+    }
+    if (section.rows.length > MAX_RESULTS_SHOWN) {
+        const moreTr = ce(
+            'tr',
+            {className: 'message deals-section-more'},
+            ce('td', {colSpan}, ct(`Mostrando los primeros ${MAX_RESULTS_SHOWN.toLocaleString()} de ${section.rows.length.toLocaleString()} deals en ${section.name}.`)),
+        );
+        tbody.insertBefore(moreTr, insertBeforeNode);
+    }
+}
+
+function renderGroupedDealsTbody(tbody: HTMLTableSectionElement, sections: DealsSection[], colSpan: number) {
+    const topMessages = Array.from(tbody.querySelectorAll(':scope > tr.message:not(.deals-section-more)'));
+    ee(tbody);
+    topMessages.forEach(tr => tbody.appendChild(tr));
+
+    const collapsedSet = getDealsCollapsedSet(Realms.getCurrentProduct());
+    for (const section of sections) {
+        const isCollapsed = collapsedSet.has(section.key);
+        if (!section.headerTr) {
+            const td = ce('td', {colSpan});
+            td.appendChild(ce('span', {className: 'deals-section-chevron'}, ct(isCollapsed ? '▸' : '▾')));
+            if (section.isFavorites) {
+                td.appendChild(ce('span', {className: 'deals-section-star'}, ct('★')));
+            }
+            td.appendChild(ct(section.name));
+            td.appendChild(ce('span', {className: 'deals-section-count'}, ct(`(${section.rows.length.toLocaleString()})`)));
+
+            const headerTr = ce('tr', {
+                className: 'deals-section-header' + (section.isFavorites ? ' deals-section-favorites' : ''),
+                dataset: {sectionKey: section.key},
+            }, td);
+            headerTr.addEventListener('click', () => {
+                const nowCollapsed = toggleDealsSectionCollapsed(section.key);
+                renderDealsSectionRows(section, tbody, nowCollapsed, colSpan);
+                updateDeltaTimestamps();
+            });
+            section.headerTr = headerTr;
+        }
+        tbody.appendChild(section.headerTr);
+        renderDealsSectionRows(section, tbody, isCollapsed, colSpan);
+    }
+
+    updateDeltaTimestamps();
+}
+
+function columnSort(headerTd: HTMLTableCellElement) {
+    let dir: SortDirection = SortDirection.Ascending;
+    if (headerTd.dataset.sort === SortDirection.Ascending) {
+        dir = SortDirection.Descending;
+    }
+
+    const headerTr = headerTd.parentNode as HTMLTableRowElement;
+    const tbody = headerTr.closest('table')?.querySelector('tbody') as HTMLTableSectionElement;
+    const potentialColumn = parseInt(headerTd.dataset.colPos ?? `${Column.Price}`);
+    const columnPos: SortableColumn = isSortableColumn(potentialColumn) ? potentialColumn : Column.Price;
+    const hasDetail = !!headerTr.querySelector('td[data-col-name="detail"]');
+
+    (headerTr.querySelectorAll('td[data-sort]') as NodeListOf<HTMLTableCellElement>)
+        .forEach(td => delete td.dataset.sort);
+
+    headerTd.dataset.sort = dir;
+
+    if (my.dealsSections) {
+        const colSpan = headerTr.children.length;
+        for (const section of my.dealsSections) {
+            sortRowsArray(section.rows, columnPos, dir, hasDetail);
+        }
+        renderGroupedDealsTbody(tbody, my.dealsSections, colSpan);
+        return;
+    }
+
+    setPreferredSort(columnPos, dir);
+    sortRowsArray(my.rows, columnPos, dir, hasDetail);
 
     const favorites = Search.getFavorites();
     // Note: only the first message row stays at the top. Any other message rows are pushed to the bottom.
@@ -525,6 +919,17 @@ function createOpenScanButton(): HTMLButtonElement {
         event.preventDefault();
         event.stopPropagation();
         document.dispatchEvent(new CustomEvent('undermine:open-scan'));
+    });
+
+    return btn;
+}
+
+function createOpenDealsButton(): HTMLButtonElement {
+    const btn = ce('button', {type: 'button', className: 'scan-open-inline'}, ct('Ajustar Deals'));
+    btn.addEventListener('click', event => {
+        event.preventDefault();
+        event.stopPropagation();
+        document.dispatchEvent(new CustomEvent('undermine:open-deals'));
     });
 
     return btn;
@@ -765,6 +1170,7 @@ function createRow(
         let itemKey = Items.stringifyKeyParts(item.id, item.bonusLevel, item.bonusSuffix);
         let favSpan = document.createElement('span');
         favSpan.className = 'favorite';
+        favSpan.dataset.itemKey = itemKey;
         if (favorites.includes(itemKey)) {
             favSpan.dataset.favorite = '1';
         }
@@ -791,40 +1197,107 @@ function createRow(
  * while we build a new long list.
  */
 function emptyItemList() {
+    activeSearchSeq++;
     (qs('.main .welcome') as HTMLElement).style.display = 'none';
     ee(qs('.main .search-result-target') as HTMLElement);
     my.rows = [];
+    my.dealsSections = undefined;
+    my.dealsMeta = undefined;
     my.hash = undefined;
     my.hashRealm = undefined;
     Search.setHash();
 }
 
 /**
- * Returns a list of items which are deals from the given list of priced items.
+ * Returns a list of items which are deals from the given list of priced items, applying Deals panel filters.
  */
-async function findDeals(itemsList: Types.PricedItem[]): Promise<Types.PricedItem[]> {
+async function findDeals(
+    itemsList: Types.PricedItem[],
+    dealsCfg: ResolvedDealsFilterSettings,
+    favoritesSet: Set<Types.ItemKeyString>,
+): Promise<{items: Types.PricedItem[]; meta: DealsSearchMeta}> {
     const region = Realms.getCurrentRegion();
+    const product = Realms.getCurrentProduct();
     // Items must be in stock; skip region-wide commodities (Retail), but include per-house commodities in Forever.
     itemsList = itemsList.filter(pricedItem =>
         pricedItem.quantity > 0 && !Auctions.isRegionalCommodity(pricedItem, region)
     );
 
-    let dealsData = await Auctions.getDeals();
+    const medianMinGold = parseOptionalNonNegativeInt(dealsCfg.medianMin);
+    const medianMaxGold = parseOptionalNonNegativeInt(dealsCfg.medianMax);
+    const legacyFloorGold = product === Types.Product.Forever ? 5 : 150;
+    const neededFloorGold = (dealsCfg.includeFavorites && favoritesSet.size > 0)
+        ? 0
+        : (medianMinGold ?? 0);
+
+    let staleFloorGold: number | null = null;
+    try {
+        const status = await ScanState.getStatus(region);
+        const generatedFloor = status?.coverage?.dealsMinMedianGold ?? legacyFloorGold;
+        if ((status?.coverage?.scanned ?? 0) > 0 && neededFloorGold < generatedFloor) {
+            if (!status.running && !status.clearing) {
+                const target = qs('.main .search-result-target') as HTMLDivElement | null;
+                if (target) {
+                    ee(target);
+                    target.appendChild(ce(
+                        'table',
+                        {},
+                        ce('tbody', {}, ce(
+                            'tr',
+                            {className: 'message no-data-banner'},
+                            ce('td', {}, ct(`Reconstruyendo índice de deals para incluir medianas menores a ${generatedFloor}g...`)),
+                        )),
+                    ));
+                }
+                try {
+                    await ScanState.rebuildDeals(region);
+                    Auctions.invalidateCaches();
+                } catch (e) {
+                    staleFloorGold = generatedFloor;
+                } finally {
+                    if (target) {
+                        ee(target);
+                    }
+                }
+            } else {
+                staleFloorGold = generatedFloor;
+            }
+        }
+    } catch (e) {
+        // Status endpoint unavailable; proceed with existing deals-*.bin.
+    }
+
+    const dealsData = await Auctions.getDeals();
+    const totalIndexed = Object.keys(dealsData.items).length;
 
     itemsList = itemsList.filter(item => {
-        let itemKey = Items.stringifyKeyParts(item.id, item.bonusLevel, item.bonusSuffix);
-        if (!dealsData.items[itemKey] || item.price > dealsData.items[itemKey].dealPrice) {
+        const itemKey = Items.stringifyKeyParts(item.id, item.bonusLevel, item.bonusSuffix);
+        const deal = dealsData.items[itemKey];
+        if (!deal || item.price > deal.dealPrice) {
             return false;
         }
 
         // Normally, the region median is taken from realms which currently have quantity > 0. This region
         // median comes from all realms which ever offered the item, including those with 0 quantity.
-        item.regionMedian = dealsData.items[itemKey].regionMedian;
+        item.regionMedian = deal.regionMedian;
+
+        if (dealsCfg.includeFavorites && favoritesSet.has(itemKey)) {
+            return true;
+        }
+        if (medianMinGold !== undefined && item.regionMedian < medianMinGold * COPPER_GOLD) {
+            return false;
+        }
+        if (medianMaxGold !== undefined && item.regionMedian > medianMaxGold * COPPER_GOLD) {
+            return false;
+        }
 
         return true;
     });
 
-    return itemsList;
+    return {
+        items: itemsList,
+        meta: {totalIndexed, staleFloorGold},
+    };
 }
 
 /**
@@ -918,13 +1391,13 @@ function setPreferredSort(columnPos: SortableColumn, dir: SortDirection) {
 /**
  * Given a pricing-hydrated list of items, show it in the UI.
  */
-async function showItemList(itemsList: Types.PricedItem[], includeNeverSeen: boolean, showingDeals: boolean) {
+async function showItemList(itemsList: Types.PricedItem[], includeNeverSeen: boolean, showingDeals: boolean, searchSeq?: number) {
     const paid = isPaid();
-    const detailColumn = Categories.getDetailColumn();
+    const detailColumn = showingDeals ? undefined : Categories.getDetailColumn();
     const arbitrage = Search.isArbitrageMode();
     const showOutOfStock = !paid || !arbitrage && (qs('.main .search-bar .filter [name="out-of-stock"]') as HTMLInputElement).checked;
-    const vendorFlip = paid && !arbitrage && (qs('.main .search-bar .filter [name="vendor-flip"]') as HTMLInputElement).checked;
-    const bonusStat = Categories.getBonusStat();
+    const vendorFlip = !showingDeals && paid && !arbitrage && (qs('.main .search-bar .filter [name="vendor-flip"]') as HTMLInputElement).checked;
+    const bonusStat = showingDeals ? undefined : Categories.getBonusStat();
     const showingRedactedStatsList = !paid && bonusStat != null;
 
     my.clickForDetailsText = getProductGlobalStrings()[GlobalString.ClickToViewDetails];
@@ -945,8 +1418,13 @@ async function showItemList(itemsList: Types.PricedItem[], includeNeverSeen: boo
         itemKeyAllowList = realmState.bonusStatItems[bonusStat] || [];
     }
 
+    if (searchSeq !== undefined && searchSeq !== activeSearchSeq) {
+        return;
+    }
+
     const parent = qs('.main .search-result-target') as HTMLDivElement;
     const searchResultTargetParent = parent.parentNode as HTMLDivElement;
+    ee(parent);
 
     let tr: HTMLTableRowElement;
     let td: HTMLTableCellElement;
@@ -994,9 +1472,14 @@ async function showItemList(itemsList: Types.PricedItem[], includeNeverSeen: boo
     }
 
     my.rows = [];
+    my.dealsSections = undefined;
     let shownHasMissingCommodity = false;
     const tbody = ce('tbody');
     table.appendChild(tbody);
+    const dealsFavoritesSet = showingDeals ? new Set(Search.getFavorites()) : undefined;
+    const dealsFavoriteRows: SortRow[] = [];
+    const dealsRowsByClass = new Map<number, SortRow[]>();
+
     for (let itemIndex = 0; itemIndex < itemsList.length; itemIndex++) {
         let item = itemsList[itemIndex];
         if (itemKeyAllowList != null) {
@@ -1033,86 +1516,129 @@ async function showItemList(itemsList: Types.PricedItem[], includeNeverSeen: boo
             shownHasMissingCommodity = true;
         }
 
-        let suffix;
-        if (item.bonusSuffix) {
-            suffix = Items.getSuffix(item.id, item.bonusSuffix);
-        }
+        const suffix = item.bonusSuffix ? Items.getSuffix(item.id, item.bonusSuffix) : undefined;
 
-        const sortRow: SortRow = [
-            createRow.bind(null, item, tbody, detailColumn, vendorFlip, showingDeals, hasRegionMedian, arbitrage, restricted, wowheadDomain, hasRealmData, hasCommodityData, hasArbitrageData),
-            0, // Price
-            '', // Name
-        ];
+        const buildSortRow = (): SortRow => {
+            const row: SortRow = [
+                createRow.bind(null, item, tbody, detailColumn, vendorFlip, showingDeals, hasRegionMedian, arbitrage, restricted, wowheadDomain, hasRealmData, hasCommodityData, hasArbitrageData),
+                0, // Price
+                '', // Name
+            ];
+
+            // PRICE
+            row[Column.Price] = restricted ? 0 : (item.price || 0);
+
+            // NAME
+            {
+                let itemName: string = item.name;
+                if (suffix) {
+                    itemName += ' ' + suffix.name;
+                }
+                if (item.bonusLevel && item.id !== ITEM_PET_CAGE && !(detailColumn && detailColumn.prop === 'itemLevel')) {
+                    itemName += ' (' + item.bonusLevel.toString().padStart(4, '0') + ')';
+                }
+                if (item.craftingQualityId) {
+                    const craftingQuality = Items.getCraftingQuality(item.craftingQualityId);
+                    if (craftingQuality) {
+                        itemName += ' ' + craftingQuality.tier.toString().padStart(3, '0');
+                    }
+                }
+                row[Column.Name] = itemName;
+            }
+
+            // DETAIL
+            if (detailColumn) {
+                let value = item[detailColumn.prop];
+                if (detailColumn.prop === 'reqLevel' && value != null && value <= 1) {
+                    value = 1;
+                }
+                if (detailColumn.prop === 'itemLevel') {
+                    if (!paid && !restricted) {
+                        value = 0;
+                    } else {
+                        value = item.bonusLevel || item.squishedItemLevel || value;
+                    }
+                }
+                if (value == null) {
+                    value = 0;
+                }
+                row.push(value);
+            }
+
+            // QUANTITY / PERCENTAGE
+            if (restricted) {
+                row.push(0);
+            } else if (showingDeals) {
+                row.push(item.price / (item.regionMedian ?? 1));
+            } else {
+                const quantity = item.quantity || 0;
+                if (quantity === 0) {
+                    row.push(quantity + item.snapshot / 10000000000000);
+                } else {
+                    row.push(quantity);
+                }
+            }
+
+            // REGION MEDIAN
+            if (hasRegionMedian) {
+                row.push(restricted ? 0 : (item.regionMedian ?? 0));
+            }
+
+            return row;
+        };
+
+        const sortRow = buildSortRow();
         my.rows.push(sortRow);
 
-        //
-        // PRICE
-        //
-        sortRow[Column.Price] = restricted ? 0 : (item.price || 0);
+        if (showingDeals) {
+            const cls = item['class'];
+            let bucket = dealsRowsByClass.get(cls);
+            if (!bucket) {
+                bucket = [];
+                dealsRowsByClass.set(cls, bucket);
+            }
+            bucket.push(sortRow);
 
-        //
-        // NAME
-        //
-        {
-            let itemName: string = item.name;
-            if (suffix) {
-                itemName += ' ' + suffix.name;
-            }
-            if (item.bonusLevel && item.id !== ITEM_PET_CAGE && !(detailColumn && detailColumn.prop === 'itemLevel')) {
-                itemName += ' (' + item.bonusLevel.toString().padStart(4, '0') + ')';
-            }
-            if (item.craftingQualityId) {
-                const craftingQuality = Items.getCraftingQuality(item.craftingQualityId);
-                if (craftingQuality) {
-                    itemName += ' ' + craftingQuality.tier.toString().padStart(3, '0');
-                }
-            }
-            sortRow[Column.Name] = itemName;
-        }
-
-        //
-        // DETAIL
-        //
-        if (detailColumn) {
-            let value = item[detailColumn.prop];
-            if (detailColumn.prop === 'reqLevel' && value != null && value <= 1) {
-                value = 1;
-            }
-            if (detailColumn.prop === 'itemLevel') {
-                if (!paid && !restricted) {
-                    value = 0;
-                } else {
-                    value = item.bonusLevel || item.squishedItemLevel || value;
-                }
-            }
-            if (value == null) {
-                value = 0;
-            }
-            sortRow.push(value);
-        }
-
-        //
-        // QUANTITY / PERCENTAGE
-        //
-        if (restricted) {
-            sortRow.push(0);
-        } else if (showingDeals) {
-            sortRow.push(item.price / (item.regionMedian ?? 1));
-        } else {
-            const quantity = item.quantity || 0;
-            if (quantity === 0) {
-                sortRow.push(quantity + item.snapshot / 10000000000000);
-            } else {
-                sortRow.push(quantity);
+            const itemKey = Items.stringifyKeyParts(item.id, item.bonusLevel, item.bonusSuffix);
+            if (dealsFavoritesSet?.has(itemKey)) {
+                // Separate row generator so the favorite row renders independently in Favoritos AND its category.
+                dealsFavoriteRows.push(buildSortRow());
             }
         }
+    }
 
-        //
-        // REGION MEDIAN
-        //
-        if (hasRegionMedian) {
-            sortRow.push(restricted ? 0 : (item.regionMedian ?? 0));
+    if (showingDeals && my.rows.length > 0) {
+        const sections: DealsSection[] = [];
+        if (dealsFavoriteRows.length > 0) {
+            sections.push({
+                key: 'favorites',
+                name: 'Favoritos',
+                isFavorites: true,
+                rows: dealsFavoriteRows,
+            });
         }
+        const topCategories = Categories.getTopLevelCategories();
+        for (const cat of topCategories) {
+            const bucket = dealsRowsByClass.get(cat.classId);
+            if (bucket && bucket.length > 0) {
+                sections.push({
+                    key: String(cat.classId),
+                    name: cat.name,
+                    rows: bucket,
+                });
+                dealsRowsByClass.delete(cat.classId);
+            }
+        }
+        for (const [cls, bucket] of dealsRowsByClass.entries()) {
+            if (bucket.length > 0) {
+                sections.push({
+                    key: String(cls),
+                    name: `Otros (${cls})`,
+                    rows: bucket,
+                });
+            }
+        }
+        my.dealsSections = sections;
     }
 
     if (my.rows.length === 0) {
@@ -1120,8 +1646,19 @@ async function showItemList(itemsList: Types.PricedItem[], includeNeverSeen: boo
         if (!Items.hasCatalogData() && Realms.getCurrentProduct() === Types.Product.Forever) {
             td.appendChild(ct('Faltan los datos del catálogo de WoW Forever (frontend/json/forever/). Copia los archivos generados de Forever y recarga la página.'));
         } else if (showingDeals) {
-            td.appendChild(ct('No hay ofertas disponibles: aun no hay datos de subastas escaneados. Haz un nuevo escaneo en Scan. '));
-            td.appendChild(createOpenScanButton());
+            const totalIndexed = my.dealsMeta?.totalIndexed ?? 0;
+            if (totalIndexed === 0) {
+                td.appendChild(ct('No hay ofertas disponibles: aún no hay datos de subastas escaneados. Haz un nuevo escaneo en Scan. '));
+                td.appendChild(createOpenScanButton());
+            } else {
+                const staleHint = my.dealsMeta?.staleFloorGold != null
+                    ? ` (el índice actual conserva el piso anterior de ${my.dealsMeta.staleFloorGold}g hasta terminar el escaneo en curso)`
+                    : '';
+                td.appendChild(ct(`Ningún deal coincide con los filtros actuales del panel Deals (${totalIndexed.toLocaleString()} ítems indexados en la región)${staleHint}. `));
+                td.appendChild(createOpenDealsButton());
+                td.appendChild(ct(' '));
+                td.appendChild(createOpenScanButton());
+            }
         } else if (arbitrage && !hasArbitrageData) {
             td.appendChild(ct('No hay datos de arbitraje guardados. Haz un nuevo escaneo en Scan para comparar precios entre mercados. '));
             td.appendChild(createOpenScanButton());
@@ -1139,7 +1676,9 @@ async function showItemList(itemsList: Types.PricedItem[], includeNeverSeen: boo
         }
     } else {
         let bannerText = '';
-        if (arbitrage && !hasArbitrageData) {
+        if (showingDeals && my.dealsMeta?.staleFloorGold != null) {
+            bannerText = `El índice de deals actual aún usa el mínimo anterior de ${my.dealsMeta.staleFloorGold}g (hay un escaneo en curso o no se pudo reconstruir ahora). Se actualizará automáticamente al finalizar el escaneo.`;
+        } else if (arbitrage && !hasArbitrageData) {
             bannerText = 'Sin datos de arbitraje guardados (mostrando catalogo de items). Haz un nuevo escaneo en Scan para ver precios.';
         } else if (!arbitrage && currentRealm?.upcoming && !hasRealmData) {
             bannerText = `Sin datos: ${currentRealmName} todavía no ha salido. Cuando Blizzard lo abra podrás escanearlo en Scan.`;
@@ -1166,22 +1705,26 @@ async function showItemList(itemsList: Types.PricedItem[], includeNeverSeen: boo
 
             tbody.appendChild(ce('tr', {className: 'message'}, td));
         }
-        if (!paid && bonusStat != null) {
-            // Note: this second message will always be at the bottom of the list.
-            tbody.appendChild(
-                ce('tr', {className: 'message'},
-                    ce('td', {colSpan: colSpan},
-                        ct(my.rows.length.toLocaleString() + ' results found. Become a patron to unlock their info!')
-                    )));
-        } else if (my.rows.length > MAX_RESULTS_SHOWN) {
-            // Note: this second message will always be at the bottom of the list.
-            tbody.appendChild(ce('tr', {className: 'message'}, ce('td', {colSpan: colSpan}, ct(
-                my.rows.length.toLocaleString() + ' results found. Showing the first ' + MAX_RESULTS_SHOWN.toLocaleString() + '.',
-            ))));
+        if (!showingDeals) {
+            if (!paid && bonusStat != null) {
+                // Note: this second message will always be at the bottom of the list.
+                tbody.appendChild(
+                    ce('tr', {className: 'message'},
+                        ce('td', {colSpan: colSpan},
+                            ct(my.rows.length.toLocaleString() + ' results found. Become a patron to unlock their info!')
+                        )));
+            } else if (my.rows.length > MAX_RESULTS_SHOWN) {
+                // Note: this second message will always be at the bottom of the list.
+                tbody.appendChild(ce('tr', {className: 'message'}, ce('td', {colSpan: colSpan}, ct(
+                    my.rows.length.toLocaleString() + ' results found. Showing the first ' + MAX_RESULTS_SHOWN.toLocaleString() + '.',
+                ))));
+            }
         }
 
         {
-            const prefSort = getPreferredSort();
+            const prefSort = showingDeals
+                ? {columnPos: 3 as SortableColumn, dir: SortDirection.Ascending}
+                : getPreferredSort();
             const sortTd =
                 (thead.querySelector(`td[data-col-pos="${prefSort.columnPos}"]`) ||
                 thead.querySelector(`td[data-col-pos="${Column.Price}"]`)) as HTMLTableCellElement;

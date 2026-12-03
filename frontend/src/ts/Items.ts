@@ -288,10 +288,22 @@ export function parseKey(itemKeyString: Types.ItemKeyString): Types.ItemKey {
     };
 }
 
+export type SearchOverrides = {
+    ignoreCategory?: boolean;
+    ignoreText?: boolean;
+    ignoreEra?: boolean;
+    useVariants?: boolean;
+    rarityFrom?: number;
+    rarityTo?: number;
+    levelMin?: number;
+    levelMax?: number;
+    alwaysIncludeKeys?: Set<Types.ItemKeyString>;
+};
+
 /**
  * Performs a search depending on the UI state, and returns item objects that match.
  */
-export async function search(searchMode: SearchMode): Promise<Types.Item[]> {
+export async function search(searchMode: SearchMode, overrides?: SearchOverrides): Promise<Types.Item[]> {
     const result: Types.Item[] = [];
 
     const arbitrage = Search.isArbitrageMode();
@@ -299,12 +311,20 @@ export async function search(searchMode: SearchMode): Promise<Types.Item[]> {
     const favoritesOnly = searchMode === SearchMode.Favorites;
     const favorites = favoritesOnly ? Search.getFavorites() : [];
     const seenNames: Record<string, boolean> = {};
-    const classId = Categories.getClassId();
-    const subClassIds = Categories.getSubClassIds();
-    const invTypes = Categories.getInvTypes();
-    const extraFilters = Categories.getExtraFilters();
+    const classId = overrides?.ignoreCategory ? undefined : Categories.getClassId();
+    const subClassIds = overrides?.ignoreCategory ? undefined : Categories.getSubClassIds();
+    const invTypes = overrides?.ignoreCategory ? undefined : Categories.getInvTypes();
+    const extraFilters = overrides?.ignoreCategory ? undefined : Categories.getExtraFilters();
     const paid = isPaid();
-    const searchingBonusStat = Categories.getBonusStat() != null;
+    const searchingBonusStat = overrides?.ignoreCategory ? false : Categories.getBonusStat() != null;
+
+    const alwaysIncludeKeys = overrides?.alwaysIncludeKeys;
+    const alwaysIncludeItemIds = new Set<number>();
+    if (alwaysIncludeKeys && alwaysIncludeKeys.size > 0) {
+        alwaysIncludeKeys.forEach(keyString => {
+            alwaysIncludeItemIds.add(parseKey(keyString).itemId);
+        });
+    }
 
     let itemVariants: Record<number, Types.ItemKeyString[]> = {};
     let speciesVariants: Record<number, Types.ItemKeyString[]> = {};
@@ -317,13 +337,15 @@ export async function search(searchMode: SearchMode): Promise<Types.Item[]> {
         itemVariants = realmState.variants;
         speciesVariants = realmState.speciesVariants;
     }
-    const useVariants = !paid || !(qs('.main .search-bar .filter [name="transmog-mode"]') as HTMLInputElement).checked;
+    const useVariants = overrides?.useVariants !== undefined
+        ? overrides.useVariants
+        : (!paid || !(qs('.main .search-bar .filter [name="transmog-mode"]') as HTMLInputElement).checked);
 
     const idList: Types.ItemID[] = [];
     const wordExpressions: RegExp[] = [];
     const searchBox = (qs('.main .search-bar input[type="text"]') as HTMLInputElement);
 
-    let query = searchBox.value;
+    let query = overrides?.ignoreText ? '' : searchBox.value;
     // Trim whitespace.
     query = query.replace(/^\s+|\s+$/g, '');
     if (/^[\d ,]+$/.test(query)) {
@@ -359,7 +381,13 @@ export async function search(searchMode: SearchMode): Promise<Types.Item[]> {
         .forEach(word => wordExpressions.push(new RegExp('(?:^|\\s)\\W*' + escapeRegExp(word), 'iu')));
 
     const validRarity = [];
-    if (paid) {
+    if (overrides && (overrides.rarityFrom !== undefined || overrides.rarityTo !== undefined)) {
+        const minRarity = overrides.rarityFrom ?? 0;
+        const maxRarity = overrides.rarityTo ?? 5;
+        for (let rarity = minRarity; rarity <= maxRarity; rarity++) {
+            validRarity.push(rarity);
+        }
+    } else if (paid) {
         const rarityFrom = qs('.main .search-bar .filter select.rarity[name="rarity-from"]') as HTMLSelectElement;
         const rarityTo = qs('.main .search-bar .filter select.rarity[name="rarity-to"]') as HTMLSelectElement;
         const minRarity = parseInt(rarityFrom.options[rarityFrom.selectedIndex].value);
@@ -373,7 +401,10 @@ export async function search(searchMode: SearchMode): Promise<Types.Item[]> {
 
     let minLevel: number|undefined;
     let maxLevel: number|undefined;
-    if (paid) {
+    if (overrides && ('levelMin' in overrides || 'levelMax' in overrides)) {
+        minLevel = overrides.levelMin;
+        maxLevel = overrides.levelMax;
+    } else if (paid) {
         const minLevelString = (/^\d+$/.exec((qs('.main .search-bar input[name="level-min"]') as HTMLInputElement).value) || [])[0];
         const maxLevelString = (/^\d+$/.exec((qs('.main .search-bar input[name="level-max"]') as HTMLInputElement).value) || [])[0];
         if (minLevelString !== undefined) {
@@ -390,7 +421,7 @@ export async function search(searchMode: SearchMode): Promise<Types.Item[]> {
         .map((option: HTMLOptionElement): number => parseInt(option.value))
         .filter((value: number): boolean => !isNaN(value))
         .reduce((prev: number, cur: number): number => Math.max(prev, cur));
-    if (paid && Realms.getCurrentProduct() !== Types.Product.Forever) {
+    if (!overrides?.ignoreEra && paid && Realms.getCurrentProduct() !== Types.Product.Forever) {
         const selected = expansionSelect.options[expansionSelect.selectedIndex].value;
         if (selected !== '') {
             expansion = parseInt(selected);
@@ -429,39 +460,45 @@ export async function search(searchMode: SearchMode): Promise<Types.Item[]> {
         if (extraFilters !== undefined && !(item.extraFilters || []).some(value => extraFilters.includes(value))) {
             continue;
         }
+        let passesItemFilters = true;
         if (!validRarity.includes(item.quality)) {
-            continue;
+            passesItemFilters = false;
         }
-        switch (item['class']) {
-            case ItemClass.Consumable:
-                if (minLevel !== undefined && item.reqLevel && item.reqLevel < minLevel) {
-                    continue;
-                }
-                if (maxLevel !== undefined && item.reqLevel && item.reqLevel > maxLevel) {
-                    continue;
-                }
-                break;
+        if (passesItemFilters) {
+            switch (item['class']) {
+                case ItemClass.Consumable:
+                    if (minLevel !== undefined && item.reqLevel && item.reqLevel < minLevel) {
+                        passesItemFilters = false;
+                    }
+                    if (maxLevel !== undefined && item.reqLevel && item.reqLevel > maxLevel) {
+                        passesItemFilters = false;
+                    }
+                    break;
 
-            case ItemClass.Weapon:
-            case ItemClass.Armor:
-            case ItemClass.Profession:
-                if (useVariants) {
-                    // Normally we'll check item level for each variant.
+                case ItemClass.Weapon:
+                case ItemClass.Armor:
+                case ItemClass.Profession:
+                    if (useVariants) {
+                        // Normally we'll check item level for each variant.
+                        break;
+                    }
+
+                // Check the item level of the base item, not the variant.
+                // falls through
+                case ItemClass.Gem: {
+                    const itemLevel = item.squishedItemLevel ?? item.itemLevel;
+                    if (minLevel !== undefined && itemLevel != null && itemLevel < minLevel) {
+                        passesItemFilters = false;
+                    }
+                    if (maxLevel !== undefined && itemLevel != null && itemLevel > maxLevel) {
+                        passesItemFilters = false;
+                    }
                     break;
                 }
-
-            // Check the item level of the base item, not the variant.
-            // falls through
-            case ItemClass.Gem: {
-                const itemLevel = item.squishedItemLevel ?? item.itemLevel;
-                if (minLevel !== undefined && itemLevel != null && itemLevel < minLevel) {
-                    continue;
-                }
-                if (maxLevel !== undefined && itemLevel != null && itemLevel > maxLevel) {
-                    continue;
-                }
-                break;
             }
+        }
+        if (!passesItemFilters && !alwaysIncludeItemIds.has(id)) {
+            continue;
         }
 
         let variants: Types.ItemKeyString[];
@@ -512,13 +549,19 @@ export async function search(searchMode: SearchMode): Promise<Types.Item[]> {
 
         variants.forEach(keyString => {
             const itemKey = parseKey(keyString);
+            const forceInclude = !!alwaysIncludeKeys?.has(keyString);
 
-            if (itemKey.itemLevel) {
-                if (minLevel !== undefined && itemKey.itemLevel < minLevel) {
+            if (!forceInclude) {
+                if (!passesItemFilters) {
                     return;
                 }
-                if (maxLevel !== undefined && itemKey.itemLevel > maxLevel) {
-                    return;
+                if (itemKey.itemLevel) {
+                    if (minLevel !== undefined && itemKey.itemLevel < minLevel) {
+                        return;
+                    }
+                    if (maxLevel !== undefined && itemKey.itemLevel > maxLevel) {
+                        return;
+                    }
                 }
             }
 

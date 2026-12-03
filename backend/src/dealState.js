@@ -121,8 +121,8 @@ module.exports = new function () {
             buf.writeUInt32LE(itemKey.itemId, advance(4));
             buf.writeUInt16LE(itemKey.itemLevel, advance(2));
             buf.writeUInt16LE(itemKey.itemSuffix, advance(2));
-            buf.writeUInt32LE(items[itemKeyString][0] / Constants.COPPER_SILVER, advance(4));
-            buf.writeUInt32LE(items[itemKeyString][1] / Constants.COPPER_SILVER, advance(4));
+            buf.writeUInt32LE(Math.min(0xFFFFFFFF, Math.max(0, Math.round(items[itemKeyString][0] / Constants.COPPER_SILVER))), advance(4));
+            buf.writeUInt32LE(Math.min(0xFFFFFFFF, Math.max(0, Math.round(items[itemKeyString][1] / Constants.COPPER_SILVER))), advance(4));
         }
 
         if (cursorPosition !== bufferSize) {

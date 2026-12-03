@@ -2,6 +2,30 @@ import * as Types from "./Types";
 
 export type ScanModeSetting = 'all' | 'current' | 'unscanned' | 'stale' | 'manual';
 
+export type DealsFilterSettings = {
+    levelMin?: string;
+    levelMax?: string;
+    medianMin?: string;
+    medianMax?: string;
+    rarityFrom?: number;
+    rarityTo?: number;
+    includeFavorites?: boolean;
+};
+
+export type ResolvedDealsFilterSettings = Required<DealsFilterSettings>;
+
+export function getDefaultDealsSettings(product: Types.Product): ResolvedDealsFilterSettings {
+    return {
+        levelMin: '',
+        levelMax: '',
+        medianMin: product === Types.Product.Forever ? '5' : '150',
+        medianMax: '',
+        rarityFrom: 0,
+        rarityTo: 5,
+        includeFavorites: false,
+    };
+}
+
 export type ProductSettings = {
     realmId?: number;
     favorites?: string[];
@@ -9,6 +33,8 @@ export type ProductSettings = {
     levelMin?: string;
     levelMax?: string;
     era?: string;
+    deals?: DealsFilterSettings;
+    dealsCollapsed?: string[];
     scanMode?: ScanModeSetting;
     scanManualRealms?: number[];
     scanCategories?: 'all' | string[];
@@ -92,6 +118,35 @@ function sanitizeNumberArray(value: unknown): number[] | undefined {
         .filter(n => Number.isFinite(n) && n > 0);
 }
 
+function sanitizeDealsSettings(raw: unknown): DealsFilterSettings | undefined {
+    if (!isPlainObject(raw)) {
+        return undefined;
+    }
+    const out: DealsFilterSettings = {};
+    if (typeof raw.levelMin === 'string') {
+        out.levelMin = raw.levelMin;
+    }
+    if (typeof raw.levelMax === 'string') {
+        out.levelMax = raw.levelMax;
+    }
+    if (typeof raw.medianMin === 'string') {
+        out.medianMin = raw.medianMin;
+    }
+    if (typeof raw.medianMax === 'string') {
+        out.medianMax = raw.medianMax;
+    }
+    if (typeof raw.rarityFrom === 'number' && Number.isInteger(raw.rarityFrom) && raw.rarityFrom >= 0 && raw.rarityFrom <= 5) {
+        out.rarityFrom = raw.rarityFrom;
+    }
+    if (typeof raw.rarityTo === 'number' && Number.isInteger(raw.rarityTo) && raw.rarityTo >= 0 && raw.rarityTo <= 5) {
+        out.rarityTo = raw.rarityTo;
+    }
+    if (typeof raw.includeFavorites === 'boolean') {
+        out.includeFavorites = raw.includeFavorites;
+    }
+    return Object.keys(out).length > 0 ? out : undefined;
+}
+
 function sanitizeProductSettings(raw: unknown): ProductSettings {
     if (!isPlainObject(raw)) {
         return {};
@@ -114,6 +169,13 @@ function sanitizeProductSettings(raw: unknown): ProductSettings {
     }
     if (typeof raw.era === 'string') {
         out.era = raw.era;
+    }
+    const deals = sanitizeDealsSettings(raw.deals);
+    if (deals) {
+        out.deals = deals;
+    }
+    if (Array.isArray(raw.dealsCollapsed)) {
+        out.dealsCollapsed = sanitizeStringArray(raw.dealsCollapsed) ?? [];
     }
     const scanMode = sanitizeScanMode(raw.scanMode);
     if (scanMode) {

@@ -506,6 +506,13 @@ async function handleApi(req, res, pathname) {
             throw new Scan.ApiError(405, 'Metodo no permitido.');
         }
 
+        if (pathname === '/api/deals/rebuild' && req.method === 'POST') {
+            const body = await readJsonBody(req);
+            const result = await Scan.rebuildDealsNow(body.region);
+            realmSummaryCache.clear();
+            return sendJson(res, 200, result);
+        }
+
         if (pathname === '/api/scan/status' && (req.method === 'GET' || req.method === 'HEAD')) {
             const urlObj = new URL(req.url, `http://localhost:${PORT}`);
             const region = urlObj.searchParams.get('region') || 'us';
