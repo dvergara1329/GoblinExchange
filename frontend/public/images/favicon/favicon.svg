@@ -1,0 +1,49 @@
+<svg viewBox="0 0 116 116" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+        <radialGradient id="fav-aura" cx="50%" cy="46%" r="54%">
+            <stop offset="0%" stop-color="#c48cff" stop-opacity="0.7"/>
+            <stop offset="62%" stop-color="#6e2ece" stop-opacity="0.28"/>
+            <stop offset="100%" stop-color="#1a0836" stop-opacity="0"/>
+        </radialGradient>
+        <radialGradient id="fav-orb" cx="42%" cy="30%" r="66%">
+            <stop offset="0%" stop-color="#a66eff"/>
+            <stop offset="42%" stop-color="#521fa0"/>
+            <stop offset="82%" stop-color="#220a4a"/>
+            <stop offset="100%" stop-color="#110426"/>
+        </radialGradient>
+        <linearGradient id="fav-gold" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#fff7cf"/>
+            <stop offset="32%" stop-color="#f7c852"/>
+            <stop offset="68%" stop-color="#cf8b20"/>
+            <stop offset="100%" stop-color="#7c470b"/>
+        </linearGradient>
+        <linearGradient id="fav-gold-v" x1="0%" y1="0%" x2="0%" y2="100%">
+            <stop offset="0%" stop-color="#fffbe0"/>
+            <stop offset="46%" stop-color="#f9cc59"/>
+            <stop offset="100%" stop-color="#b06b14"/>
+        </linearGradient>
+    </defs>
+    <g transform="translate(-22, 0)">
+        <circle cx="80" cy="58" r="56" fill="url(#fav-aura)"/>
+        <g fill="url(#fav-gold)" opacity="0.96">
+            <polygon points="80,2 86,16 74,16"/>
+            <polygon points="80,114 86,100 74,100"/>
+            <polygon points="24,58 38,52 38,64"/>
+            <polygon points="136,58 122,52 122,64"/>
+            <polygon points="41,19 51,25 45,31" opacity="0.82"/>
+            <polygon points="119,19 115,31 109,25" opacity="0.82"/>
+            <polygon points="41,97 45,85 51,91" opacity="0.82"/>
+            <polygon points="119,97 109,91 115,85" opacity="0.82"/>
+        </g>
+        <circle cx="80" cy="58" r="45" fill="#180733" stroke="url(#fav-gold)" stroke-width="5"/>
+        <circle cx="80" cy="58" r="39" fill="none" stroke="#cfa5ff" stroke-width="1.1" stroke-opacity="0.72"/>
+        <circle cx="80" cy="58" r="37.5" fill="url(#fav-orb)"/>
+        <path d="M 59 30 A 31 31 0 1 1 59 86 A 24 24 0 1 0 59 30 Z" fill="#c99dff" fill-opacity="0.2"/>
+        <path d="M 49 38 L 60 38 L 68 68 L 75 45 L 85 45 L 92 68 L 100 38 L 111 38 L 98.5 80 L 89 80 L 80 56 L 71 80 L 61.5 80 Z"
+              fill="#140529" fill-opacity="0.78" transform="translate(0, 2.4)"/>
+        <path d="M 49 38 L 60 38 L 68 68 L 75 45 L 85 45 L 92 68 L 100 38 L 111 38 L 98.5 80 L 89 80 L 80 56 L 71 80 L 61.5 80 Z"
+              fill="url(#fav-gold-v)" stroke="#5c2d06" stroke-width="1.4" stroke-linejoin="round"/>
+        <path d="M 53 40.5 L 58.5 40.5 L 67 71.5 L 75.5 47.5 L 84.5 47.5 L 93 71.5 L 101.5 40.5 L 107 40.5"
+              fill="none" stroke="#fffbe4" stroke-width="1.1" stroke-opacity="0.82" stroke-linecap="round"/>
+    </g>
+</svg>

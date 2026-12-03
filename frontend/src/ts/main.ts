@@ -25,19 +25,6 @@ async function init() {
         return;
     }
 
-    {
-        const toReplace = qs('#contact-link');
-        if (toReplace) {
-            const df = document.createDocumentFragment();
-            df.appendChild(document.createTextNode('Report issues to '));
-            const address = `feedback@${location.hostname}`;
-            df.appendChild(ce('a', {href: `mailto:${address}`}, document.createTextNode(address)));
-            df.appendChild(document.createTextNode('.'));
-            df.appendChild(ce('br'));
-            toReplace.parentNode?.replaceChild(df, toReplace);
-        }
-    }
-
     let hsTag = ce('script', {
         src: 'highstock-10.3.3.js',
         id: 'highstock-script',
@@ -145,6 +132,7 @@ async function init() {
         Detail.hide();
         Search.hide();
         welcome && (welcome.style.display = '');
+        document.title = 'Goblin Exchange';
     });
 
     setInterval(updateDeltaTimestamps, MS_MINUTE);
