@@ -142,11 +142,27 @@ Escanea todos los reinos al arrancar y luego cada 60 minutos (omite el ciclo si 
 ## 6. Estructura del proyecto
 
 - `start.bat`: launcher para Windows.
+- `check-item.bat`: atajo de consola en Windows para comparar un item o mascota directamente contra la API de Blizzard (`tools/check-item.js`).
 - `check-port.js`: comprueba que el puerto este libre antes de arrancar.
-- `server.js`: servidor HTTP local (escucha en 127.0.0.1 y ::1, asi `localhost` funciona en Windows) en Node.js (sirve `frontend/dist/`, `/json/` y `/data/` con `Content-Encoding: gzip`, rewrite de `/data/cached/`, respaldo desde `<reino>/state.bin` cuando no existen archivos por item en modo rapido, y la API local `/api/scan*`).
+- `server.js`: servidor HTTP local (escucha en 127.0.0.1 y ::1, asi `localhost` funciona en Windows) en Node.js (sirve `frontend/dist/`, `/json/` y `/data/` con `Content-Encoding: gzip`, rewrite de `/data/cached/`, respaldo desde `<reino>/state.bin` cuando no existen archivos por item o quedaron desfasados respecto a un escaneo rapido mas reciente, y la API local `/api/scan*`).
 - `scan-control.js`: lanza y controla el escaneo bajo demanda (un proceso a la vez, progreso y cancelacion).
 - `frontend/`: codigo fuente de la interfaz (`src/`) y su compilacion en `dist/` (para recompilar: `cd frontend && npm install && npm run build`). `frontend/json/` (tablas del juego) se genera localmente y no esta en el repositorio.
 - `tools/copy-generated-data.js`: copia la salida de `shatari-data` a `backend/game/` y `frontend/json/`.
+- `tools/check-item.js`: consulta la API de Blizzard directamente (reino conectado o commodities region-wide) y compara el resultado crudo (`Last-Modified`, numero de subastas, suma de `quantity`, precios y conteo por `pet_species_id`) contra tu `backend/data/<reino>/state.bin` local.
+
+### Verificar un item o mascota directamente contra la API de Blizzard
+
+Si quieres comprobar si una diferencia con el Undermine Exchange publico viene de un snapshot desfasado o de tu escaneo local, ejecuta desde `cmd` (usa tus mismas credenciales del archivo `credentials`):
+
+```
+check-item.bat Illidan "Black Tabby Cat"
+check-item.bat Tichondrius "Venthyr Anima Bottle"
+check-item.bat --realm illidan --pet-species 42 --region us
+check-item.bat --realm 11 --item 245678 --region us
+check-item.bat --commodity --item 210781 --region us
+```
+
+Tambien puedes ejecutarlo directamente con `node tools/check-item.js --help`. Detecta automaticamente si el item es apilable (commodity region-wide en `/data/wow/auctions/commodities`) o de reino conectado (`/data/wow/connected-realm/{id}/auctions`), y compara contra `backend/data/<reino>/state.bin` (y `backend/data/32512/state.bin` para commodities US).
 - `docs/plan.md`: plan tecnico del proyecto.
 - `backend/`: (`backend/game/` se genera localmente) logica de escaneo para region `us`. `node backend\src\main.js scan --realms all|id1,id2 [--commodities] [--history] [--categories pets,tradegoods] [--concurrency N]` hace una pasada y termina (es lo que usa el boton Scan; `POST /api/scan` acepta igualmente `categories: 'all' | string[]`). Sin `--history` corre en **modo rapido** (solo estado actual, sin escribir archivos por item). `--categories` acepta slugs (`pets`, `armor`, `weapons`, `housing`, `tradegoods`, `consumables`, `gems`, `recipes`, `containers`, `enhancements`, `profession`, `glyphs`, `quest`, `miscellaneous`, o `all`) o IDs numericos de clase de WoW. `--concurrency` vale de 1 a 12 (por defecto `min(6, max(1, os.cpus().length - 1))`). Sin argumentos `main.js` sigue siendo el escaner continuo original (ya no lo usa `start.bat`). Crea `backend/realms/`, `backend/data/` y `backend/scan-history.json`.
 

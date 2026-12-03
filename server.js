@@ -116,6 +116,7 @@ async function getRealmSummaryIndex(realmId) {
     if (version !== 3 && version !== 4) {
         return null;
     }
+    const realmSnapshotSec = buf.readUInt32LE(1);
     const snapshotsCount = buf.readUInt16LE(9);
     const summaryOffset = 1 + 4 + 4 + 2 + snapshotsCount * 4;
     if (summaryOffset + 4 > buf.length) {
@@ -130,6 +131,7 @@ async function getRealmSummaryIndex(realmId) {
     const entry = {
         mtimeMs: stat.mtimeMs,
         mtimeUtc: stat.mtime.toUTCString(),
+        realmSnapshotSec,
         buf,
         recordsStart,
         summaryCount,
@@ -143,26 +145,20 @@ async function getRealmSummaryIndex(realmId) {
     return entry;
 }
 
-/**
- * In fast scan mode, per-item .bin files are not written. Synthesize a minimal v5 ItemState
- * (current price, quantity, snapshot; empty listings/history) from <realmId>/state.bin so
- * Detail view's Base Stats and Current Regional Prices table keep working seamlessly.
- */
-async function tryServeItemFallback(req, res, rel) {
+function parseItemBinRel(rel) {
     const match = ITEM_BIN_RE.exec(rel);
     if (!match) {
-        return false;
+        return null;
     }
-    const realmId = match[1];
-    const itemId = parseInt(match[2], 10);
-    const itemLevel = match[3] ? parseInt(match[3], 10) : 0;
-    const itemSuffix = match[4] ? parseInt(match[4], 10) : 0;
+    return {
+        realmId: match[1],
+        itemId: parseInt(match[2], 10),
+        itemLevel: match[3] ? parseInt(match[3], 10) : 0,
+        itemSuffix: match[4] ? parseInt(match[4], 10) : 0,
+    };
+}
 
-    const index = await getRealmSummaryIndex(realmId);
-    if (!index) {
-        return false;
-    }
-
+function findRealmSummaryRecord(index, itemId, itemLevel, itemSuffix) {
     const {buf, recordsStart, summaryCount} = index;
     for (let i = 0, pos = recordsStart; i < summaryCount; i++, pos += 20) {
         if (
@@ -170,30 +166,108 @@ async function tryServeItemFallback(req, res, rel) {
             buf.readUInt16LE(pos + 4) === itemLevel &&
             buf.readUInt16LE(pos + 6) === itemSuffix
         ) {
-            const out = Buffer.alloc(21);
-            out.writeUInt8(5, 0);
-            out.writeUInt32LE(buf.readUInt32LE(pos + 8), 1);
-            out.writeUInt32LE(buf.readUInt32LE(pos + 12), 5);
-            out.writeUInt32LE(buf.readUInt32LE(pos + 16), 9);
-
-            const gz = zlib.gzipSync(out);
-            res.writeHead(200, {
-                'Content-Type': 'application/octet-stream',
-                'Content-Encoding': 'gzip',
-                'Content-Length': gz.length,
-                'Last-Modified': index.mtimeUtc,
-                'Cache-Control': 'no-store',
-            });
-            if (req.method === 'HEAD') {
-                res.end();
-            } else {
-                res.end(gz);
-            }
-            return true;
+            return {
+                snapshotSec: buf.readUInt32LE(pos + 8),
+                priceSilver: buf.readUInt32LE(pos + 12),
+                quantity: buf.readUInt32LE(pos + 16),
+            };
         }
     }
+    return null;
+}
 
-    return false;
+function sendSynthesizedItemState(req, res, index, record) {
+    const out = Buffer.alloc(21);
+    out.writeUInt8(5, 0);
+    out.writeUInt32LE(record.snapshotSec, 1);
+    out.writeUInt32LE(record.priceSilver, 5);
+    out.writeUInt32LE(record.quantity, 9);
+
+    const gz = zlib.gzipSync(out);
+    res.writeHead(200, {
+        'Content-Type': 'application/octet-stream',
+        'Content-Encoding': 'gzip',
+        'Content-Length': gz.length,
+        'Last-Modified': index.mtimeUtc,
+        'Cache-Control': 'no-store',
+    });
+    if (req.method === 'HEAD') {
+        res.end();
+    } else {
+        res.end(gz);
+    }
+}
+
+/**
+ * In fast scan mode, per-item .bin files are not written. Synthesize a minimal v5 ItemState
+ * (current price, quantity, snapshot; empty listings/history) from <realmId>/state.bin so
+ * Detail view's Base Stats and Current Regional Prices table keep working seamlessly.
+ */
+async function tryServeItemFallback(req, res, rel) {
+    const parsed = parseItemBinRel(rel);
+    if (!parsed) {
+        return false;
+    }
+
+    const index = await getRealmSummaryIndex(parsed.realmId);
+    if (!index) {
+        return false;
+    }
+
+    const record = findRealmSummaryRecord(index, parsed.itemId, parsed.itemLevel, parsed.itemSuffix);
+    if (!record) {
+        return false;
+    }
+
+    sendSynthesizedItemState(req, res, index, record);
+    return true;
+}
+
+/**
+ * When a user previously scanned with --history (or an older build that always wrote per-item
+ * .bin files) and later runs fast scans, the old per-item .bin stays on disk with outdated
+ * price/quantity while state.bin has newer data. Prefer the fresher state.bin summary whenever
+ * the on-disk .bin is provably stale, while keeping rich .bin files intact when they match.
+ */
+async function tryServeFresherItemFromState(req, res, filePath, stat, rel) {
+    const parsed = parseItemBinRel(rel);
+    if (!parsed) {
+        return false;
+    }
+
+    const index = await getRealmSummaryIndex(parsed.realmId);
+    if (!index || index.mtimeMs <= stat.mtimeMs) {
+        return false;
+    }
+
+    const record = findRealmSummaryRecord(index, parsed.itemId, parsed.itemLevel, parsed.itemSuffix);
+    if (!record) {
+        return false;
+    }
+
+    let buf;
+    try {
+        buf = await gunzipAsync(await fsp.readFile(filePath));
+    } catch {
+        return false;
+    }
+    if (buf.length < 13) {
+        return false;
+    }
+
+    const binSnapshotSec = buf.readUInt32LE(1);
+    const binPriceSilver = buf.readUInt32LE(5);
+    const binQuantity = buf.readUInt32LE(9);
+
+    const isStale =
+        (record.snapshotSec > binSnapshotSec && (record.priceSilver !== binPriceSilver || record.quantity !== binQuantity)) ||
+        (index.realmSnapshotSec > binSnapshotSec && record.quantity === 0 && binQuantity > 0);
+    if (!isStale) {
+        return false;
+    }
+
+    sendSynthesizedItemState(req, res, index, record);
+    return true;
 }
 
 async function serveFile(req, res, filePath, options = {}) {
@@ -230,6 +304,10 @@ async function serveFile(req, res, filePath, options = {}) {
         }
         res.writeHead(500, {'Content-Type': 'text/plain; charset=utf-8'});
         res.end('Internal Server Error');
+        return;
+    }
+
+    if (options.itemFallbackRel && await tryServeFresherItemFromState(req, res, filePath, stat, options.itemFallbackRel)) {
         return;
     }
 
