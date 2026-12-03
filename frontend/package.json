@@ -1,0 +1,19 @@
+{
+  "name": "shatari-front",
+  "version": "1.0.0",
+  "description": "This is the user-facing web site code for [Undermine Exchange](https://undermine.exchange), which provides historical auction pricing data for World of Warcraft.",
+  "main": "index.html",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "Apache-2.0",
+  "devDependencies": {
+    "@tsconfig/recommended": "^1.0.13",
+    "highcharts": "^10.3.3",
+    "sass": "^1.98.0",
+    "vite": "^8.0.0"
+  }
+}

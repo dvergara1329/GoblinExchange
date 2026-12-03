@@ -1,0 +1,148 @@
+# GoblinExchange - Undermine Exchange local (Windows 10/11 - Region US)
+
+Version local simplificada de Undermine Exchange (`shatari` + `shatari-front` + `shatari-data`) para escanear bajo demanda las casas de subastas de **Americas (US)** y buscar items o mascotas en todos los reinos a la vez con **Arbitrage Mode** y funciones de Patreon habilitadas.
+
+El servidor y el escaner usan solo **Node.js** (sin Docker ni nginx). El frontend ya viene compilado en `frontend/dist/`. Los **datos estaticos del juego** (items, mascotas, bonuses, categorias y traducciones, derivados de los archivos DB2 de Blizzard) **no se incluyen en este repositorio: se generan localmente** en tu PC con `shatari-data` (seccion 3, se hace una vez por parche de WoW).
+
+---
+
+## 1. Requisito previo
+
+- **Node.js (version LTS, v18 o superior)** instalado en Windows: https://nodejs.org/
+  Durante la instalacion, deja marcada la opcion de agregar Node.js al `PATH`.
+
+---
+
+## 2. Obtener `BATTLE_NET_KEY` y `BATTLE_NET_SECRET`
+
+1. Entra a **https://develop.battle.net/** e inicia sesion con tu cuenta de Battle.net.
+2. Ve a **API Access** (o **My Clients**) y haz clic en **Create New Client**.
+3. Completa el formulario:
+   - **Client Name**: cualquier nombre, por ejemplo `Undermine Local`.
+   - **Redirect URIs**: escribe `http://localhost` (el portal exige una URL aunque el escaner usa autenticacion `client_credentials`).
+   - **Service URL** (si la pide): puedes dejarla vacia o poner `http://localhost:3000`.
+4. Guarda el cliente y abre sus detalles para copiar:
+   - **Client ID** -> es tu `BATTLE_NET_KEY`
+   - **Client Secret** -> es tu `BATTLE_NET_SECRET`
+
+> Nota: Blizzard puede pedir verificacion en 2 pasos (Battle.net Authenticator) para crear clientes de API.
+
+---
+
+## 3. Generar los datos del juego (una vez por parche de WoW)
+
+`start.bat` se niega a arrancar si faltan `frontend\json\` y `backend\game\` (son los datos del juego generados a partir de los archivos DB2 de Blizzard, por eso no estan en el repositorio y `.gitignore` los excluye). Se generan con [shatari-data](https://github.com/erorus/shatari-data) y se copian con `tools/copy-generated-data.js`. Estas instrucciones se basan en el procedimiento usado para el paquete original (Linux, build `12.1.7.71263`, 130,446 items); **no se han probado en tu PC con Windows/WSL**.
+
+**Requisitos** (recomendado: WSL2 con Ubuntu, porque `shatari-data` usa PHP y scripts bash): PHP 8.1 o superior en consola con las extensiones `gmp`, `mbstring` y `curl`, Composer y git.
+
+```
+sudo apt update
+sudo apt install -y php-cli php-gmp php-mbstring php-curl unzip git composer
+```
+
+1. Clona e instala `shatari-data` (en WSL, por ejemplo en tu carpeta personal):
+
+   ```
+   git clone https://github.com/erorus/shatari-data.git
+   cd shatari-data
+   composer install
+   ```
+
+2. Consigue los archivos **`.db2` del mismo build que tienes instalado de WoW** y colocalos en `shatari-data/current/<idioma>/DBFilesClient/<Tabla>.db2`. Puedes bajarlos desde https://wago.tools/db2 (eligiendo el build) o extraerlos de tu instalacion de WoW con una herramienta CASC (por ejemplo wow.export, ruta `dbfilesclient/`).
+   - `current/enUS/DBFilesClient/`: 26 tablas: `BattlePetSpecies`, `BattlePetSpeciesState`, `ContentTuning`, `CraftingQualityAtlasSet`, `CraftingQuality`, `Creature`, `CurvePoint`, `GlobalStrings`, `ImportPriceArmor`, `ImportPriceQuality`, `ImportPriceShield`, `ImportPriceWeapon`, `ItemAppearance`, `ItemBonus`, `ItemClass`, `Item`, `ItemModifiedAppearance`, `ItemNameDescription`, `ItemOffsetCurve`, `ItemPriceBase`, `ItemScalingConfig`, `ItemSparse`, `ItemSquishEra`, `ItemSubClass`, `ManifestInterfaceData`, `UiTextureAtlasElement`.
+   - Para cada uno de los otros 9 idiomas (`deDE`, `esES`, `esMX`, `frFR`, `itIT`, `koKR`, `ptBR`, `ruRU`, `zhTW`): solo 5 tablas: `Creature`, `GlobalStrings`, `ItemNameDescription`, `ItemSparse`, `ItemSubClass`.
+   - Si no tienes un idioma instalado, una alternativa sin probar es copiar en esa carpeta los 5 archivos de `enUS` (los nombres de ese idioma saldran en ingles).
+
+3. Genera los JSON (dentro de `shatari-data/src`; `DBDEFS_DIR` sin definir hace que las definiciones de columnas se descarguen de WoWDBDefs, hace falta internet):
+
+   ```
+   cd src
+   php -d memory_limit=-1 battlepets.php
+   php -d memory_limit=-1 bonuses.php
+   ./categories.sh
+   php -d memory_limit=-1 crafting-quality.php
+   php -d memory_limit=-1 globalstrings.php
+   php -d memory_limit=-1 items.php
+   ```
+
+   Los resultados quedan en `shatari-data/out/mainline/`.
+
+4. Desde la carpeta de GoblinExchange (en Windows, `cmd`), copia los resultados a su lugar (`backend\game\mainline\` y `frontend\json\mainline\`). Si generaste los datos en WSL, la ruta de Windows es `\\wsl$\Ubuntu\home\<usuario>\shatari-data\out\mainline`:
+
+   ```
+   node tools\copy-generated-data.js <ruta a shatari-data>\out\mainline
+   ```
+
+Repite los pasos 2 a 4 cuando salga un parche con items o mascotas nuevas.
+
+---
+
+## 4. Como iniciar
+
+1. Haz doble clic en **`start.bat`**.
+2. La primera vez:
+   - Verificara que Node.js este instalado y que existan los datos del juego (seccion 3).
+   - Te pedira `BATTLE_NET_KEY` y `BATTLE_NET_SECRET` y los guardara en el archivo `credentials` (en esta misma carpeta).
+   - Instalara las 3 dependencias del backend (`axios`, `dateformat`, `node-gzip`).
+   - Descargara la lista de todos los reinos conectados de **US**.
+3. Se abrira tu navegador en **http://localhost:3000**. **No se escanea nada por si solo**: la pagina muestra los datos que ya existan (al principio, ninguno).
+
+### Escanear bajo demanda (boton "Scan")
+
+Arriba, junto al boton rojo **Search**, esta el boton **Scan**. Al pulsarlo se abre un panel:
+
+- **Todos los reinos**: escanea todos los reinos conectados de US (lento).
+- **Solo mi reino actual**: el reino elegido en el selector de arriba a la izquierda.
+- **Solo los que nunca se han escaneado** / **los que nunca se escanearon o tienen mas de 1 hora**: para completar o refrescar.
+- **Seleccion manual**: buscador de reinos, casillas por reino y atajos (*Marcar visibles*, *Desmarcar todos*, *Mi reino*).
+- **Incluir commodities** (desactivado por defecto): materiales y otros items apilables; es una descarga grande que no hace falta para mascotas ni equipo.
+
+Pulsa **Escanear**: veras una barra de progreso, el estado de cada reino y el boton muestra `Scan N/M`. Puedes **Cancelar** (termina los reinos que ya estan en curso y calcula el arbitraje con lo escaneado). Solo puede haber un escaneo a la vez.
+
+Al terminar, la pagina recarga sola los datos y repite tu ultima busqueda. Debajo de la barra superior, una linea indica **cuantos reinos tienen datos y cuando se escaneo el mas reciente y el mas antiguo**; en el panel, cada reino muestra "escaneado hace X". **El Arbitrage Mode solo compara los reinos ya escaneados**, y el porcentaje que muestra es sobre esos reinos, no sobre los 80+ de la region. "Sin cambios" significa que Blizzard aun no publico un snapshot nuevo (los datos ya estaban al dia; Blizzard actualiza cada hora aproximadamente).
+
+Para buscar una mascota o item en varios reinos a la vez: escanea los reinos que quieras (o todos), activa **Arbitrage Mode** en el menu **Filter** (los reinos sin escanear no cuentan) y pulsa **Search**.
+
+Si buscas en un reino que nunca se ha escaneado, la pagina te avisa y abre el panel Scan.
+
+### Modo automatico (opcional)
+
+Si prefieres que escanee solo, define antes de ejecutar `start.bat`:
+
+```
+set AUTO_SCAN_MINUTES=60
+start.bat
+```
+
+Escanea todos los reinos al arrancar y luego cada 60 minutos (omite el ciclo si ya hay un escaneo en curso). Por defecto esta desactivado.
+
+---
+
+## 5. Configuracion opcional, actualizacion y detencion
+
+- **Ventana**: `start.bat` deja la ventana actual como **servidor web** (abre el navegador solo cuando ve "Servidor escuchando en ...") y ahi tambien se ve el progreso de los escaneos. **Detener el programa**: cierra esa ventana (o `Ctrl+C`).
+- **Puerto ocupado**: si el puerto 3000 esta en uso, `start.bat` lo avisa; usa `set PORT=3001` y vuelve a ejecutarlo.
+- **Cambiar puerto** (por defecto `3000`): antes de ejecutar `start.bat`, define `set PORT=8080` en `cmd`.
+- **Reingresar credenciales**: si escribiste mal la clave o el secreto, borra el archivo `credentials` y vuelve a ejecutar `start.bat`.
+- **Seguridad**: los endpoints de escaneo (`/api/scan`) solo aceptan conexiones desde tu propio equipo y rechazan peticiones de otros sitios web.
+- **Actualizar el codigo** (`git pull` o descargando una version nueva): no toca `credentials`, `backend\data\`, `backend\realms\`, `backend\scan-history.json`, `backend\game\` ni `frontend\json\`, porque ninguno esta en el repositorio (estan en `.gitignore`).
+
+---
+
+## 6. Estructura del proyecto
+
+- `start.bat`: launcher para Windows.
+- `check-port.js`: comprueba que el puerto este libre antes de arrancar.
+- `server.js`: servidor HTTP local (escucha en 127.0.0.1 y ::1, asi `localhost` funciona en Windows) en Node.js (sirve `frontend/dist/`, `/json/` y `/data/` con `Content-Encoding: gzip` y rewrite de `/data/cached/`, y la API local `/api/scan*`).
+- `scan-control.js`: lanza y controla el escaneo bajo demanda (un proceso a la vez, progreso y cancelacion).
+- `frontend/`: codigo fuente de la interfaz (`src/`) y su compilacion en `dist/` (para recompilar: `cd frontend && npm install && npm run build`). `frontend/json/` (tablas del juego) se genera localmente y no esta en el repositorio.
+- `tools/copy-generated-data.js`: copia la salida de `shatari-data` a `backend/game/` y `frontend/json/`.
+- `docs/plan.md`: plan tecnico del proyecto.
+- `backend/`: (`backend/game/` se genera localmente) logica de escaneo para region `us`. `node backend\src\main.js scan --realms all|id1,id2` hace una pasada y termina (es lo que usa el boton Scan); sin argumentos `main.js` sigue siendo el escaner continuo original (ya no lo usa `start.bat`). Crea `backend/realms/`, `backend/data/` y `backend/scan-history.json`.
+
+## 7. Notas
+
+- Los iconos y tooltips de items/mascotas se cargan desde Wowhead (`wowhead.com` / `wow.zamimg.com`) si tienes internet.
+- Este paquete mantiene ~48 horas de historial minimo en disco y omite el generador de addons LUA, pingbacks externos y otras regiones (EU/KR/TW/Classic).
+- Los datos del juego derivan de archivos de Blizzard Entertainment y se generan solo en tu equipo; no los subas a ningun repositorio publico. Las credenciales de Battle.net tambien se quedan en tu `credentials` local.
+- Este proyecto se basa en [shatari](https://github.com/erorus/shatari), [shatari-front](https://github.com/erorus/shatari-front) y [shatari-data](https://github.com/erorus/shatari-data) de Gerard Dombroski (Erorus), licenciados bajo Apache-2.0 (ver `LICENSE`), con cambios para uso local.

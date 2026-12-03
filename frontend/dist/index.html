@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Undermine Exchange</title>
+    <!--
+        For my mother.
+    -->
+    <link rel="manifest" href="/manifest.json">
+    <link rel="apple-touch-icon" sizes="45x45" href="/images/favicon/native.png" type="image/png">
+    <link rel="icon" href="/images/favicon/favicon.ico">
+    <meta name="viewport" content="width=device-width">
+    <meta http-equiv="Content-Security-Policy" content="base-uri 'none'; default-src 'none'; frame-src 'self'; manifest-src 'self'; font-src 'self' https://wow.zamimg.com; style-src 'self' https://wow.zamimg.com; style-src-attr 'unsafe-inline'; connect-src 'self' https://*.wowhead.com; img-src 'self' data: https://wow.zamimg.com; script-src 'self'">
+  <script type="module" crossorigin src="/assets/index-Def3devP.js"></script>
+  <link rel="stylesheet" crossorigin href="/assets/index-BXEr5g-6.css">
+</head>
+<body>
+<div class="main">
+    <div class="search-bar">
+        <select>
+            <option value="">Choose a realm:</option>
+        </select>
+        <a class="small-button favorite" data-default-tooltip="Mark items as favorites by clicking the star on their search result rows, and this button will search only those favorites."></a>
+        <a class="small-button deals" data-simple-tooltip="Deals Search"></a>
+        <div class="text-container">
+            <input type="text" placeholder="Search">
+            <div class="text-reset"></div>
+            <div class="datalist"></div>
+        </div>
+        <a class="filter">Filter<div>
+            <span class="q">Level Range</span><br>
+            <input type="number" name="level-min" maxlength="3" min="0" max="999">-<input type="number" name="level-max" maxlength="3" min="0" max="999"><br>
+            <br>
+            <span class="q">Rarity</span><br>
+            <table class="rarity">
+                <tr><td>From</td>
+                    <td><select class="rarity q0" name="rarity-from">
+                    <option value="0" class="q0" SELECTED>Poor</option>
+                    <option value="1" class="q1">Common</option>
+                    <option value="2" class="q2">Uncommon</option>
+                    <option value="3" class="q3">Rare</option>
+                    <option value="4" class="q4">Epic</option>
+                    <option value="5" class="q5">Legendary</option>
+                </select></td></tr>
+                <tr><td>To</td>
+                <td><select class="rarity q5" name="rarity-to">
+                    <option value="0" class="q0">Poor</option>
+                    <option value="1" class="q1">Common</option>
+                    <option value="2" class="q2">Uncommon</option>
+                    <option value="3" class="q3">Rare</option>
+                    <option value="4" class="q4">Epic</option>
+                    <option value="5" class="q5" SELECTED>Legendary</option>
+                </select></td></tr>
+            </table>
+            <br>
+            <span class="q">Era</span><br>
+            <select class="expansion" name="expansion">
+                <option value="" SELECTED>All</option>
+                <option value="12">Midnight</option>
+                <option value="11">The War Within</option>
+                <option value="10">Dragonflight</option>
+                <option value="9">Shadowlands</option>
+                <option value="8">Battle for Azeroth</option>
+                <option value="7">Legion</option>
+                <option value="6">Warlords of Draenor</option>
+                <option value="5">Mists of Pandaria</option>
+                <option value="4">Cataclysm</option>
+                <option value="3">Wrath of the Lich King</option>
+                <option value="2">The Burning Crusade</option>
+                <option value="1">Vanilla</option>
+            </select><br>
+            <br>
+            <label data-simple-tooltip="Mixes item levels, item suffixes, and battle pet breeds in search results."><input type="checkbox" name="transmog-mode"> Ignore Varieties</label><br>
+            <label data-simple-tooltip="Only shows results which have posted prices under the vendor sell price." class="arbitrage-mode-ignored"><input type="checkbox" name="vendor-flip"> Only Below Vendor Price</label><br>
+            <label data-simple-tooltip="Includes results which currently have no quantity available (but have previously been posted)." class="arbitrage-mode-ignored"><input type="checkbox" name="out-of-stock" CHECKED> Include Out-of-Stock</label><br>
+            <br>
+            <label data-simple-tooltip="Shows the Region Median price column in the search result list for non-commodities. The window must be wide enough for the extra column."><input type="checkbox" name="show-region-median"> Add Region Median Column</label><br>
+            <label data-simple-tooltip="Search results show the lowest price across the current region, and the percentage of realms which have the item for sale. Current realm is irrelevant."><input type="checkbox" name="arbitrage-mode"> Arbitrage Mode</label><br>
+        </div></a>
+        <div class="scan-wrap">
+            <div class="button-border"><button class="scan" data-simple-tooltip="Escanear subastas de los reinos">Scan</button></div>
+            <div class="scan-panel" style="display: none"></div>
+        </div>
+        <div class="button-border"><button class="search">Search</button></div>
+    </div>
+    <div class="scan-strip" style="display: none"></div>
+    <div class="main-result">
+        <div class="categories-parent">
+            <div class="categories"></div>
+        </div>
+        <div class="search-result">
+            <div class="welcome">
+                <h1>Undermine Exchange</h1>
+                <div class="maintenance" style="display: none">
+                    Undermine Exchange is currently under maintenance. Please return later.
+                </div>
+                <div>
+                    <span style="white-space: nowrap">An augmented Auction House interface, </span>
+                    <span style="white-space: nowrap">used by the goblins of Undermine.</span>
+                </div>
+
+                <div class="full-screen" style="display: none"><button>Use Full Screen</button></div>
+
+                <div class="info">
+                    <h2>How To Use</h2>
+                    <ol>
+                        <li><b>Select your realm</b> in the top left corner.</li>
+                        <li><b>Select a category</b> (and subcategory) from the sidebar. <i>Optional.</i></li>
+                        <li>Enter an <b>item name in the search text box</b> at the top. <i>Optional.</i></li>
+                        <li>Press the <b>red Search button</b> in the top right corner.</li>
+                        <li><b>Scroll through the result list</b> to find an item of interest.
+                            <ul>
+                                <li>Click a column header to sort by that column.</li>
+                                <li>Notice that unavailable items show when they were last seen.</li>
+                                <li>Hover over a line for the item's tooltip.</li>
+                            </ul>
+                        </li>
+                        <li><b>Click a line</b> to see detailed pricing information.
+                            <ul>
+                                <li>Observe current auction prices in the list on the right.</li>
+                                <li>Find pricing statistics and charts in the center pane.</li>
+                                <li><b>Scroll down in the center pane</b> to see more charts, heat maps, and lists.</li>
+                                <li>Tap/Hover on charts to see tooltips with more information.</li>
+                            </ul>
+                        </li>
+                    </ol>
+                </div>
+
+                <div class="welcome-bottom">
+                    <span id="contact-link"></span>
+                    Created by Erorus for players of <a href="https://worldofwarcraft.blizzard.com/" style="white-space: nowrap">World of Warcraft: Midnight</a>.
+                </div>
+            </div>
+
+            <div class="search-result-limits">
+                <div class="search-result-border search-result-target"></div>
+            </div>
+        </div>
+        <div class="item">
+        </div>
+    </div>
+    <div class="bottom-bar">
+        <div class="links">
+            <select class="locales"></select>
+            <a href="/" class="home">Home</a>
+            <a href="/terms.html">Terms</a>
+            <a href="/privacy.html">Privacy</a>
+            <a href="/api.html">API</a>
+        </div>
+        <div class="progress">
+            <div class="progress-spinner">
+                <div class="progress-spinner-inner"></div>
+            </div>
+            <div class="progress-bar">
+                <div class="progress-bar-value"></div>
+            </div>
+        </div>
+        <div class="last-updated"></div>
+    </div>
+</div>
+</body>
+</html>

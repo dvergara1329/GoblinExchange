@@ -1,0 +1,29 @@
+# Credenciales y secretos
+credentials
+credentials.env
+.env
+.env.*
+*.pem
+*.key
+
+# Dependencias
+node_modules/
+
+# Datos de Blizzard generados localmente (ver README, seccion "Generar los datos del juego")
+frontend/json/
+backend/game/
+db2/
+shatari-data/
+dbdefs/
+WoWDBDefs/
+
+# Datos de escaneo y estado local
+backend/data/
+backend/realms/
+backend/scan-history.json
+*.atomicWrite.*
+
+# Logs y temporales
+*.log
+.DS_Store
+Thumbs.db

@@ -1,0 +1,428 @@
+const http = require('http');
+const fs = require('fs');
+const fsp = fs.promises;
+const path = require('path');
+const {spawnSync} = require('child_process');
+const Scan = require('./scan-control');
+
+const HOSTS = (process.env.HOST ? [process.env.HOST] : ['127.0.0.1', '::1']);
+const PORT = parseInt(process.env.PORT || '3000', 10) || 3000;
+
+const ROOT_DIR = __dirname;
+const DIST_DIR = path.resolve(ROOT_DIR, 'frontend', 'dist');
+const JSON_DIR = path.resolve(ROOT_DIR, 'frontend', 'json');
+const REALMS_DIR = path.resolve(ROOT_DIR, 'backend', 'realms');
+const DATA_DIR = path.resolve(ROOT_DIR, 'backend', 'data');
+
+const MIME_TYPES = {
+    '.html': 'text/html; charset=utf-8',
+    '.js': 'application/javascript; charset=utf-8',
+    '.mjs': 'application/javascript; charset=utf-8',
+    '.css': 'text/css; charset=utf-8',
+    '.json': 'application/json; charset=utf-8',
+    '.map': 'application/json; charset=utf-8',
+    '.svg': 'image/svg+xml',
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.webp': 'image/webp',
+    '.gif': 'image/gif',
+    '.ico': 'image/x-icon',
+    '.woff': 'font/woff',
+    '.woff2': 'font/woff2',
+    '.ttf': 'font/ttf',
+    '.txt': 'text/plain; charset=utf-8',
+    '.bin': 'application/octet-stream',
+};
+
+function safeResolve(baseDir, relUrlPath) {
+    let decoded;
+    try {
+        decoded = decodeURIComponent(relUrlPath);
+    } catch {
+        return null;
+    }
+    const cleanRel = decoded.replace(/^\/+/, '');
+    const resolved = path.resolve(baseDir, cleanRel);
+    if (resolved !== baseDir && !resolved.startsWith(baseDir + path.sep)) {
+        return null;
+    }
+    return resolved;
+}
+
+function parseRange(rangeHeader, fileSize) {
+    if (!rangeHeader || !rangeHeader.startsWith('bytes=')) {
+        return null;
+    }
+    const spec = rangeHeader.slice(6).split(',')[0].trim();
+    const match = /^(\d*)-(\d*)$/.exec(spec);
+    if (!match) {
+        return {invalid: true};
+    }
+    let start = match[1] === '' ? null : parseInt(match[1], 10);
+    let end = match[2] === '' ? null : parseInt(match[2], 10);
+    if (start === null && end === null) {
+        return {invalid: true};
+    }
+    if (start === null) {
+        start = Math.max(0, fileSize - end);
+        end = fileSize - 1;
+    } else if (end === null) {
+        end = fileSize - 1;
+    }
+    if (isNaN(start) || isNaN(end) || start > end || start >= fileSize) {
+        return {invalid: true};
+    }
+    end = Math.min(end, fileSize - 1);
+    return {start, end};
+}
+
+async function serveFile(req, res, filePath, options = {}) {
+    let stat;
+    try {
+        stat = await fsp.stat(filePath);
+        if (!stat.isFile()) {
+            res.writeHead(404, {'Content-Type': 'text/plain; charset=utf-8'});
+            res.end('Not Found');
+            return;
+        }
+    } catch (err) {
+        if (err.code === 'ENOENT') {
+            if (options.fallbackEmptyJson) {
+                const body = Buffer.from('{}');
+                res.writeHead(200, {
+                    'Content-Type': 'application/json; charset=utf-8',
+                    'Content-Length': body.length,
+                    'Cache-Control': 'no-cache',
+                });
+                if (req.method === 'HEAD') {
+                    res.end();
+                } else {
+                    res.end(body);
+                }
+                return;
+            }
+            res.writeHead(404, {'Content-Type': 'text/plain; charset=utf-8'});
+            res.end('Not Found');
+            return;
+        }
+        res.writeHead(500, {'Content-Type': 'text/plain; charset=utf-8'});
+        res.end('Internal Server Error');
+        return;
+    }
+
+    const ext = path.extname(filePath).toLowerCase();
+    const contentType = options.contentType || MIME_TYPES[ext] || 'application/octet-stream';
+    const headers = {
+        'Content-Type': contentType,
+        'Last-Modified': stat.mtime.toUTCString(),
+        'Accept-Ranges': 'bytes',
+        'Cache-Control': options.cacheControl || 'no-cache',
+    };
+    if (options.contentEncoding) {
+        headers['Content-Encoding'] = options.contentEncoding;
+    }
+
+    const range = parseRange(req.headers.range, stat.size);
+    if (range?.invalid) {
+        res.writeHead(416, {'Content-Range': `bytes */${stat.size}`});
+        res.end();
+        return;
+    }
+
+    if (range) {
+        const chunkSize = range.end - range.start + 1;
+        headers['Content-Range'] = `bytes ${range.start}-${range.end}/${stat.size}`;
+        headers['Content-Length'] = chunkSize;
+        res.writeHead(206, headers);
+        if (req.method === 'HEAD') {
+            res.end();
+            return;
+        }
+        const stream = fs.createReadStream(filePath, {start: range.start, end: range.end});
+        stream.on('error', () => {
+            if (!res.headersSent) {
+                res.writeHead(500);
+            }
+            res.end();
+        });
+        stream.pipe(res);
+        return;
+    }
+
+    headers['Content-Length'] = stat.size;
+    res.writeHead(200, headers);
+    if (req.method === 'HEAD') {
+        res.end();
+        return;
+    }
+    const stream = fs.createReadStream(filePath);
+    stream.on('error', () => {
+        if (!res.headersSent) {
+            res.writeHead(500);
+        }
+        res.end();
+    });
+    stream.pipe(res);
+}
+
+const ALLOWED_HOSTS = new Set([`localhost:${PORT}`, `127.0.0.1:${PORT}`, `[::1]:${PORT}`]);
+
+function isLoopbackSocket(req) {
+    const addr = req.socket.remoteAddress;
+
+    return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
+}
+
+function sendJson(res, status, body) {
+    const data = Buffer.from(JSON.stringify(body));
+    res.writeHead(status, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Length': data.length,
+        'Cache-Control': 'no-store',
+    });
+    res.end(data);
+}
+
+function readJsonBody(req) {
+    return new Promise((resolve, reject) => {
+        const chunks = [];
+        let size = 0;
+        req.on('data', chunk => {
+            size += chunk.length;
+            if (size > 64 * 1024) {
+                reject(new Scan.ApiError(413, 'Cuerpo demasiado grande.'));
+                req.destroy();
+                return;
+            }
+            chunks.push(chunk);
+        });
+        req.on('end', () => {
+            try {
+                resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {});
+            } catch (e) {
+                reject(new Scan.ApiError(400, 'JSON invalido.'));
+            }
+        });
+        req.on('error', reject);
+    });
+}
+
+async function handleApi(req, res, pathname) {
+    try {
+        // Only this machine may drive scans: check the socket, the Host header (DNS rebinding) and the Origin (CSRF).
+        if (!isLoopbackSocket(req) || !ALLOWED_HOSTS.has((req.headers.host || '').toLowerCase())) {
+            throw new Scan.ApiError(403, 'Acceso denegado: la API solo acepta conexiones locales.');
+        }
+        if (req.headers.origin) {
+            let originHost = '';
+            try {
+                originHost = new URL(req.headers.origin).host.toLowerCase();
+            } catch (e) {
+                // Falls through to the denial below.
+            }
+            if (!ALLOWED_HOSTS.has(originHost)) {
+                throw new Scan.ApiError(403, 'Origen no permitido.');
+            }
+        }
+
+        if (pathname === '/api/scan/status' && (req.method === 'GET' || req.method === 'HEAD')) {
+            return sendJson(res, 200, await Scan.getStatus());
+        }
+
+        if (req.method === 'POST' && (pathname === '/api/scan' || pathname === '/api/scan/cancel')) {
+            if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) {
+                throw new Scan.ApiError(415, 'Se requiere Content-Type: application/json.');
+            }
+            const body = await readJsonBody(req);
+            if (pathname === '/api/scan/cancel') {
+                return sendJson(res, 200, Scan.cancel());
+            }
+
+            return sendJson(res, 202, await Scan.start({realms: body.realms, commodities: !!body.commodities}));
+        }
+
+        throw new Scan.ApiError(404, 'Ruta de API desconocida.');
+    } catch (err) {
+        if (err instanceof Scan.ApiError) {
+            return sendJson(res, err.status, {error: err.message});
+        }
+        console.error('[api] Error inesperado:', err);
+
+        return sendJson(res, 500, {error: 'Error interno del servidor.'});
+    }
+}
+
+const requestHandler = async (req, res) => {
+    if (req.url.split('?')[0].startsWith('/api/')) {
+        return handleApi(req, res, req.url.split('?')[0]);
+    }
+
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+        res.writeHead(405, {'Content-Type': 'text/plain; charset=utf-8'});
+        res.end('Method Not Allowed');
+        return;
+    }
+
+    let pathname;
+    try {
+        pathname = new URL(req.url, `http://localhost:${PORT}`).pathname;
+    } catch {
+        res.writeHead(400, {'Content-Type': 'text/plain; charset=utf-8'});
+        res.end('Bad Request');
+        return;
+    }
+
+    // Rewrite /data/cached/... -> /data/...
+    if (pathname.startsWith('/data/cached/')) {
+        pathname = '/data/' + pathname.slice('/data/cached/'.length);
+    }
+
+    if (pathname.startsWith('/data/')) {
+        const rel = pathname.slice('/data/'.length);
+        const filePath = safeResolve(DATA_DIR, rel);
+        if (!filePath) {
+            res.writeHead(403, {'Content-Type': 'text/plain; charset=utf-8'});
+            res.end('Forbidden');
+            return;
+        }
+        await serveFile(req, res, filePath, {
+            contentType: 'application/octet-stream',
+            contentEncoding: 'gzip',
+            cacheControl: 'no-store',
+        });
+        return;
+    }
+
+    if (pathname.startsWith('/json/realms/')) {
+        const rel = pathname.slice('/json/realms/'.length);
+        const filePath = safeResolve(REALMS_DIR, rel);
+        if (!filePath) {
+            res.writeHead(403, {'Content-Type': 'text/plain; charset=utf-8'});
+            res.end('Forbidden');
+            return;
+        }
+        await serveFile(req, res, filePath, {
+            contentType: 'application/json; charset=utf-8',
+            cacheControl: 'no-cache',
+        });
+        return;
+    }
+
+    if (pathname.startsWith('/json/')) {
+        const rel = pathname.slice('/json/'.length);
+        const filePath = safeResolve(JSON_DIR, rel);
+        if (!filePath) {
+            res.writeHead(403, {'Content-Type': 'text/plain; charset=utf-8'});
+            res.end('Forbidden');
+            return;
+        }
+        const isOptionalBound = /^mainline\/(items|names)\.bound(\.[a-z]{4})?\.json$/.test(rel);
+        await serveFile(req, res, filePath, {
+            contentType: 'application/json; charset=utf-8',
+            cacheControl: 'public, max-age=3600',
+            fallbackEmptyJson: isOptionalBound,
+        });
+        return;
+    }
+
+    const rel = pathname === '/' ? 'index.html' : pathname.slice(1);
+    const filePath = safeResolve(DIST_DIR, rel);
+    if (!filePath) {
+        res.writeHead(403, {'Content-Type': 'text/plain; charset=utf-8'});
+        res.end('Forbidden');
+        return;
+    }
+
+    await serveFile(req, res, filePath, {
+        cacheControl: rel === 'index.html' ? 'no-cache' : 'public, max-age=3600',
+    });
+};
+
+const URL_LOCAL = `http://localhost:${PORT}`;
+let listening = 0;
+let pending = HOSTS.length;
+
+function fatalPortError(err, host) {
+    if (err.code === 'EADDRINUSE') {
+        console.error('');
+        console.error(`[ERROR] El puerto ${PORT} ya esta en uso (${host}).`);
+        console.error('Otro programa (o una copia anterior de Undermine Exchange) esta usando ese puerto.');
+        console.error('Cierra la otra ventana del servidor o usa otro puerto, por ejemplo:  set PORT=3001  y luego start.bat');
+    } else {
+        console.error(`[ERROR] No se pudo iniciar el servidor en ${host}:${PORT}: ${err.message}`);
+    }
+    process.exit(1);
+}
+
+function openBrowser() {
+    if (process.env.OPEN_BROWSER !== '1') {
+        return;
+    }
+    const {spawn} = require('child_process');
+    try {
+        if (process.platform === 'win32') {
+            spawn('cmd', ['/c', 'start', '""', URL_LOCAL], {stdio: 'ignore', detached: true}).unref();
+        } else if (process.platform === 'darwin') {
+            spawn('open', [URL_LOCAL], {stdio: 'ignore', detached: true}).unref();
+        } else {
+            spawn('xdg-open', [URL_LOCAL], {stdio: 'ignore', detached: true}).on('error', () => {}).unref();
+        }
+    } catch (e) {
+        console.log(`No se pudo abrir el navegador automaticamente. Abre manualmente: ${URL_LOCAL}`);
+    }
+}
+
+function ensureInitialData() {
+    const needed = ['global/state.bin', 'global/region-us.bin', 'global/deals-us.bin'];
+    if (needed.every(rel => fs.existsSync(path.join(DATA_DIR, rel)))) {
+        return;
+    }
+    const result = spawnSync(process.execPath, [path.join(ROOT_DIR, 'backend', 'src', 'main.js'), 'init'], {
+        cwd: path.join(ROOT_DIR, 'backend'),
+        stdio: 'inherit',
+    });
+    if (result.status !== 0) {
+        console.error('[AVISO] No se pudieron crear los archivos de datos iniciales (backend/data/global). Se reintentara al escanear.');
+    }
+}
+
+function onAllBound() {
+    if (!listening) {
+        console.error('[ERROR] No se pudo escuchar en ninguna direccion local.');
+        process.exit(1);
+    }
+    console.log('');
+    console.log(`Servidor escuchando en ${URL_LOCAL}  (tambien http://127.0.0.1:${PORT})`);
+    console.log('Deja esta ventana abierta mientras uses la pagina. Cierrala para detener el servidor.');
+    console.log('');
+    ensureInitialData();
+    Scan.startAutoScan();
+    openBrowser();
+}
+
+HOSTS.forEach((host, index) => {
+    const server = http.createServer(requestHandler);
+    server.on('error', err => {
+        const optionalV6 = host === '::1' && !process.env.HOST;
+        if (optionalV6 && err.code !== 'EADDRINUSE') {
+            // IPv6 loopback not available on this machine; IPv4 is enough.
+            if (--pending === 0) {
+                onAllBound();
+            }
+            return;
+        }
+        fatalPortError(err, host);
+    });
+    server.listen({port: PORT, host, ipv6Only: host === '::1'}, () => {
+        listening++;
+        console.log(`Escuchando en ${host}:${PORT}`);
+        if (--pending === 0) {
+            onAllBound();
+        }
+    });
+});
+
+process.on('exit', () => Scan.stopForShutdown());
+process.on('SIGINT', () => process.exit(0));
+process.on('SIGTERM', () => process.exit(0));

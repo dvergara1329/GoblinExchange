@@ -1,0 +1,16 @@
+{
+  "name": "shatari-local",
+  "version": "1.0.0",
+  "description": "Local US AH scanner for Undermine Exchange",
+  "main": "src/main.js",
+  "dependencies": {
+    "axios": "^0.21.0",
+    "dateformat": "^3.0.3",
+    "node-gzip": "^1.1.2"
+  },
+  "scripts": {
+    "realms": "node src/realmList.js",
+    "start": "node src/main.js"
+  },
+  "license": "ISC"
+}
