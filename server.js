@@ -317,14 +317,41 @@ async function serveFile(req, res, filePath, options = {}) {
 
     const ext = path.extname(filePath).toLowerCase();
     const contentType = options.contentType || MIME_TYPES[ext] || 'application/octet-stream';
+    const cacheControl = options.cacheControl || 'no-cache';
+    const lastModified = stat.mtime.toUTCString();
+    const etag = `W/"${stat.size}-${Math.floor(stat.mtimeMs)}"`;
     const headers = {
         'Content-Type': contentType,
-        'Last-Modified': stat.mtime.toUTCString(),
+        'Last-Modified': lastModified,
+        'ETag': etag,
         'Accept-Ranges': 'bytes',
-        'Cache-Control': options.cacheControl || 'no-cache',
+        'Cache-Control': cacheControl,
     };
     if (options.contentEncoding) {
         headers['Content-Encoding'] = options.contentEncoding;
+    }
+
+    if (cacheControl !== 'no-store' && !req.headers.range) {
+        const ifNoneMatch = req.headers['if-none-match'];
+        let notModified = false;
+        if (ifNoneMatch) {
+            const tags = ifNoneMatch.split(',').map(t => t.trim());
+            notModified = tags.includes('*') || tags.includes(etag) || tags.includes(etag.slice(2));
+        } else if (req.headers['if-modified-since']) {
+            const ims = Date.parse(req.headers['if-modified-since']);
+            if (Number.isFinite(ims) && Math.floor(stat.mtimeMs / 1000) * 1000 <= ims) {
+                notModified = true;
+            }
+        }
+        if (notModified) {
+            res.writeHead(304, {
+                'ETag': etag,
+                'Last-Modified': lastModified,
+                'Cache-Control': cacheControl,
+            });
+            res.end();
+            return;
+        }
     }
 
     const range = parseRange(req.headers.range, stat.size);
@@ -607,7 +634,7 @@ const requestHandler = async (req, res) => {
         const isOptionalBound = /^(mainline|forever)\/(items|names)\.bound(\.[a-z]{4})?\.json$/.test(rel);
         await serveFile(req, res, filePath, {
             contentType: 'application/json; charset=utf-8',
-            cacheControl: 'public, max-age=3600',
+            cacheControl: 'no-cache',
             fallbackEmptyJson: isOptionalBound,
         });
         return;

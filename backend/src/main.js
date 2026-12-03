@@ -1,5 +1,6 @@
 const process = require('process');
 const cp = require('child_process');
+const crypto = require('crypto');
 const fs = require('fs').promises;
 const Path = require('path');
 
@@ -617,6 +618,25 @@ async function fetchRealmList(onlyRegion, loadedProducts = null) {
 
 const SCAN_HISTORY_PATH = Path.resolve(__dirname, '..', 'scan-history.json');
 
+async function getCatalogSignature(product) {
+    const hash = crypto.createHash('sha256');
+    const gameDir = Constants.GAME_DIR(product);
+    for (const filename of ['items.all.json', 'bonuses.json']) {
+        try {
+            const buf = await fs.readFile(Path.resolve(gameDir, filename));
+            hash.update(filename);
+            hash.update('\0');
+            hash.update(buf);
+        } catch (err) {
+            if (err.code !== 'ENOENT') {
+                throw err;
+            }
+        }
+    }
+
+    return hash.digest('hex').slice(0, 16);
+}
+
 async function readScanHistory() {
     try {
         const parsed = JSON.parse(await fs.readFile(SCAN_HISTORY_PATH, 'utf8'));
@@ -850,6 +870,7 @@ async function runScan(args) {
             }
         });
 
+        const catalogSignature = await getCatalogSignature(api.getProduct(targetRegion));
         const history = await readScanHistory();
         let historyWrite = Promise.resolve();
         let durationSumMs = 0;
@@ -862,10 +883,11 @@ async function runScan(args) {
             report();
 
             const prevRecord = history.realms[realmId];
-            const allowNotModified = !prevRecord || (
+            const catalogMatches = !catalogSignature || prevRecord?.catalogSignature === catalogSignature;
+            const allowNotModified = Boolean(prevRecord) &&
+                catalogMatches &&
                 Categories.coversRequestedCategories(prevRecord.categories, requestedCategories) &&
-                (!includeHistory || !!prevRecord.history)
-            );
+                (!includeHistory || !!prevRecord.history);
 
             const result = await processConnectedRealm(realmId, {
                 allowedClasses: selectedCategories?.classSet ?? null,
@@ -910,6 +932,7 @@ async function runScan(args) {
                     snapshot: result.snapshot,
                     categories: realmCategories,
                     history: realmHistory,
+                    catalogSignature,
                 };
                 history.byRegion[targetRegion].lastScanAt = at;
                 history.byRegion[targetRegion].lastCategories = requestedCategories;

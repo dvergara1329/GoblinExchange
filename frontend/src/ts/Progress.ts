@@ -20,7 +20,14 @@ const Progress = {
         my.runningFetchCount++;
         updateDisplay();
 
-        const response = await window.fetch(resource, options);
+        const urlStr = typeof resource === 'string'
+            ? resource
+            : (resource instanceof URL ? resource.href : resource.url);
+        const fetchOptions: RequestInit = (!options?.cache && /(?:^|\/)json\//.test(urlStr))
+            ? {...options, cache: 'no-cache'}
+            : options;
+
+        const response = await window.fetch(resource, fetchOptions);
         if (!response.ok || !response.body) {
             my.runningFetchCount--;
             updateDisplay();

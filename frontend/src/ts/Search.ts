@@ -1012,9 +1012,10 @@ async function showItemList(itemsList: Types.PricedItem[], includeNeverSeen: boo
             arbitrage ? (!hasArbitrageData && includeNeverSeen) : (isCommodity ? !hasCommodityData : !hasRealmData)
         );
 
+        const allowOutOfStock = showOutOfStock || (arbitrage && includeNeverSeen);
         if ((item.quantity || 0) === 0) {
             if (!missingScanForItem) {
-                if (!showOutOfStock) {
+                if (!allowOutOfStock) {
                     continue;
                 }
                 if (!includeNeverSeen && (item.price || 0) === 0 && !showingRedactedStatsList) {
@@ -1123,6 +1124,15 @@ async function showItemList(itemsList: Types.PricedItem[], includeNeverSeen: boo
             td.appendChild(createOpenScanButton());
         } else if (arbitrage && !hasArbitrageData) {
             td.appendChild(ct('No hay datos de arbitraje guardados. Haz un nuevo escaneo en Scan para comparar precios entre mercados. '));
+            td.appendChild(createOpenScanButton());
+        } else if (itemsList.length > 0) {
+            const noun = itemsList.length === 1 ? 'ítem del catálogo coincide' : 'ítems del catálogo coinciden';
+            const hint = vendorFlip
+                ? 'ninguno está listado por debajo de su precio de venta a vendedor'
+                : (arbitrage
+                    ? 'ninguno tiene datos activos en Modo Arbitraje'
+                    : `ninguno tiene subastas activas en este escaneo de ${currentRealmName}`);
+            td.appendChild(ct(`${itemsList.length} ${noun} con los filtros, pero ${hint}. `));
             td.appendChild(createOpenScanButton());
         } else {
             td.appendChild(ct('No results found. Double-check your category and filter settings.'));
