@@ -131,29 +131,31 @@ module.exports = new function () {
         // Version
         buf.writeUInt8(VERSION, advance(1));
 
-        // List of snapshots
+        // List of snapshots. Realm ids are written in numeric order so concurrent
+        // updates produce the same file as a sequential scan.
         const snapshots = state.snapshots || {};
-        buf.writeUInt16LE(Object.keys(snapshots).length, advance(2));
-        for (let realmId in snapshots) {
-            if (snapshots.hasOwnProperty(realmId)) {
-                buf.writeUInt16LE(parseInt(realmId), advance(2));
-                buf.writeUInt32LE(snapshots[realmId] / MS_SEC, advance(4));
-            }
-        }
+        const snapshotRealmIds = Object.keys(snapshots)
+            .map(id => parseInt(id, 10))
+            .sort((a, b) => a - b);
+        buf.writeUInt16LE(snapshotRealmIds.length, advance(2));
+        snapshotRealmIds.forEach(realmId => {
+            buf.writeUInt16LE(realmId, advance(2));
+            buf.writeUInt32LE(snapshots[realmId] / MS_SEC, advance(4));
+        });
 
         const snapshotLists = state.snapshotLists;
-        buf.writeUInt16LE(Object.keys(snapshotLists).length, advance(2));
-        for (let realmId in snapshotLists) {
-            if (!snapshotLists.hasOwnProperty(realmId)) {
-                continue;
-            }
+        const listRealmIds = Object.keys(snapshotLists)
+            .map(id => parseInt(id, 10))
+            .sort((a, b) => a - b);
+        buf.writeUInt16LE(listRealmIds.length, advance(2));
+        listRealmIds.forEach(realmId => {
             let snapshotList = snapshotLists[realmId];
             buf.writeUInt16LE(parseInt(realmId), advance(2));
             buf.writeUInt16LE(snapshotList.length, advance(2));
             snapshotList.forEach(timestamp => {
                 buf.writeUInt32LE(timestamp / MS_SEC, advance(4));
             });
-        }
+        });
 
         if (cursorPosition !== bufferSize) {
             throw "Wrote " + cursorPosition + " bytes into a buffer of size " + bufferSize;

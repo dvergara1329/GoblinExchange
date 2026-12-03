@@ -520,13 +520,28 @@ body {
         button:disabled {opacity: 0.5}
       }
 
+      .scan-bar-row {
+        align-items: center;
+        display: flex;
+        gap: $marginStep;
+        margin-top: $marginStep;
+      }
+      .scan-threads {
+        align-items: center;
+        display: flex;
+        flex: 0 0 auto;
+        gap: $marginStep * 0.5;
+
+        select {font: inherit}
+      }
       .scan-bar {
         background-color: $background20;
         border: $bevel solid;
         border-color: $background00 $background00 $background40;
         border-radius: $borderRadius * 0.5;
+        flex: 1 1 auto;
         height: 1em;
-        margin-top: $marginStep;
+        margin-top: 0;
         overflow: hidden;
 
         .scan-bar-fill {

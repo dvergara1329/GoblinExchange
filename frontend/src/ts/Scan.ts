@@ -13,6 +13,8 @@ import Search from "./Search";
 import * as Types from "./Types";
 
 const REGION: Types.Region = 'us';
+const THREAD_OPTIONS = [2, 4, 6, 8, 12];
+const DEFAULT_THREADS = 6;
 const STALE_AFTER = MS_HOUR;
 const POLL_RUNNING = 1 * MS_SEC;
 const POLL_IDLE = 30 * MS_SEC;
@@ -37,6 +39,7 @@ type ModuleVars = {
     mode: Mode;
     selected: Set<number>;
     commodities: boolean;
+    concurrency: number;
     filter: string;
     built: boolean;
     pollTimer: number|undefined;
@@ -56,6 +59,7 @@ type ModuleVars = {
         errorText: HTMLElement,
         commodities: HTMLInputElement,
         filter: HTMLInputElement,
+        threads: HTMLSelectElement,
     }|undefined;
 };
 
@@ -65,6 +69,7 @@ const my: ModuleVars = {
     mode: 'all',
     selected: new Set(),
     commodities: false,
+    concurrency: DEFAULT_THREADS,
     filter: '',
     built: false,
     pollTimer: undefined,
@@ -228,6 +233,8 @@ function renderPanel() {
     refs.manualBox.style.display = my.mode === 'manual' ? '' : 'none';
     refs.commodities.disabled = running;
     refs.commodities.checked = my.commodities;
+    refs.threads.disabled = running;
+    refs.threads.value = String(my.concurrency);
 
     my.rows.forEach((rec, id) => {
         rec.time.textContent = realmTimeText(id);
@@ -240,9 +247,10 @@ function renderPanel() {
     });
 
     const count = targetCount();
+    const threadsNote = ` con ${my.concurrency} hilos`;
     refs.summary.textContent = my.mode === 'manual' ?
-        `${my.selected.size} reino(s) seleccionado(s)` :
-        `Se escanearan ${count} reino(s)` + (my.commodities ? ' y las commodities' : '') + '.';
+        `${my.selected.size} reino(s) seleccionado(s)${threadsNote}.` :
+        `Se escanearan ${count} reino(s)` + (my.commodities ? ' y las commodities' : '') + `${threadsNote}.`;
     refs.start.disabled = running || (count === 0 && !my.commodities);
     refs.start.textContent = running ? 'Escaneando...' : 'Escanear';
     refs.cancel.style.display = running ? '' : 'none';
@@ -394,7 +402,7 @@ function buildPanel() {
         my.error = '';
         const ids = targetIds();
         try {
-            await ScanState.start(ids, my.commodities);
+            await ScanState.start(ids, my.commodities, my.concurrency);
         } catch (e) {
             my.error = e instanceof Error ? e.message : String(e);
         }
@@ -416,8 +424,29 @@ function buildPanel() {
     actions.appendChild(cancel);
     actions.appendChild(close);
 
+    const threads = ce('select', {
+        className: 'scan-threads-select',
+        title: 'Cuantos reinos se descargan a la vez. Si Battle.net limita, el escaner baja este numero solo.',
+    });
+    THREAD_OPTIONS.forEach(count => {
+        threads.appendChild(ce('option', {value: String(count)}, ct(String(count))));
+    });
+    threads.value = String(DEFAULT_THREADS);
+    threads.addEventListener('change', () => {
+        const parsed = parseInt(threads.value, 10);
+        if (THREAD_OPTIONS.includes(parsed)) {
+            my.concurrency = parsed;
+            renderPanel();
+        }
+    });
+    const threadsLabel = ce('label', {className: 'scan-threads'}, ct('Hilos'));
+    threadsLabel.appendChild(threads);
+
     const barFill = ce('div', {className: 'scan-bar-fill'});
     const bar = ce('div', {className: 'scan-bar'}, barFill);
+    bar.style.display = 'none';
+    const barRow = ce('div', {className: 'scan-bar-row'}, threadsLabel);
+    barRow.appendChild(bar);
     const progressText = ce('div', {className: 'scan-progress-text'});
     const resultText = ce('div', {className: 'scan-result'});
     const errorText = ce('div', {className: 'scan-error'});
@@ -433,7 +462,7 @@ function buildPanel() {
     panel.appendChild(commoditiesLabel);
     panel.appendChild(summary);
     panel.appendChild(actions);
-    panel.appendChild(bar);
+    panel.appendChild(barRow);
     panel.appendChild(progressText);
     panel.appendChild(resultText);
     panel.appendChild(errorText);
@@ -441,7 +470,7 @@ function buildPanel() {
 
     my.refs = {
         modeLabels, manualBox, realmList, summary, start, cancel, bar, barFill,
-        progressText, resultText, errorText, commodities, filter,
+        progressText, resultText, errorText, commodities, filter, threads,
     };
 }
 

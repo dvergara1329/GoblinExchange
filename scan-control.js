@@ -108,7 +108,16 @@ async function getStatus() {
     };
 }
 
-async function start({realms, commodities}) {
+function normalizeConcurrency(value) {
+    const parsed = parseInt(value, 10);
+    if (!Number.isInteger(parsed)) {
+        return 6;
+    }
+
+    return Math.min(12, Math.max(1, parsed));
+}
+
+async function start({realms, commodities, concurrency}) {
     if (child) {
         throw new ApiError(409, 'Ya hay un escaneo en curso.');
     }
@@ -132,7 +141,7 @@ async function start({realms, commodities}) {
         throw new ApiError(400, 'Parametro "realms" invalido.');
     }
 
-    const args = ['scan', '--realms', realmsArg || 'none'];
+    const args = ['scan', '--realms', realmsArg || 'none', '--concurrency', String(normalizeConcurrency(concurrency))];
     if (commodities) {
         args.push('--commodities');
     }
@@ -155,7 +164,7 @@ async function start({realms, commodities}) {
     child = proc;
     let killTimer = null;
 
-    console.log(`[scan] Iniciando escaneo (${realms === 'all' ? 'todos los reinos' : realmsArg.split(',').filter(Boolean).length + ' reinos'}${commodities ? ' + commodities' : ''}).`);
+    console.log(`[scan] Iniciando escaneo (${realms === 'all' ? 'todos los reinos' : realmsArg.split(',').filter(Boolean).length + ' reinos'}${commodities ? ' + commodities' : ''}, ${normalizeConcurrency(concurrency)} hilos).`);
 
     proc.on('message', m => {
         if (m && m.type === 'scan-status' && child === proc) {

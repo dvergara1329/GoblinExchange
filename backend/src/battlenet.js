@@ -46,7 +46,32 @@ function loadCredentialsFileIfNeeded() {
     }
 }
 
-const httpsAgent = new https.Agent({keepAlive: true, maxSockets: 4});
+const MAX_HTTP_SOCKETS = 12;
+const MAX_FETCH_ATTEMPTS = 6;
+const httpsAgent = new https.Agent({keepAlive: true, maxSockets: MAX_HTTP_SOCKETS});
+
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+function retryDelayMs(attempt, retryAfter) {
+    if (retryAfter != null && retryAfter !== '') {
+        const seconds = Number(retryAfter);
+        if (Number.isFinite(seconds) && seconds >= 0) {
+            return Math.min(seconds * 1000, 60000);
+        }
+        const when = Date.parse(retryAfter);
+        if (!Number.isNaN(when)) {
+            return Math.min(Math.max(0, when - Date.now()), 60000);
+        }
+    }
+    const base = 1000 * (2 ** attempt);
+    const jitter = Math.floor(Math.random() * 250);
+
+    return Math.min(base + jitter, 30000);
+}
+
+function isRetryableStatus(status) {
+    return status === 429 || (status >= 500 && status <= 599);
+}
 
 module.exports = function () {
     const self = this;
@@ -77,6 +102,8 @@ module.exports = function () {
     // ********************* //
 
     let clientCredentials;
+    let pendingToken;
+    let onRateLimit = () => {};
 
     // ********************* //
     // ***** FUNCTIONS ***** //
@@ -87,7 +114,18 @@ module.exports = function () {
     // ------ //
 
     /**
+     * Called when Battle.net answers 429 or 5xx and the request will be retried.
+     * Scan mode uses this to lower how many realms run at once.
+     *
+     * @param {function(number): void} handler
+     */
+    this.setRateLimitHandler = function (handler) {
+        onRateLimit = typeof handler === 'function' ? handler : () => {};
+    };
+
+    /**
      * Make an API call to the given path. Returns the axios response.
+     * 429 and 5xx are retried with backoff. Other errors are returned to the caller.
      *
      * @param {string} region
      * @param {string} path
@@ -120,12 +158,17 @@ module.exports = function () {
             }
         }
 
-        return axios({
+        const base = process.env.BATTLE_NET_API_BASE;
+        const url = base
+            ? base.replace(/\/$/, '') + path
+            : 'https://' + getRegionSubdomain(region) + '.api.blizzard.com' + path;
+
+        return requestWithRetry({
             headers: headers,
-            httpsAgent: httpsAgent,
             params: params,
-            url: 'https://' + getRegionSubdomain(region) + '.api.blizzard.com' + path,
+            url: url,
             validateStatus: (status) => status < 400,
+            ...(url.startsWith('https:') ? {httpsAgent} : {}),
         });
     };
 
@@ -230,7 +273,16 @@ module.exports = function () {
         if (clientCredentials && clientCredentials.expires > Date.now()) {
             return clientCredentials.token;
         }
+        if (!pendingToken) {
+            pendingToken = requestClientCredentials().finally(() => {
+                pendingToken = null;
+            });
+        }
 
+        return pendingToken;
+    }
+
+    async function requestClientCredentials() {
         loadCredentialsFileIfNeeded();
         if (!process.env.BATTLE_NET_KEY || !process.env.BATTLE_NET_SECRET) {
             throw new Error(
@@ -238,7 +290,7 @@ module.exports = function () {
             );
         }
 
-        const response = await axios({
+        const response = await requestWithRetry({
             auth: {
                 username: process.env.BATTLE_NET_KEY,
                 password: process.env.BATTLE_NET_SECRET,
@@ -248,7 +300,7 @@ module.exports = function () {
                 accept: 'application/json',
             },
             method: 'POST',
-            url: 'https://us.battle.net/oauth/token',
+            url: process.env.BATTLE_NET_OAUTH_URL || 'https://us.battle.net/oauth/token',
         });
 
         clientCredentials = {
@@ -257,6 +309,32 @@ module.exports = function () {
         };
 
         return clientCredentials.token;
+    }
+
+
+    /**
+     * Retries axios calls that Battle.net uses to signal "slow down" (429 or 5xx).
+     *
+     * @param {object} config
+     * @return {Promise<AxiosResponse>}
+     */
+    async function requestWithRetry(config) {
+        for (let attempt = 0; attempt < MAX_FETCH_ATTEMPTS; attempt++) {
+            try {
+                return await axios(config);
+            } catch (error) {
+                const status = error?.response?.status;
+                if (!isRetryableStatus(status) || attempt === MAX_FETCH_ATTEMPTS - 1) {
+                    throw error;
+                }
+                try {
+                    onRateLimit(status);
+                } catch (handlerError) {
+                    // A handler must not break the retry.
+                }
+                await sleep(retryDelayMs(attempt, error.response?.headers?.['retry-after']));
+            }
+        }
     }
 
     /**

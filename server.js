@@ -239,7 +239,11 @@ async function handleApi(req, res, pathname) {
                 return sendJson(res, 200, Scan.cancel());
             }
 
-            return sendJson(res, 202, await Scan.start({realms: body.realms, commodities: !!body.commodities}));
+            return sendJson(res, 202, await Scan.start({
+                realms: body.realms,
+                commodities: !!body.commodities,
+                concurrency: body.concurrency,
+            }));
         }
 
         throw new Scan.ApiError(404, 'Ruta de API desconocida.');

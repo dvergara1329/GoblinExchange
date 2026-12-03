@@ -11,6 +11,7 @@ const ItemKeySerialize = require('./itemKeySerialize');
 const Runner = require('./runner');
 const RunOnce = require('./runOnce');
 const ShatariWriter = require('./shatariWriter');
+const {mapPool} = require('./pool');
 const RealmState = require('./realmState');
 const RegionState = require('./regionState');
 const TokenState = require('./tokenState');
@@ -29,6 +30,8 @@ const regions = [
 ];
 
 const CONCURRENT_REALM_LIMIT = 4;
+const SCAN_CONCURRENCY_DEFAULT = 6;
+const SCAN_CONCURRENCY_MAX = 12;
 
 const scanMinutes = Math.max(5, parseInt(process.env.SCAN_INTERVAL_MINUTES || '60', 10) || 60);
 const DEALS_INTERVAL = 30 * Constants.MS_MINUTE;
@@ -584,14 +587,28 @@ async function readScanHistory() {
  * One-shot scan of the requested connected realms, then a deals/arbitrage refresh. When started with fork(), progress
  * is reported to the parent via process.send, and {action: 'cancel'} on the IPC channel stops after in-flight realms.
  *
- * Args: --realms all|<id,id,...> [--commodities]
+ * Args: --realms all|<id,id,...> [--commodities] [--concurrency N]
  */
+function parseScanConcurrency(args) {
+    const index = args.indexOf('--concurrency');
+    if (index < 0) {
+        return SCAN_CONCURRENCY_DEFAULT;
+    }
+    const parsed = parseInt(args[index + 1], 10);
+    if (!Number.isInteger(parsed) || parsed < 1) {
+        return SCAN_CONCURRENCY_DEFAULT;
+    }
+
+    return Math.min(SCAN_CONCURRENCY_MAX, parsed);
+}
+
 async function runScan(args) {
     scanMode = true;
 
     const optIndex = args.indexOf('--realms');
     const realmsArg = optIndex >= 0 ? (args[optIndex + 1] || '') : 'all';
     const includeCommodities = args.includes('--commodities');
+    let concurrency = parseScanConcurrency(args);
 
     const status = {
         phase: 'starting',
@@ -688,53 +705,53 @@ async function runScan(args) {
 
         status.total = ids.length;
         status.phase = 'realms';
+        status.concurrency = concurrency;
         ids.forEach(id => status.realms[id] = {state: 'pending'});
         report();
-        logMsg(`Scan: ${ids.length} realms requested.`);
+        logMsg(`Scan: ${ids.length} realms requested, concurrency ${concurrency}.`);
+
+        api.setRateLimitHandler(statusCode => {
+            const next = Math.max(1, concurrency - 1);
+            if (next < concurrency) {
+                logMsg(`Battle.net respondio HTTP ${statusCode}. Concurrencia ${concurrency} -> ${next}.`);
+                concurrency = next;
+                status.concurrency = concurrency;
+            }
+        });
 
         const history = await readScanHistory();
         let historyWrite = Promise.resolve();
-        const queue = ids.slice();
-        const running = [];
 
-        const startRealm = (realmId) => {
+        const scanRealm = async (realmId) => {
             status.realms[realmId] = {state: 'running'};
             status.current.push(realmId);
             report();
 
-            return Runner.wrap(
-                processConnectedRealm(realmId)
-                    .catch(error => {
-                        logMsg("Error while processing realm", realmId);
-                        console.log(error);
+            const result = await processConnectedRealm(realmId)
+                .catch(error => {
+                    logMsg("Error while processing realm", realmId);
+                    console.log(error);
 
-                        return {outcome: 'error', snapshot: null, detail: error?.message ?? (error ? String(error) : 'fallo al procesar las subastas')};
-                    })
-                    .then(async result => {
-                        const at = Date.now();
-                        status.realms[realmId] = {state: 'done', outcome: result.outcome, at, detail: result.detail || undefined};
-                        status.current = status.current.filter(id => id !== realmId);
-                        status.done++;
-                        if (result.outcome !== 'error') {
-                            history.realms[realmId] = {at, outcome: result.outcome, snapshot: result.snapshot};
-                            history.lastScanAt = at;
-                            historyWrite = historyWrite
-                                .then(() => ShatariWriter(SCAN_HISTORY_PATH, JSON.stringify(history)))
-                                .catch(e => logMsg(`Could not save scan history: ${e?.message ?? e}`));
-                            await historyWrite;
-                        }
-                        report();
-                    })
-            );
+                    return {outcome: 'error', snapshot: null, detail: error?.message ?? (error ? String(error) : 'fallo al procesar las subastas')};
+                });
+
+            const at = Date.now();
+            status.realms[realmId] = {state: 'done', outcome: result.outcome, at, detail: result.detail || undefined};
+            status.current = status.current.filter(id => id !== realmId);
+            status.done++;
+            if (result.outcome !== 'error') {
+                history.realms[realmId] = {at, outcome: result.outcome, snapshot: result.snapshot};
+                history.lastScanAt = at;
+                historyWrite = historyWrite
+                    .then(() => ShatariWriter(SCAN_HISTORY_PATH, JSON.stringify(history)))
+                    .catch(e => logMsg(`Could not save scan history: ${e?.message ?? e}`));
+                await historyWrite;
+            }
+            report();
+            aliveness.checkIn();
         };
 
-        while ((queue.length && !cancelRequested) || running.length) {
-            while (queue.length && !cancelRequested && running.length < CONCURRENT_REALM_LIMIT) {
-                running.push(startRealm(queue.shift()));
-            }
-            aliveness.checkIn();
-            await Runner.waitForOne(running);
-        }
+        await mapPool(ids, scanRealm, () => cancelRequested ? 0 : concurrency);
 
         const results = Object.values(status.realms).filter(r => r.state === 'done');
         const okCount = results.filter(r => r.outcome !== 'error').length;
@@ -841,13 +858,16 @@ async function processConnectedRealm(connectedRealmId) {
         shortRealmState.snapshots = newSnapshots;
 
         await GlobalState.lock();
-        const globalState = await GlobalState.get();
-        globalState.snapshots = globalState.snapshots || {};
-        globalState.snapshots[connectedRealmId] = thisSnapshot;
-        globalState.snapshotLists = globalState.snapshotLists || {};
-        globalState.snapshotLists[connectedRealmId] = shortRealmState.snapshots;
-        await GlobalState.put(globalState);
-        GlobalState.unlock();
+        try {
+            const globalState = await GlobalState.get();
+            globalState.snapshots = globalState.snapshots || {};
+            globalState.snapshots[connectedRealmId] = thisSnapshot;
+            globalState.snapshotLists = globalState.snapshotLists || {};
+            globalState.snapshotLists[connectedRealmId] = shortRealmState.snapshots;
+            await GlobalState.put(globalState);
+        } finally {
+            GlobalState.unlock();
+        }
 
         pendingDealsRefresh = true;
     }

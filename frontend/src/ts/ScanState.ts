@@ -70,7 +70,7 @@ const ScanState = {
     /** The most recently fetched status, if any. */
     getLast: (): ScanStatus|undefined => lastStatus,
 
-    start: (realms: 'all'|number[], commodities: boolean): Promise<void> => call('api/scan', {realms, commodities}),
+    start: (realms: 'all'|number[], commodities: boolean, concurrency = 6): Promise<void> => call('api/scan', {realms, commodities, concurrency}),
 
     cancel: (): Promise<void> => call('api/scan/cancel', {}),
 };

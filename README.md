@@ -97,7 +97,7 @@ Arriba, junto al boton rojo **Search**, esta el boton **Scan**. Al pulsarlo se a
 - **Seleccion manual**: buscador de reinos, casillas por reino y atajos (*Marcar visibles*, *Desmarcar todos*, *Mi reino*).
 - **Incluir commodities** (desactivado por defecto): materiales y otros items apilables; es una descarga grande que no hace falta para mascotas ni equipo.
 
-Pulsa **Escanear**: veras una barra de progreso, el estado de cada reino y el boton muestra `Scan N/M`. Puedes **Cancelar** (termina los reinos que ya estan en curso y calcula el arbitraje con lo escaneado). Solo puede haber un escaneo a la vez.
+Pulsa **Escanear**: veras una barra de progreso, el estado de cada reino y el boton muestra `Scan N/M`. En esa misma barra, el selector **Hilos** (2, 4, 6, 8 o 12; por defecto 6) indica cuantos reinos se descargan y procesan a la vez. Si Battle.net responde 429 o un error 5xx, el escaner reintenta con espera creciente y baja la concurrencia (nunca por encima de 12). Puedes **Cancelar** (termina los reinos que ya estan en curso y calcula el arbitraje con lo escaneado). Solo puede haber un escaneo a la vez.
 
 Al terminar, la pagina recarga sola los datos y repite tu ultima busqueda. Debajo de la barra superior, una linea indica **cuantos reinos tienen datos y cuando se escaneo el mas reciente y el mas antiguo**; en el panel, cada reino muestra "escaneado hace X". **El Arbitrage Mode solo compara los reinos ya escaneados**, y el porcentaje que muestra es sobre esos reinos, no sobre los 80+ de la region. "Sin cambios" significa que Blizzard aun no publico un snapshot nuevo (los datos ya estaban al dia; Blizzard actualiza cada hora aproximadamente).
 
@@ -138,7 +138,7 @@ Escanea todos los reinos al arrancar y luego cada 60 minutos (omite el ciclo si 
 - `frontend/`: codigo fuente de la interfaz (`src/`) y su compilacion en `dist/` (para recompilar: `cd frontend && npm install && npm run build`). `frontend/json/` (tablas del juego) se genera localmente y no esta en el repositorio.
 - `tools/copy-generated-data.js`: copia la salida de `shatari-data` a `backend/game/` y `frontend/json/`.
 - `docs/plan.md`: plan tecnico del proyecto.
-- `backend/`: (`backend/game/` se genera localmente) logica de escaneo para region `us`. `node backend\src\main.js scan --realms all|id1,id2` hace una pasada y termina (es lo que usa el boton Scan); sin argumentos `main.js` sigue siendo el escaner continuo original (ya no lo usa `start.bat`). Crea `backend/realms/`, `backend/data/` y `backend/scan-history.json`.
+- `backend/`: (`backend/game/` se genera localmente) logica de escaneo para region `us`. `node backend\src\main.js scan --realms all|id1,id2 [--concurrency N]` hace una pasada y termina (es lo que usa el boton Scan). `--concurrency` vale de 1 a 12 (por defecto 6). Sin argumentos `main.js` sigue siendo el escaner continuo original (ya no lo usa `start.bat`). Crea `backend/realms/`, `backend/data/` y `backend/scan-history.json`.
 
 ## 7. Notas
 
