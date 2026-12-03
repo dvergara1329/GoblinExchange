@@ -354,7 +354,7 @@ function buildPanel() {
 
     const realmList = ce('div', {className: 'scan-realm-list'});
     connectedRealms().forEach(cr => {
-        const names = [cr.canonical.name, ...cr.secondary.map(realm => realm.name)];
+        const {name: crName, names} = Realms.getConnectedRealmNames(cr);
         const checkbox = ce('input', {type: 'checkbox'});
         checkbox.addEventListener('change', () => {
             if (checkbox.checked) {
@@ -365,10 +365,11 @@ function buildPanel() {
             renderPanel();
         });
         const time = ce('span', {className: 'scan-realm-time'});
-        const nameEle = ce('span', {className: 'scan-realm-name'}, ct(cr.canonical.name));
-        if (cr.secondary.length) {
-            nameEle.appendChild(ce('small', {}, ct(' + ' + cr.secondary.map(realm => realm.name).join(', '))));
+        const nameEle = ce('span', {className: 'scan-realm-name'}, ct(crName));
+        if (names.length > 1) {
+            nameEle.appendChild(ce('small', {}, ct(' + ' + names.slice(1).join(', '))));
         }
+        nameEle.title = names.join(', ');
         const row = ce('label', {className: 'scan-realm'}, checkbox);
         row.appendChild(nameEle);
         row.appendChild(time);

@@ -298,6 +298,14 @@ const requestHandler = async (req, res) => {
         return;
     }
 
+    if (pathname === '/json/realms/realms-seed.json') {
+        await serveFile(req, res, path.resolve(ROOT_DIR, 'backend', 'realms-seed.json'), {
+            contentType: 'application/json; charset=utf-8',
+            cacheControl: 'no-cache',
+        });
+        return;
+    }
+
     if (pathname.startsWith('/json/realms/')) {
         const rel = pathname.slice('/json/realms/'.length);
         const filePath = safeResolve(REALMS_DIR, rel);

@@ -13,6 +13,22 @@ const regions = [
 ];
 const Constants = require('./constants');
 
+const SEED_PATH = Path.resolve(__dirname, '..', 'realms-seed.json');
+
+/**
+ * Nombres de respaldo (un nombre representativo por connected realm) para cuando la API no devuelve nombre.
+ *
+ * @return {Object<number, string>}
+ */
+function loadSeedNames() {
+    try {
+        const seed = JSON.parse(require('fs').readFileSync(SEED_PATH, 'utf8'));
+        return Object.fromEntries(seed.filter(rec => rec && rec.id && rec.name).map(rec => [rec.id, rec.name]));
+    } catch (error) {
+        return {};
+    }
+}
+
 async function main() {
     // Run this only once.
     let runOnce = new RunOnce('realm-list');
@@ -184,6 +200,7 @@ async function fetchRealmList() {
 
     const realmPromises = [];
     const seenConnections = {};
+    const seedNames = loadSeedNames();
 
     for (let region, x = 0; region = regions[x]; x++) {
         logMsg("Fetching " + region + " realm list");
@@ -220,14 +237,17 @@ async function fetchRealmList() {
 
                     // Blizz uses "enUS" for the realm locale format, but "en_US" everywhere else, ugh.
                     const realmLocale = api.localeParse(realmRec.locale ?? 'xxxx');
-                    const nativeName = realmRec.name[api.localeBuild(realmLocale)];
+                    const nativeName = realmRec.name?.[api.localeBuild(realmLocale)];
                     // We have to compare the lowercase since I don't want "Der abyssische Rat (Der Abyssische Rat)"
                     const nativeNameLower = nativeName?.toLocaleLowerCase(bcp47(realmLocale));
 
                     Constants.LOCALES.forEach(locale => {
                         const nameRec = {
-                            name: realmRec.name[api.localeBuild(locale)],
-                            category: realmRec.category[api.localeBuild(locale)],
+                            name: realmRec.name?.[api.localeBuild(locale)] ??
+                                realmRec.name?.[api.localeBuild('enus')] ??
+                                seedNames[realmRec.id] ??
+                                realmRec.slug,
+                            category: realmRec.category?.[api.localeBuild(locale)] ?? '',
                         };
                         if (nativeName != null && !nameRec.name.toLocaleLowerCase(bcp47(locale)).startsWith(nativeNameLower)) {
                             nameRec.nativeName = nativeName;

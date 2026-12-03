@@ -23,6 +23,7 @@ const REGIONS: Types.Region[] = [
 type ModuleVars = {
     connectedRealms: Record<string, Record<Types.ConnectedRealmID, Types.ConnectedRealm>>;
     realms: Record<Types.RealmID, Types.Realm>;
+    seedNames: Record<number, string>;
     lastProduct: Types.Product;
     productChangeCallbacks: Array<(product: Types.Product) => void>,
 }
@@ -30,6 +31,7 @@ type ModuleVars = {
 const my: ModuleVars = {
     connectedRealms: {},
     realms: {},
+    seedNames: {},
     lastProduct: Types.Product.Mainline,
     productChangeCallbacks: [],
 };
@@ -43,6 +45,19 @@ const Realms = {
      */
     getConnectedRealm(realm: Types.Realm): Types.ConnectedRealm {
         return getConnectedRealmsForRegion(realm.region)[realm.connectedId];
+    },
+
+    /**
+     * Returns the representative name of a connected realm (from the seed list when available) and the names of
+     * every realm in it, with the representative first.
+     */
+    getConnectedRealmNames(connectedRealm: Types.ConnectedRealm): {name: string, names: string[]} {
+        const members = [connectedRealm.canonical, ...connectedRealm.secondary];
+        const seeded = members.find(realm => my.seedNames[realm.id]);
+        const name = seeded?.name || my.seedNames[connectedRealm.id] || connectedRealm.canonical.name;
+        const names = [name, ...members.map(realm => realm.name).filter(realmName => realmName !== name)];
+
+        return {name, names};
     },
 
     getCurrentProduct(): Types.Product {
@@ -97,7 +112,7 @@ const Realms = {
      */
     getRegionConnectedRealms(region: Types.Region): Types.ConnectedRealm[] {
         const result = Object.values(getConnectedRealmsForRegion(region));
-        result.sort((a, b) => a.canonical.name.localeCompare(b.canonical.name));
+        result.sort((a, b) => Realms.getConnectedRealmNames(a).name.localeCompare(Realms.getConnectedRealmNames(b).name));
 
         return result;
     },
@@ -244,7 +259,26 @@ async function getRealms() {
             .filter(([realmId, realm]) => REGIONS.includes(realm.region))
             .map(([realmId, realm]) => [realmId, {product: getRegionProduct(realm.region), ...realm}])
     );
+    await loadSeedNames();
     setNames(await responses[1].json());
+}
+
+/**
+ * Loads the optional list of fallback realm names; any failure just leaves the fallback empty.
+ */
+async function loadSeedNames() {
+    try {
+        const response = await fetch('json/realms/realms-seed.json', {mode: 'same-origin'});
+        if (!response.ok) {
+            return;
+        }
+        const seed: Array<{id: number, name: string}> = await response.json();
+        my.seedNames = Object.fromEntries(
+            seed.filter(rec => rec && rec.id && rec.name).map(rec => [rec.id, rec.name])
+        );
+    } catch (e) {
+        // Ignore: the names from the realm names files are used.
+    }
 }
 
 /**
@@ -325,7 +359,7 @@ function setNames(names: Record<Types.RealmID, {name: string, category: string, 
     Object.values(my.realms).forEach(realm => {
         const factionName = realm.faction ? ` ${factionNames[realm.product][realm.faction]}` : '';
         const nameRec = names[realm.id];
-        realm.name = (nameRec?.name || ('Realm ' + realm.id)) + factionName;
+        realm.name = (nameRec?.name || my.seedNames[realm.id] || ('Realm ' + realm.id)) + factionName;
         if (nameRec?.nativeName) {
             realm.nativeName = nameRec.nativeName + factionName;
         } else {
