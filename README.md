@@ -4,7 +4,7 @@
 
 Version local simplificada de Undermine Exchange (`shatari` + `shatari-front` + `shatari-data`) para escanear bajo demanda las casas de subastas de **Americas (US)** tanto en **World of Warcraft Retail (Midnight)** como en **WoW Forever (Classic Era / `usf`)**, buscar items o mascotas en todos los reinos/mercados a la vez con **Arbitrage Mode** y las funciones de pago habilitadas en esta copia local.
 
-El servidor y el escaner usan solo **Node.js** (sin Docker ni nginx). El frontend ya viene compilado en `frontend/dist/`. Los **datos estaticos del juego** (items, mascotas, bonuses, categorias y traducciones, derivados de los archivos DB2 de Blizzard) **no se incluyen en este repositorio: se generan localmente** en tu PC con `shatari-data` (seccion 3, se hace una vez por parche de WoW). La fuente de interfaz de Blizzard **Friz Quadrata** (`frizqt__.ttf`) tampoco se incluye; el texto usa una fuente del sistema.
+El servidor y el escaner usan solo **Node.js** (sin Docker ni nginx). El frontend ya viene compilado en `frontend/dist/`. Los **datos estaticos del juego** (items, mascotas, bonuses, categorias y traducciones, derivados de los archivos DB2 de Blizzard) **no se incluyen en este repositorio: se generan localmente** en tu PC con `shatari-data` (seccion 3, se hace una vez por parche de WoW). La fuente de interfaz de Blizzard **Friz Quadrata** (`frizqt__.ttf`) tampoco se incluye; el texto usa una fuente del sistema. Los logos oficiales de WoW en la barra lateral son opcionales y locales en `frontend/dist/logos/` (`wow-midnight.png` y `wow-forever.png`, excluidos del repositorio); si no estan presentes, la interfaz muestra automaticamente emblemas SVG propios.
 
 ---
 

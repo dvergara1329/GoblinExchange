@@ -154,6 +154,40 @@ function applyProductToDom(product: Types.Product) {
 }
 
 /**
+ * Promotes optional local PNG sidebar logos when available, falling back cleanly
+ * to the built-in inline SVG emblems when missing.
+ */
+function initClientEmblems() {
+    const cards = document.querySelectorAll('.client-emblem-card');
+    cards.forEach((card) => {
+        const img = card.querySelector('.client-emblem-img') as HTMLImageElement | null;
+        if (!img) {
+            return;
+        }
+        const showLogo = () => {
+            if (img.naturalWidth > 0) {
+                card.classList.add('has-logo-img');
+            }
+        };
+        const showFallback = () => {
+            card.classList.remove('has-logo-img');
+            img.remove();
+        };
+
+        if (img.complete) {
+            if (img.naturalWidth > 0) {
+                showLogo();
+            } else {
+                showFallback();
+            }
+        } else {
+            img.addEventListener('load', showLogo, {once: true});
+            img.addEventListener('error', showFallback, {once: true});
+        }
+    });
+}
+
+/**
  * Methods to handle realms and connected realms.
  */
 const Realms = {
@@ -307,6 +341,7 @@ const Realms = {
 
         updateSelectNames(getSavedRealmIdForProduct(initialProduct));
         placeholderUsageCheck();
+        initClientEmblems();
 
         registerLocaleCallback(onLocaleChange);
     },

@@ -2066,11 +2066,31 @@ button.scan-open-inline {
     width: 150px;
   }
 
+  .client-emblem-img {
+    display: none;
+    height: auto;
+    max-width: 100%;
+    object-fit: contain;
+    pointer-events: none;
+    user-select: none;
+    width: 172px;
+  }
+
   .client-emblem-svg {
     display: block;
     height: auto;
     max-width: 100%;
     width: 138px;
+  }
+
+  .client-emblem-card.has-logo-img {
+    .client-emblem-img {
+      display: block;
+    }
+
+    .client-emblem-svg {
+      display: none;
+    }
   }
 
   @media screen and (max-width: 550px) {
@@ -2079,6 +2099,15 @@ button.scan-open-inline {
     .client-emblem-card {
       padding: 6px;
       width: 124px;
+
+      &.has-logo-img {
+        padding: 2px 0;
+        width: 140px;
+      }
+    }
+
+    .client-emblem-img {
+      width: 140px;
     }
 
     .client-emblem-svg {
@@ -2094,6 +2123,18 @@ button.scan-open-inline {
     border: 1px solid rgba(212, 168, 92, 0.46);
     box-shadow: 0 4px 18px rgba(10, 3, 24, 0.55), inset 0 0 18px rgba(154, 96, 255, 0.2);
     display: flex;
+
+    &.has-logo-img {
+      background: transparent;
+      border: 0;
+      box-shadow: none;
+      padding: 2px 0;
+      width: 100%;
+
+      .client-emblem-img {
+        filter: drop-shadow(0 4px 10px rgba(8, 2, 22, 0.85)) drop-shadow(0 0 12px rgba(164, 108, 255, 0.36));
+      }
+    }
   }
 }
 
@@ -2103,6 +2144,18 @@ button.scan-open-inline {
     border: 1px solid rgba(104, 224, 252, 0.52);
     box-shadow: 0 4px 18px rgba(2, 20, 34, 0.55), inset 0 0 18px rgba(72, 220, 255, 0.22);
     display: flex;
+
+    &.has-logo-img {
+      background: transparent;
+      border: 0;
+      box-shadow: none;
+      padding: 2px 0;
+      width: 100%;
+
+      .client-emblem-img {
+        filter: drop-shadow(0 4px 10px rgba(2, 18, 30, 0.85)) drop-shadow(0 0 12px rgba(72, 224, 255, 0.38));
+      }
+    }
   }
 }
 

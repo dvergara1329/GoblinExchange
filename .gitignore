@@ -12,6 +12,10 @@ node_modules/
 # Fuentes de interfaz de Blizzard (no se redistribuyen). Friz Quadrata no se incluye.
 *frizqt*.ttf
 
+# Logos oficiales de Blizzard (opcionales locales, no se suben al repositorio)
+frontend/public/logos/
+frontend/dist/logos/
+
 # Datos de Blizzard generados localmente (ver README, seccion "Generar los datos del juego")
 frontend/json/
 backend/game/
