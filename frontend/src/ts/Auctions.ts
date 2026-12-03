@@ -32,7 +32,7 @@ const VERSION_DEALS_STATE = 1;
 const VERSION_GLOBAL_STATE = 2;
 const VERSION_ITEM_STATE = 5;
 const VERSION_REALM_STATE = 4;
-const VERSION_REGION_STATE = 2;
+const VERSION_REGION_STATE = 3;
 const VERSION_TOKEN_STATE = 1;
 
 type CachedState = {
@@ -794,6 +794,7 @@ async function getRegionState(region: Types.Region): Promise<Types.RegionState> 
     };
 
     let hasArbitrage = true;
+    let fullItemIds = false;
 
     let version = view.getUint8(read(1));
     switch (version) {
@@ -801,8 +802,12 @@ async function getRegionState(region: Types.Region): Promise<Types.RegionState> 
             hasArbitrage = false;
             break;
 
+        case 2:
+            // Delta-encoded uint16 item IDs.
+            break;
+
         case VERSION_REGION_STATE:
-            // no op
+            fullItemIds = true;
             break;
 
         default:
@@ -819,7 +824,7 @@ async function getRegionState(region: Types.Region): Promise<Types.RegionState> 
     };
     let lastItemId = 0;
     for (let remaining = view.getUint32(read(4), true); remaining > 0; remaining--) {
-        let itemId = lastItemId + view.getUint16(read(2), true);
+        let itemId = fullItemIds ? view.getUint32(read(4), true) : (lastItemId + view.getUint16(read(2), true));
         let itemLevel = view.getUint16(read(2), true);
         let itemSuffix = view.getUint16(read(2), true);
         let itemKeyString = stringifyKeyParts(itemId, itemLevel, itemSuffix);
@@ -831,7 +836,7 @@ async function getRegionState(region: Types.Region): Promise<Types.RegionState> 
     if (hasArbitrage) {
         let lastItemId = 0;
         for (let remaining = view.getUint32(read(4), true); remaining > 0; remaining--) {
-            let itemId = lastItemId + view.getUint16(read(2), true);
+            let itemId = fullItemIds ? view.getUint32(read(4), true) : (lastItemId + view.getUint16(read(2), true));
             let itemLevel = view.getUint16(read(2), true);
             let itemSuffix = view.getUint16(read(2), true);
             let itemKeyString = stringifyKeyParts(itemId, itemLevel, itemSuffix);

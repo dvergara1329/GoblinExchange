@@ -463,6 +463,50 @@ body {
         .scan-options-title {color: $text30; font-size: 90%; margin-bottom: $marginStep * 0.4}
         .scan-option {display: block; padding: 2px 0}
         .scan-option-locked {color: $text30; cursor: default}
+
+        .scan-categories-header {
+          align-items: center;
+          display: flex;
+          justify-content: space-between;
+          gap: $marginStep;
+          margin-top: $marginStep * 0.75;
+          margin-bottom: $marginStep * 0.35;
+        }
+        .scan-categories-title {color: $text30; font-size: 90%}
+        .scan-categories-links {
+          display: flex;
+          gap: $marginStep * 0.85;
+          font-size: 90%;
+        }
+        .scan-category-list {
+          background-color: $background20;
+          border: $bevel solid;
+          border-color: $background00 $background00 $background40;
+          border-radius: $borderRadius * 0.5;
+          display: grid;
+          gap: 2px $marginStep;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          max-height: 11em;
+          overflow-y: auto;
+          padding: $marginStep * 0.4 $marginStep * 0.5;
+        }
+        .scan-category {
+          align-items: center;
+          display: flex;
+          overflow: hidden;
+          padding: 1px 0;
+          white-space: nowrap;
+
+          span {
+            overflow: hidden;
+            text-overflow: ellipsis;
+          }
+        }
+        .scan-categories-hint, .scan-last-categories {
+          color: $text30;
+          font-size: 85%;
+          margin-top: $marginStep * 0.35;
+        }
       }
       .scan-summary {margin-top: $marginStep; color: $text30}
 

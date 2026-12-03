@@ -366,6 +366,7 @@ async function handleApi(req, res, pathname) {
                 commodities: !!body.commodities,
                 concurrency: body.concurrency,
                 history: !!body.history,
+                categories: body.categories,
             }));
         }
 

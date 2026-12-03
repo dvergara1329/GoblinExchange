@@ -5,6 +5,7 @@ const Path = require('path');
 
 const Aliveness = require('./aliveness');
 const BNet = require('./battlenet');
+const Categories = require('./categories');
 const dateFormat = require('dateformat');
 const DealState = require('./dealState');
 const ItemKeySerialize = require('./itemKeySerialize');
@@ -350,9 +351,10 @@ async function updateDeals(region) {
         }
         let isCommodityRealm = CommodityRealm.isCommodityRealm(realmId);
         Object.keys(realmState.summary).forEach(itemKey => {
-            let itemSnapshot = realmState.summary[itemKey][0];
             let price = realmState.summary[itemKey][1];
-            let quantity = itemSnapshot === realmState.snapshot ? realmState.summary[itemKey][2] : 0;
+            // Items vanished during a scanned category already have quantity = 0; unscanned categories
+            // preserve their earlier snapshot timestamp and quantity so mixed scans stay intact.
+            let quantity = realmState.summary[itemKey][2];
             let parsedKey = ItemKeySerialize.parse(itemKey);
             let item = itemList[product][parsedKey.itemId];
 
@@ -588,7 +590,7 @@ async function readScanHistory() {
  * One-shot scan of the requested connected realms, then a deals/arbitrage refresh. When started with fork(), progress
  * is reported to the parent via process.send, and {action: 'cancel'} on the IPC channel stops after in-flight realms.
  *
- * Args: --realms all|<id,id,...> [--commodities] [--history] [--concurrency N]
+ * Args: --realms all|<id,id,...> [--commodities] [--history] [--categories all|<slug,slug,...>] [--concurrency N]
  */
 function parseScanConcurrency(args) {
     const index = args.indexOf('--concurrency');
@@ -608,10 +610,21 @@ async function runScan(args) {
 
     const optIndex = args.indexOf('--realms');
     const realmsArg = optIndex >= 0 ? (args[optIndex + 1] || '') : 'all';
+    const catIndex = args.indexOf('--categories');
+    const categoriesArg = catIndex >= 0 ? (args[catIndex + 1] ?? '') : 'all';
     const includeCommodities = args.includes('--commodities');
     const includeHistory = args.includes('--history');
     saveItemHistory = includeHistory;
     let concurrency = parseScanConcurrency(args);
+
+    let selectedCategories = null;
+    let categoriesParseError = null;
+    try {
+        selectedCategories = Categories.parseCategories(categoriesArg);
+    } catch (err) {
+        categoriesParseError = err.message || String(err);
+    }
+    const requestedCategories = selectedCategories ? selectedCategories.slugs : 'all';
 
     const status = {
         phase: 'starting',
@@ -625,6 +638,7 @@ async function runScan(args) {
         message: '',
         commodities: includeCommodities,
         history: includeHistory,
+        categories: requestedCategories,
         realms: {},
     };
     const report = () => {
@@ -664,6 +678,14 @@ async function runScan(args) {
     process.on('disconnect', requestCancel);
 
     aliveness = new Aliveness(MAX_ALIVENESS_DELAY);
+
+    if (categoriesParseError) {
+        status.phase = 'error';
+        status.error = 'invalid-categories';
+        status.message = categoriesParseError;
+        logMsg(status.message);
+        await finish(2);
+    }
 
     const runOnce = new RunOnce('shatari');
     try {
@@ -714,7 +736,8 @@ async function runScan(args) {
         report();
         logMsg(
             `Scan: ${ids.length} realms requested, concurrency ${concurrency} (${getCpuCount()} CPUs), ` +
-            `mode ${includeHistory ? 'full (per-item history)' : 'fast (current state only)'}.`
+            `mode ${includeHistory ? 'full (per-item history)' : 'fast (current state only)'}, ` +
+            `categories ${requestedCategories === 'all' ? 'all' : requestedCategories.join(',')}.`
         );
 
         api.setRateLimitHandler(statusCode => {
@@ -734,7 +757,17 @@ async function runScan(args) {
             status.current.push(realmId);
             report();
 
-            const result = await processConnectedRealm(realmId)
+            const prevRecord = history.realms[realmId];
+            const allowNotModified = !prevRecord || (
+                Categories.coversRequestedCategories(prevRecord.categories, requestedCategories) &&
+                (!includeHistory || !!prevRecord.history)
+            );
+
+            const result = await processConnectedRealm(realmId, {
+                allowedClasses: selectedCategories?.classSet ?? null,
+                allowedClassIds: selectedCategories?.classIds ?? null,
+                allowNotModified,
+            })
                 .catch(error => {
                     logMsg("Error while processing realm", realmId);
                     console.log(error);
@@ -747,8 +780,22 @@ async function runScan(args) {
             status.current = status.current.filter(id => id !== realmId);
             status.done++;
             if (result.outcome !== 'error') {
-                history.realms[realmId] = {at, outcome: result.outcome, snapshot: result.snapshot};
+                const sameSnapshot = result.snapshot != null && result.snapshot === prevRecord?.snapshot;
+                const realmCategories = sameSnapshot
+                    ? Categories.mergeSnapshotCategories(prevRecord?.categories, requestedCategories)
+                    : requestedCategories;
+                const realmHistory = sameSnapshot
+                    ? Boolean(prevRecord?.history || includeHistory)
+                    : includeHistory;
+                history.realms[realmId] = {
+                    at,
+                    outcome: result.outcome,
+                    snapshot: result.snapshot,
+                    categories: realmCategories,
+                    history: realmHistory,
+                };
                 history.lastScanAt = at;
+                history.lastCategories = requestedCategories;
                 historyWrite = historyWrite
                     .then(() => ShatariWriter(SCAN_HISTORY_PATH, JSON.stringify(history)))
                     .catch(e => logMsg(`Could not save scan history: ${e?.message ?? e}`));
@@ -809,7 +856,11 @@ function getHttpDate(date) {
 /**
  * Processes one connected realm. Resolves with {outcome: 'updated'|'unchanged'|'error', snapshot, detail}.
  */
-async function processConnectedRealm(connectedRealmId) {
+async function processConnectedRealm(connectedRealmId, options = {}) {
+    const allowedClasses = options.allowedClasses ?? null;
+    const allowedClassIds = options.allowedClassIds ?? null;
+    const allowNotModified = options.allowNotModified !== false;
+
     let outcome = {outcome: 'error', snapshot: null, detail: null};
     const region = realmList[connectedRealmId] || CommodityRealm.getRegionForRealm(connectedRealmId);
     if (!region) {
@@ -824,7 +875,7 @@ async function processConnectedRealm(connectedRealmId) {
     const shortRealmState = await RealmState.get(connectedRealmId, true);
 
     let headers = {};
-    if (shortRealmState.snapshot) {
+    if (allowNotModified && shortRealmState.snapshot) {
         headers['if-modified-since'] = getHttpDate(new Date(shortRealmState.snapshot));
     }
 
@@ -845,10 +896,18 @@ async function processConnectedRealm(connectedRealmId) {
         logMsg("Downloaded auctions in " + (downloadTime / Constants.MS_SEC) + " seconds", connectedRealmId);
 
         const thisSnapshot = (new Date(response.headers['last-modified'])).valueOf();
+        const product = api.getProduct(region);
+        let payload = response.data;
+        if (allowedClasses) {
+            const rawAuctions = response.data.auctions || [];
+            const filteredAuctions = Categories.filterAuctionsByClasses(rawAuctions, itemList[product], allowedClasses);
+            logMsg(`Filtered ${rawAuctions.length} -> ${filteredAuctions.length} auctions for selected categories`, connectedRealmId);
+            payload = {...response.data, auctions: filteredAuctions};
+        }
 
         let newSnapshots;
         try {
-            const results = await processConnectedRealmAuctions(connectedRealmId, checkStart, thisSnapshot, response.data);
+            const results = await processConnectedRealmAuctions(connectedRealmId, checkStart, thisSnapshot, payload, allowedClassIds);
             newSnapshots = results.snapshots;
         } catch (error) {
             await RealmState.updateLastCheck(connectedRealmId, checkStart);
@@ -899,7 +958,7 @@ async function processConnectedRealm(connectedRealmId) {
     return outcome;
 }
 
-function processConnectedRealmAuctions(connectedRealmId, checkStart, thisSnapshot, data) {
+function processConnectedRealmAuctions(connectedRealmId, checkStart, thisSnapshot, data, allowedClassIds = null) {
     logMsg("Sending " + (data.auctions || []).length + " auctions from " +
         dateFormat(new Date(thisSnapshot), 'UTC:HH:MM:ss') + " to child", connectedRealmId);
 
@@ -937,6 +996,7 @@ function processConnectedRealmAuctions(connectedRealmId, checkStart, thisSnapsho
                 thisSnapshot,
                 data,
                 saveHistory: saveItemHistory,
+                allowedClasses: allowedClassIds,
             }
         });
     });

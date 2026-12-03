@@ -17,6 +17,7 @@ export type ScanProgress = {
     message: string;
     commodities: boolean;
     history?: boolean;
+    categories?: 'all'|string[];
     concurrency?: number;
     realms: Record<string, ScanRealmState>;
 };
@@ -29,6 +30,7 @@ export type ScanCoverage = {
     realms: Record<string, {at: number; source: 'scan'|'file'; outcome: string|null}>;
     commodities: {at: number}|null;
     dealsAt: number|null;
+    lastCategories?: 'all'|string[]|null;
 };
 
 export type ScanStatus = {
@@ -73,8 +75,14 @@ const ScanState = {
     /** The most recently fetched status, if any. */
     getLast: (): ScanStatus|undefined => lastStatus,
 
-    start: (realms: 'all'|number[], commodities: boolean, concurrency?: number, history = false): Promise<void> =>
-        call('api/scan', {realms, commodities, concurrency, history}),
+    start: (
+        realms: 'all'|number[],
+        commodities: boolean,
+        concurrency?: number,
+        history = false,
+        categories: 'all'|string[] = 'all',
+    ): Promise<void> =>
+        call('api/scan', {realms, commodities, concurrency, history, categories}),
 
     cancel: (): Promise<void> => call('api/scan/cancel', {}),
 };

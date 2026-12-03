@@ -131,6 +131,26 @@ const Categories = {
     },
 
     /**
+     * Returns the top-level auction house categories from categories.<locale>.json (excluding WoW Token).
+     */
+    getTopLevelCategories(): {classId: Types.ClassID; name: string}[] {
+        const seen = new Set<number>();
+        const result: {classId: Types.ClassID; name: string}[] = [];
+
+        my.categories.forEach(category => {
+            const classId = category['class'];
+            if (classId === ItemClass.WowToken || seen.has(classId)) {
+                return;
+            }
+            seen.add(classId);
+            const cleanName = category.name.replace(/^\|c[0-9a-f]{8}(.*)\|r$/i, '$1').trim();
+            result.push({classId, name: cleanName || category.name});
+        });
+
+        return result;
+    },
+
+    /**
      * Returns the name of the WoW Token in the current locale, since it's a BoP item (and not included in our item
      * names) but is a category name.
      *

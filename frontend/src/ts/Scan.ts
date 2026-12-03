@@ -7,6 +7,7 @@ import {
 import {MS_HOUR, MS_MINUTE, MS_SEC} from "./constants";
 
 import Auctions from "./Auctions";
+import Categories from "./Categories";
 import Realms from "./Realms";
 import ScanState, {FINISHED_PHASES, ScanCoverage, ScanProgress, ScanStatus} from "./ScanState";
 import Search from "./Search";
@@ -18,6 +19,54 @@ const DEFAULT_THREADS = 6;
 const STALE_AFTER = MS_HOUR;
 const POLL_RUNNING = 1 * MS_SEC;
 const POLL_IDLE = 30 * MS_SEC;
+const STORAGE_KEY_CATEGORIES = 'scan-categories';
+
+type ScanCategoryDef = {
+    classId: number;
+    slug: string;
+    name: string;
+};
+
+const FALLBACK_CATEGORIES: ScanCategoryDef[] = [
+    {classId: 17, slug: 'pets', name: 'Mascotas de duelo'},
+    {classId: 4, slug: 'armor', name: 'Armadura'},
+    {classId: 2, slug: 'weapons', name: 'Armas'},
+    {classId: 20, slug: 'housing', name: 'Vivienda / Decoracion'},
+    {classId: 7, slug: 'tradegoods', name: 'Objetos comerciables'},
+    {classId: 0, slug: 'consumables', name: 'Consumibles'},
+    {classId: 3, slug: 'gems', name: 'Gemas'},
+    {classId: 9, slug: 'recipes', name: 'Recetas'},
+    {classId: 1, slug: 'containers', name: 'Contenedores'},
+    {classId: 8, slug: 'enhancements', name: 'Mejoras de objeto'},
+    {classId: 19, slug: 'profession', name: 'Profesion'},
+    {classId: 16, slug: 'glyphs', name: 'Glifos'},
+    {classId: 12, slug: 'quest', name: 'Mision'},
+    {classId: 15, slug: 'miscellaneous', name: 'Miscelanea'},
+];
+
+const SLUG_BY_CLASS: Record<number, string> = {};
+const FALLBACK_NAME_BY_SLUG: Record<string, string> = {};
+FALLBACK_CATEGORIES.forEach(cat => {
+    SLUG_BY_CLASS[cat.classId] = cat.slug;
+    FALLBACK_NAME_BY_SLUG[cat.slug] = cat.name;
+});
+
+function classIdToSlug(classId: number): string {
+    return SLUG_BY_CLASS[classId] ?? String(classId);
+}
+
+function getAvailableCategories(): ScanCategoryDef[] {
+    const live = Categories.getTopLevelCategories();
+    if (!live.length) {
+        return FALLBACK_CATEGORIES;
+    }
+
+    return live.map(cat => ({
+        classId: cat.classId,
+        slug: classIdToSlug(cat.classId),
+        name: cat.name,
+    }));
+}
 
 type Mode = 'all'|'current'|'unscanned'|'stale'|'manual';
 
@@ -40,6 +89,11 @@ type ModuleVars = {
     selected: Set<number>;
     commodities: boolean;
     history: boolean;
+    categoriesAll: boolean;
+    categoriesTouched: boolean;
+    selectedCategories: Set<string>;
+    categoriesSignature: string;
+    categoryChecks: Map<string, HTMLInputElement>;
     concurrency: number;
     concurrencyCustom: boolean;
     filter: string;
@@ -51,6 +105,8 @@ type ModuleVars = {
         modeLabels: Map<Mode, HTMLElement>,
         manualBox: HTMLElement,
         realmList: HTMLElement,
+        categoryList: HTMLElement,
+        lastCategoriesText: HTMLElement,
         summary: HTMLElement,
         start: HTMLButtonElement,
         cancel: HTMLButtonElement,
@@ -73,6 +129,11 @@ const my: ModuleVars = {
     selected: new Set(),
     commodities: false,
     history: false,
+    categoriesAll: true,
+    categoriesTouched: false,
+    selectedCategories: new Set(),
+    categoriesSignature: '',
+    categoryChecks: new Map(),
     concurrency: DEFAULT_THREADS,
     concurrencyCustom: false,
     filter: '',
@@ -84,6 +145,107 @@ const my: ModuleVars = {
 };
 
 const connectedRealms = () => Realms.getRegionConnectedRealms(REGION);
+
+function loadStoredCategories(available: ScanCategoryDef[]) {
+    const validSlugs = new Set(available.map(c => c.slug));
+    try {
+        const raw = localStorage.getItem(STORAGE_KEY_CATEGORIES);
+        if (!raw || raw === 'all') {
+            my.categoriesAll = true;
+            my.selectedCategories = new Set(validSlugs);
+            return;
+        }
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+            const kept = parsed.map(v => String(v)).filter(slug => validSlugs.has(slug));
+            my.selectedCategories = new Set(kept);
+            my.categoriesAll = kept.length === validSlugs.size && validSlugs.size > 0;
+            return;
+        }
+    } catch (e) {
+        // Ignore storage errors.
+    }
+    my.categoriesAll = true;
+    my.selectedCategories = new Set(validSlugs);
+}
+
+function saveStoredCategories(available: ScanCategoryDef[]) {
+    my.categoriesTouched = true;
+    my.categoriesAll = available.length > 0 && available.every(c => my.selectedCategories.has(c.slug));
+    try {
+        localStorage.setItem(
+            STORAGE_KEY_CATEGORIES,
+            my.categoriesAll ? 'all' : JSON.stringify([...my.selectedCategories])
+        );
+    } catch (e) {
+        // Ignore storage errors.
+    }
+}
+
+function getCategoryPayload(): 'all'|string[] {
+    const available = getAvailableCategories();
+    if (available.length > 0 && available.every(c => my.selectedCategories.has(c.slug))) {
+        return 'all';
+    }
+
+    return available.filter(c => my.selectedCategories.has(c.slug)).map(c => c.slug);
+}
+
+function formatCategoryList(spec: 'all'|string[]|null|undefined): string {
+    if (!spec) {
+        return '';
+    }
+    if (spec === 'all') {
+        return 'todas las categorias';
+    }
+    if (!spec.length) {
+        return '';
+    }
+    const nameBySlug = new Map<string, string>();
+    getAvailableCategories().forEach(c => nameBySlug.set(c.slug, c.name));
+
+    return spec.map(slug => nameBySlug.get(slug) ?? FALLBACK_NAME_BY_SLUG[slug] ?? slug).join(', ');
+}
+
+function syncCategoryList() {
+    const refs = my.refs;
+    if (!refs) {
+        return;
+    }
+    const available = getAvailableCategories();
+    const signature = available.map(c => `${c.slug}:${c.name}`).join('|');
+    if (signature === my.categoriesSignature) {
+        return;
+    }
+    my.categoriesSignature = signature;
+
+    if (!my.categoriesTouched) {
+        loadStoredCategories(available);
+    } else if (my.categoriesAll) {
+        my.selectedCategories = new Set(available.map(c => c.slug));
+    }
+
+    ee(refs.categoryList);
+    my.categoryChecks.clear();
+
+    available.forEach(cat => {
+        const input = ce('input', {type: 'checkbox'});
+        input.checked = my.selectedCategories.has(cat.slug);
+        input.addEventListener('change', () => {
+            if (input.checked) {
+                my.selectedCategories.add(cat.slug);
+            } else {
+                my.selectedCategories.delete(cat.slug);
+            }
+            saveStoredCategories(getAvailableCategories());
+            renderPanel();
+        });
+        const label = ce('label', {className: 'scan-category', title: cat.name}, input);
+        label.appendChild(ce('span', {}, ct(cat.name)));
+        refs.categoryList.appendChild(label);
+        my.categoryChecks.set(cat.slug, input);
+    });
+}
 
 const getButton = () => qs('.main .search-bar button.scan') as HTMLButtonElement|null;
 const getPanel = () => qs('.main .scan-panel') as HTMLElement|null;
@@ -154,8 +316,11 @@ function scanSummaryText(): string {
         return 'Todavia no hay datos: pulsa Scan para escanear reinos.';
     }
 
+    const lastCats = formatCategoryList(cov.lastCategories);
+    const catsSuffix = lastCats && cov.lastCategories !== 'all' ? ` (ultima pasada: ${lastCats})` : '';
+
     return `Datos escaneados: ${cov.scanned} de ${cov.total} reinos. Ultimo escaneo ${ago(cov.newest)}` +
-        (cov.scanned > 1 && cov.oldest !== cov.newest ? `, el mas antiguo ${ago(cov.oldest)}` : '') + '.';
+        (cov.scanned > 1 && cov.oldest !== cov.newest ? `, el mas antiguo ${ago(cov.oldest)}` : '') + `${catsSuffix}.`;
 }
 
 function realmTimeText(id: number): string {
@@ -235,6 +400,8 @@ function renderPanel() {
         }
     });
 
+    syncCategoryList();
+
     refs.manualBox.style.display = my.mode === 'manual' ? '' : 'none';
     refs.history.disabled = running;
     refs.history.checked = my.history;
@@ -245,6 +412,16 @@ function renderPanel() {
     if (my.status?.defaults) {
         refs.threads.title = `Cuantos reinos se procesan a la vez (por defecto ${my.status.defaults.concurrency} segun ${my.status.defaults.cpus} nucleos de CPU, tope 6). Si Battle.net limita, el escaner baja este numero solo.`;
     }
+
+    my.categoryChecks.forEach((input, slug) => {
+        input.disabled = running;
+        input.checked = my.selectedCategories.has(slug);
+    });
+
+    const lastCatsSpec = my.status?.coverage?.lastCategories ?? my.status?.scan?.categories ?? null;
+    const lastCatsLabel = formatCategoryList(lastCatsSpec);
+    refs.lastCategoriesText.style.display = lastCatsLabel ? '' : 'none';
+    refs.lastCategoriesText.textContent = lastCatsLabel ? `Ultima pasada: ${lastCatsLabel}.` : '';
 
     my.rows.forEach((rec, id) => {
         rec.time.textContent = realmTimeText(id);
@@ -257,12 +434,19 @@ function renderPanel() {
     });
 
     const count = targetCount();
+    const catPayload = getCategoryPayload();
+    const noCategories = Array.isArray(catPayload) && catPayload.length === 0;
     const modeNote = my.history ? 'con historial por item' : 'modo rapido';
-    const threadsNote = ` (${modeNote}, ${my.concurrency} hilos)`;
-    refs.summary.textContent = my.mode === 'manual' ?
-        `${my.selected.size} reino(s) seleccionado(s)${threadsNote}.` :
-        `Se escanearan ${count} reino(s)` + (my.commodities ? ' y las commodities' : '') + `${threadsNote}.`;
-    refs.start.disabled = running || (count === 0 && !my.commodities);
+    const catNote = catPayload === 'all' ? 'todas las categorias' : `${catPayload.length} cat.`;
+    const threadsNote = ` (${modeNote}, ${catNote}, ${my.concurrency} hilos)`;
+    if (noCategories) {
+        refs.summary.textContent = 'Selecciona al menos una categoria para escanear.';
+    } else {
+        refs.summary.textContent = my.mode === 'manual' ?
+            `${my.selected.size} reino(s) seleccionado(s)${threadsNote}.` :
+            `Se escanearan ${count} reino(s)` + (my.commodities ? ' y las commodities' : '') + `${threadsNote}.`;
+    }
+    refs.start.disabled = running || noCategories || (count === 0 && !my.commodities);
     refs.start.textContent = running ? 'Escaneando...' : 'Escanear';
     refs.cancel.style.display = running ? '' : 'none';
     refs.cancel.disabled = !!scan?.cancelled;
@@ -293,9 +477,11 @@ function finalMessage(scan: ScanProgress): string {
     const errors = results.filter(r => r.outcome === 'error').length;
     const unchanged = results.filter(r => r.outcome === 'unchanged').length;
     const duration = scan.finishedAt ? Math.round((scan.finishedAt - scan.startedAt) / MS_SEC) : 0;
+    const catLabel = formatCategoryList(scan.categories);
+    const catTag = catLabel ? ` [${catLabel}]` : '';
     const base = `${results.length - errors} reino(s) escaneado(s)` +
         (unchanged ? ` (${unchanged} sin cambios: ya estaban al dia)` : '') +
-        (errors ? `, ${errors} con error` : '') + ` en ${duration} s.`;
+        (errors ? `, ${errors} con error` : '') + ` en ${duration} s${catTag}.`;
 
     switch (scan.phase) {
         case 'cancelled':
@@ -428,9 +614,54 @@ function buildPanel() {
     }, commodities);
     commoditiesLabel.appendChild(ct(' Incluir commodities (materiales apilables; descarga grande)'));
 
+    const categoriesHeader = ce('div', {className: 'scan-categories-header'});
+    categoriesHeader.appendChild(ce('span', {className: 'scan-categories-title'}, ct('Categorias')));
+    const catAll = ce('a', {className: 'scan-link'}, ct('Todas'));
+    catAll.addEventListener('click', () => {
+        if (isRunning()) {
+            return;
+        }
+        const available = getAvailableCategories();
+        my.selectedCategories = new Set(available.map(c => c.slug));
+        saveStoredCategories(available);
+        renderPanel();
+    });
+    const catNone = ce('a', {className: 'scan-link'}, ct('Ninguna'));
+    catNone.addEventListener('click', () => {
+        if (isRunning()) {
+            return;
+        }
+        my.selectedCategories.clear();
+        saveStoredCategories(getAvailableCategories());
+        renderPanel();
+    });
+    const catOnlyPets = ce('a', {className: 'scan-link'}, ct('Solo pets'));
+    catOnlyPets.addEventListener('click', () => {
+        if (isRunning()) {
+            return;
+        }
+        my.selectedCategories = new Set(['pets']);
+        saveStoredCategories(getAvailableCategories());
+        renderPanel();
+    });
+    const catLinks = ce('span', {className: 'scan-categories-links'}, catAll);
+    catLinks.appendChild(catNone);
+    catLinks.appendChild(catOnlyPets);
+    categoriesHeader.appendChild(catLinks);
+
+    const categoryList = ce('div', {className: 'scan-category-list'});
+    const categoriesHint = ce('div', {className: 'scan-categories-hint'}, ct(
+        'Las categorias desmarcadas conservan los datos ya escaneados del reino.'
+    ));
+    const lastCategoriesText = ce('div', {className: 'scan-last-categories'});
+
     optionsBox.appendChild(currentStateLabel);
     optionsBox.appendChild(historyLabel);
     optionsBox.appendChild(commoditiesLabel);
+    optionsBox.appendChild(categoriesHeader);
+    optionsBox.appendChild(categoryList);
+    optionsBox.appendChild(categoriesHint);
+    optionsBox.appendChild(lastCategoriesText);
 
     const summary = ce('div', {className: 'scan-summary'});
 
@@ -439,7 +670,7 @@ function buildPanel() {
         my.error = '';
         const ids = targetIds();
         try {
-            await ScanState.start(ids, my.commodities, my.concurrency, my.history);
+            await ScanState.start(ids, my.commodities, my.concurrency, my.history, getCategoryPayload());
         } catch (e) {
             my.error = e instanceof Error ? e.message : String(e);
         }
@@ -507,9 +738,10 @@ function buildPanel() {
     panel.appendChild(note);
 
     my.refs = {
-        modeLabels, manualBox, realmList, summary, start, cancel, bar, barFill,
+        modeLabels, manualBox, realmList, categoryList, lastCategoriesText, summary, start, cancel, bar, barFill,
         progressText, resultText, errorText, history, commodities, filter, threads,
     };
+    syncCategoryList();
 }
 
 function togglePanel(open?: boolean) {

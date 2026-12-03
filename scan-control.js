@@ -3,6 +3,7 @@ const fsp = fs.promises;
 const path = require('path');
 const {fork} = require('child_process');
 const {getCpuCount, getDefaultConcurrency} = require('./backend/src/pool');
+const Categories = require('./backend/src/categories');
 
 const ROOT_DIR = __dirname;
 const MAIN_JS = path.join(ROOT_DIR, 'backend', 'src', 'main.js');
@@ -95,7 +96,16 @@ async function buildCoverage() {
         // Never scanned.
     }
 
-    return {total: ids.length, scanned, newest, oldest, realms, commodities, dealsAt: history.dealsAt ?? null};
+    return {
+        total: ids.length,
+        scanned,
+        newest,
+        oldest,
+        realms,
+        commodities,
+        dealsAt: history.dealsAt ?? null,
+        lastCategories: history.lastCategories ?? null,
+    };
 }
 
 function isRunning() {
@@ -121,7 +131,7 @@ function normalizeConcurrency(value) {
     return Math.min(12, Math.max(1, parsed));
 }
 
-async function start({realms, commodities, concurrency, history}) {
+async function start({realms, commodities, concurrency, history, categories}) {
     if (child) {
         throw new ApiError(409, 'Ya hay un escaneo en curso.');
     }
@@ -145,6 +155,14 @@ async function start({realms, commodities, concurrency, history}) {
         throw new ApiError(400, 'Parametro "realms" invalido.');
     }
 
+    let parsedCategories;
+    try {
+        parsedCategories = Categories.parseCategories(categories);
+    } catch (err) {
+        throw new ApiError(400, err.message || 'Parametro "categories" invalido.');
+    }
+    const categorySpec = parsedCategories ? parsedCategories.slugs : 'all';
+
     const resolvedConcurrency = normalizeConcurrency(concurrency);
     const args = ['scan', '--realms', realmsArg || 'none', '--concurrency', String(resolvedConcurrency)];
     if (commodities) {
@@ -152,6 +170,9 @@ async function start({realms, commodities, concurrency, history}) {
     }
     if (history) {
         args.push('--history');
+    }
+    if (parsedCategories) {
+        args.push('--categories', parsedCategories.slugs.join(','));
     }
 
     current = {
@@ -166,6 +187,7 @@ async function start({realms, commodities, concurrency, history}) {
         message: '',
         commodities: !!commodities,
         history: !!history,
+        categories: categorySpec,
         concurrency: resolvedConcurrency,
         realms: {},
     };
@@ -176,7 +198,8 @@ async function start({realms, commodities, concurrency, history}) {
 
     console.log(
         `[scan] Iniciando escaneo (${realms === 'all' ? 'todos los reinos' : realmsArg.split(',').filter(Boolean).length + ' reinos'}` +
-        `${commodities ? ' + commodities' : ''}, ${history ? 'con historial por item' : 'modo rapido'}, ${resolvedConcurrency} hilos).`
+        `${commodities ? ' + commodities' : ''}, ${history ? 'con historial por item' : 'modo rapido'}, ` +
+        `categorias: ${categorySpec === 'all' ? 'todas' : categorySpec.join(',')}, ${resolvedConcurrency} hilos).`
     );
 
     proc.on('message', m => {

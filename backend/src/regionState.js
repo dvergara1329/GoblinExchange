@@ -9,7 +9,7 @@ const ShatariWriter = require('./shatariWriter');
 const DATA_DIR = Constants.DATA_DIR;
 
 module.exports = new function () {
-    const VERSION = 2;
+    const VERSION = 3;
 
     // ------ //
     // PUBLIC //
@@ -53,6 +53,7 @@ module.exports = new function () {
         };
 
         let hasArbitrage = true;
+        let fullItemIds = false;
 
         const version = buf.readUInt8(advance(1));
         switch (version) {
@@ -60,8 +61,12 @@ module.exports = new function () {
                 hasArbitrage = false;
                 break;
 
+            case 2:
+                // Delta-encoded uint16 item IDs.
+                break;
+
             case VERSION:
-                // No op.
+                fullItemIds = true;
                 break;
 
             default:
@@ -75,7 +80,7 @@ module.exports = new function () {
             let prevItemId = 0;
             for (let remaining = buf.readUInt32LE(advance(4)); remaining > 0; remaining--) {
                 let itemKey = {
-                    itemId: prevItemId + buf.readUInt16LE(advance(2)),
+                    itemId: fullItemIds ? buf.readUInt32LE(advance(4)) : (prevItemId + buf.readUInt16LE(advance(2))),
                     itemLevel: buf.readUInt16LE(advance(2)),
                     itemSuffix: buf.readUInt16LE(advance(2)),
                 };
@@ -91,7 +96,7 @@ module.exports = new function () {
             let prevItemId = 0;
             for (let remaining = buf.readUInt32LE(advance(4)); remaining > 0; remaining--) {
                 let itemKey = {
-                    itemId: prevItemId + buf.readUInt16LE(advance(2)),
+                    itemId: fullItemIds ? buf.readUInt32LE(advance(4)) : (prevItemId + buf.readUInt16LE(advance(2))),
                     itemLevel: buf.readUInt16LE(advance(2)),
                     itemSuffix: buf.readUInt16LE(advance(2)),
                 };
@@ -119,10 +124,10 @@ module.exports = new function () {
     this.put = async function (region, state) {
         // Start off with version number in front.
         let bufferSize = 1;
-        // 4 bytes for items list length, then lists of id+level+suffix+median
-        bufferSize += 4 + (2 + 2 + 2 + 4) * Object.keys(state.items || {}).length;
-        // 4 bytes for arbitrage list length, then lists of id+level+suffix+realms+min
-        bufferSize += 4 + (2 + 2 + 2 + 1 + 4) * Object.keys(state.arbitrage || {}).length;
+        // 4 bytes for items list length, then lists of id(u32)+level+suffix+median
+        bufferSize += 4 + (4 + 2 + 2 + 4) * Object.keys(state.items || {}).length;
+        // 4 bytes for arbitrage list length, then lists of id(u32)+level+suffix+realms+min
+        bufferSize += 4 + (4 + 2 + 2 + 1 + 4) * Object.keys(state.arbitrage || {}).length;
 
         const buf = Buffer.allocUnsafe(bufferSize);
         let cursorPosition = 0;
@@ -142,16 +147,13 @@ module.exports = new function () {
             let keyStrings = Object.keys(items);
             buf.writeUInt32LE(keyStrings.length, advance(4));
             keyStrings.sort((a, b) => ItemKeySerialize.parse(a).itemId - ItemKeySerialize.parse(b).itemId);
-            let prevItemId = 0;
             keyStrings.forEach(itemKeyString => {
                 let itemKey = ItemKeySerialize.parse(itemKeyString);
 
-                buf.writeUInt16LE(itemKey.itemId - prevItemId, advance(2));
+                buf.writeUInt32LE(itemKey.itemId, advance(4));
                 buf.writeUInt16LE(itemKey.itemLevel, advance(2));
                 buf.writeUInt16LE(itemKey.itemSuffix, advance(2));
                 buf.writeUInt32LE(items[itemKeyString] / Constants.COPPER_SILVER, advance(4));
-
-                prevItemId = itemKey.itemId;
             });
         }
 
@@ -161,17 +163,14 @@ module.exports = new function () {
             let keyStrings = Object.keys(arbitrage);
             buf.writeUInt32LE(keyStrings.length, advance(4));
             keyStrings.sort((a, b) => ItemKeySerialize.parse(a).itemId - ItemKeySerialize.parse(b).itemId);
-            let prevItemId = 0;
             keyStrings.forEach(itemKeyString => {
                 let itemKey = ItemKeySerialize.parse(itemKeyString);
 
-                buf.writeUInt16LE(itemKey.itemId - prevItemId, advance(2));
+                buf.writeUInt32LE(itemKey.itemId, advance(4));
                 buf.writeUInt16LE(itemKey.itemLevel, advance(2));
                 buf.writeUInt16LE(itemKey.itemSuffix, advance(2));
                 buf.writeUInt8(arbitrage[itemKeyString].realms, advance(1));
                 buf.writeUInt32LE(arbitrage[itemKeyString].min / Constants.COPPER_SILVER, advance(4));
-
-                prevItemId = itemKey.itemId;
             });
         }
 

@@ -4,6 +4,7 @@ const process = require('process');
 const dateFormat = require('dateformat');
 
 const Aliveness = require('./aliveness');
+const Categories = require('./categories');
 const Constants = require('./constants');
 const ItemKeyClass = require('./itemKey');
 const ItemKeySerialize = require('./itemKeySerialize');
@@ -39,6 +40,16 @@ function logMsg(message, realm) {
 const realmProcess = new function () {
     let tooOld;
 
+    function isKeyInClasses(itemKeyString, allowedClasses) {
+        if (!allowedClasses) {
+            return true;
+        }
+        const dashIdx = itemKeyString.indexOf('-');
+        const itemId = dashIdx < 0 ? parseInt(itemKeyString, 10) : parseInt(itemKeyString.slice(0, dashIdx), 10);
+
+        return Categories.isItemInClasses(itemId, itemList[itemId], allowedClasses);
+    }
+
     /**
      * Given auction data and a realm ID, update our files for that realm.
      *
@@ -47,11 +58,14 @@ const realmProcess = new function () {
      * @param {number} thisSnapshot
      * @param {object} data  The parsed JSON response from the API
      * @param {boolean} [saveHistory=false]  When true, also maintains per-item .bin history/listing files and auctionsMap.json
+     * @param {Set<number>|null} [allowedClasses=null]  When set, only auctions in these effective item classes are processed.
      * @return {object} All the item stats from the snapshot, keyed by item key.
      */
-    this.processConnectedRealmAuctions = async function (product, connectedRealmId, thisSnapshot, data, saveHistory = false) {
+    this.processConnectedRealmAuctions = async function (product, connectedRealmId, thisSnapshot, data, saveHistory = false, allowedClasses = null) {
         tooOld = thisSnapshot - Constants.MAX_HISTORY;
-        const ItemKey = new ItemKeyClass(product, itemList);
+        const ItemKey = new ItemKeyClass(product, itemList, {
+            skipBonuses: !Categories.hasEquipmentClass(allowedClasses),
+        });
 
         const stats = {};
         const bonusStatItems = {};
@@ -64,8 +78,11 @@ const realmProcess = new function () {
         };
 
         const curAucMap = saveHistory ? {} : null;
-        const auctions = data.auctions || [];
-        const orderedAuctions = saveHistory ? auctions.sort((a, b) => a.id - b.id) : auctions;
+        const rawAuctions = data.auctions || [];
+        const filteredAuctions = allowedClasses
+            ? Categories.filterAuctionsByClasses(rawAuctions, itemList, allowedClasses)
+            : rawAuctions;
+        const orderedAuctions = saveHistory ? filteredAuctions.sort((a, b) => a.id - b.id) : filteredAuctions;
 
         for (let i = 0; i < orderedAuctions.length; i++) {
             const auction = orderedAuctions[i];
@@ -156,7 +173,9 @@ const realmProcess = new function () {
         aliveness.checkIn();
 
         if (saveHistory) {
-            const prevAucMap = await getPriorAuctionsMap(connectedRealmId);
+            const rawPrevAucMap = await getPriorAuctionsMap(connectedRealmId);
+            const prevAucMap = {};
+            const preservedAucMap = {};
             const isEmptyObj = obj => {
                 for (const _ in obj) {
                     if (Object.hasOwn(obj, _)) {
@@ -165,12 +184,26 @@ const realmProcess = new function () {
                 }
                 return true;
             };
+            if (allowedClasses) {
+                for (const itemKeyString in rawPrevAucMap) {
+                    if (!Object.prototype.hasOwnProperty.call(rawPrevAucMap, itemKeyString)) {
+                        continue;
+                    }
+                    if (isKeyInClasses(itemKeyString, allowedClasses)) {
+                        prevAucMap[itemKeyString] = rawPrevAucMap[itemKeyString];
+                    } else {
+                        preservedAucMap[itemKeyString] = rawPrevAucMap[itemKeyString];
+                    }
+                }
+            } else {
+                Object.assign(prevAucMap, rawPrevAucMap);
+            }
             if (isEmptyObj(prevAucMap)) {
                 const realmState = await RealmState.get(connectedRealmId);
                 realmState.summary ??= {};
                 for (let itemKeyString in realmState.summary) {
                     const [snapshot, price, quantity] = realmState.summary[itemKeyString];
-                    if (quantity > 0) {
+                    if (quantity > 0 && isKeyInClasses(itemKeyString, allowedClasses)) {
                         prevAucMap[itemKeyString] = '';
                     }
                 }
@@ -203,7 +236,7 @@ const realmProcess = new function () {
             }
             await Promise.all(running);
 
-            await putPriorAuctionsMap(connectedRealmId, curAucMap);
+            await putPriorAuctionsMap(connectedRealmId, allowedClasses ? {...preservedAucMap, ...curAucMap} : curAucMap);
         } else {
             logMsg("fast mode: skipping per-item history files (" + Object.keys(stats).length + " items)", connectedRealmId);
         }
@@ -227,6 +260,7 @@ const realmProcess = new function () {
      * @param {object} items
      * @param {object} bonusStatItems
      * @param {boolean} [saveHistory=false]
+     * @param {Set<number>|null} [allowedClasses=null]
      * @return {Promise<number[]>} Updated snapshots list.
      */
     this.updateRealmState = async function (
@@ -236,6 +270,7 @@ const realmProcess = new function () {
         items,
         bonusStatItems,
         saveHistory = false,
+        allowedClasses = null,
     ){
         const realmState = await RealmState.get(connectedRealmId);
         realmState.lastCheck = checkStart;
@@ -243,10 +278,14 @@ const realmProcess = new function () {
         realmState.summary ??= {};
 
         if (!saveHistory) {
-            // In fast mode, items that vanished since the previous scan were not added to `items` by updateRealmItem.
-            // Preserve their last-seen timestamp and price while resetting quantity to 0, matching full mode.
+            // In fast mode, items in scanned categories that vanished since the previous scan
+            // were not added to `items` by updateRealmItem. Preserve their last-seen timestamp
+            // and price while resetting quantity to 0. Unscanned categories are left untouched.
             for (let itemKey in realmState.summary) {
                 if (!Object.prototype.hasOwnProperty.call(realmState.summary, itemKey)) {
+                    continue;
+                }
+                if (allowedClasses && !isKeyInClasses(itemKey, allowedClasses)) {
                     continue;
                 }
                 if (!Object.prototype.hasOwnProperty.call(items, itemKey) && realmState.summary[itemKey][2] > 0) {
@@ -280,7 +319,32 @@ const realmProcess = new function () {
         realmState.snapshots.push(thisSnapshot);
         realmState.snapshots.sort((a, b) => a - b);
 
-        realmState.bonusStatItems = bonusStatItems;
+        if (allowedClasses) {
+            const mergedBonus = {};
+            const prevBonus = realmState.bonusStatItems || {};
+            for (const statId in prevBonus) {
+                if (!Object.prototype.hasOwnProperty.call(prevBonus, statId)) {
+                    continue;
+                }
+                const kept = prevBonus[statId].filter(itemKey => !isKeyInClasses(itemKey, allowedClasses));
+                if (kept.length) {
+                    mergedBonus[statId] = new Set(kept);
+                }
+            }
+            for (const statId in bonusStatItems) {
+                if (!Object.prototype.hasOwnProperty.call(bonusStatItems, statId)) {
+                    continue;
+                }
+                mergedBonus[statId] ??= new Set();
+                bonusStatItems[statId].forEach(itemKey => mergedBonus[statId].add(itemKey));
+            }
+            realmState.bonusStatItems = {};
+            for (const statId in mergedBonus) {
+                realmState.bonusStatItems[statId] = Array.from(mergedBonus[statId]);
+            }
+        } else {
+            realmState.bonusStatItems = bonusStatItems;
+        }
 
         await RealmState.put(connectedRealmId, realmState);
 
@@ -406,6 +470,7 @@ async function main () {
             case 'start': {
                 region = m.data.region;
                 const saveHistory = !!m.data.saveHistory;
+                const allowedClasses = Array.isArray(m.data.allowedClasses) ? new Set(m.data.allowedClasses) : null;
 
                 let result;
                 try {
@@ -422,6 +487,7 @@ async function main () {
                         m.data.thisSnapshot,
                         m.data.data,
                         saveHistory,
+                        allowedClasses,
                     );
 
                     logMsg(`logging ${Object.keys(result.stats).length} updates in realm state summary`, m.data.connectedRealmId);
@@ -433,6 +499,7 @@ async function main () {
                         result.stats,
                         result.bonusStatItems,
                         saveHistory,
+                        allowedClasses,
                     );
 
                     logMsg(`returning to parent`, m.data.connectedRealmId);
