@@ -9,16 +9,21 @@ import {MS_HOUR, MS_MINUTE, MS_SEC} from "./constants";
 import Auctions from "./Auctions";
 import Categories from "./Categories";
 import Realms from "./Realms";
-import ScanState, {FINISHED_PHASES, ScanCoverage, ScanProgress, ScanStatus} from "./ScanState";
+import ScanState, {ClearProgress, FINISHED_PHASES, ScanCoverage, ScanProgress, ScanStatus} from "./ScanState";
 import Search from "./Search";
 import * as Types from "./Types";
 
 const REGION: Types.Region = 'us';
+const COMMODITY_REALM_ID = 0x7F00;
 const THREAD_OPTIONS = [1, 2, 3, 4, 5, 6, 8, 12];
 const DEFAULT_THREADS = 6;
 const STALE_AFTER = MS_HOUR;
-const POLL_RUNNING = 1 * MS_SEC;
-const POLL_IDLE = 30 * MS_SEC;
+const POLL_ACTIVE = 1750;
+const POLL_IDLE_OPEN = 10 * MS_SEC;
+const POLL_IDLE_AUTO = 15 * MS_SEC;
+const POLL_ERROR_RETRY = 10 * MS_SEC;
+const ELAPSED_TICK_MS = 1000;
+const ETA_EMA_ALPHA = 0.28;
 const STORAGE_KEY_CATEGORIES = 'scan-categories';
 
 type ScanCategoryDef = {
@@ -85,7 +90,9 @@ const MODES: {mode: Mode, label: () => string}[] = [
 type ModuleVars = {
     status: ScanStatus|undefined;
     wasRunning: boolean;
-    clearing: boolean;
+    wasClearing: boolean;
+    clearStarting: boolean;
+    lastHandledClearFinishedAt: number|null;
     mode: Mode;
     selected: Set<number>;
     commodities: boolean;
@@ -101,6 +108,13 @@ type ModuleVars = {
     filter: string;
     built: boolean;
     pollTimer: number|undefined;
+    elapsedTimer: number|undefined;
+    pollInFlight: boolean;
+    pollQueued: boolean;
+    etaScanStartedAt: number|null;
+    etaLastDone: number;
+    etaSmoothedMs: number|null;
+    etaAnchorAt: number;
     resultMessage: string;
     error: string;
     rows: Map<number, {row: HTMLElement, checkbox: HTMLInputElement, time: HTMLElement, search: string}>;
@@ -120,7 +134,10 @@ type ModuleVars = {
         cancel: HTMLButtonElement,
         bar: HTMLElement,
         barFill: HTMLElement,
+        spinner: HTMLElement,
+        progressRow: HTMLElement,
         progressText: HTMLElement,
+        progressMeta: HTMLElement,
         resultText: HTMLElement,
         errorText: HTMLElement,
         history: HTMLInputElement,
@@ -133,7 +150,9 @@ type ModuleVars = {
 const my: ModuleVars = {
     status: undefined,
     wasRunning: false,
-    clearing: false,
+    wasClearing: false,
+    clearStarting: false,
+    lastHandledClearFinishedAt: null,
     mode: 'all',
     selected: new Set(),
     commodities: false,
@@ -149,6 +168,13 @@ const my: ModuleVars = {
     filter: '',
     built: false,
     pollTimer: undefined,
+    elapsedTimer: undefined,
+    pollInFlight: false,
+    pollQueued: false,
+    etaScanStartedAt: null,
+    etaLastDone: 0,
+    etaSmoothedMs: null,
+    etaAnchorAt: 0,
     resultMessage: '',
     error: '',
     rows: new Map(),
@@ -156,6 +182,129 @@ const my: ModuleVars = {
 };
 
 const connectedRealms = () => Realms.getRegionConnectedRealms(REGION);
+
+function formatBytes(bytes: number): string {
+    const safe = Math.max(0, Number.isFinite(bytes) ? bytes : 0);
+    if (safe < 1024) {
+        return `${Math.round(safe)} B`;
+    }
+    if (safe < 1024 * 1024) {
+        return `${(safe / 1024).toFixed(1)} KB`;
+    }
+    if (safe < 1024 * 1024 * 1024) {
+        return `${(safe / (1024 * 1024)).toFixed(1)} MB`;
+    }
+
+    return `${(safe / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+function formatDuration(ms: number, roundApprox = false): string {
+    let totalSec = Math.max(0, Math.round(ms / MS_SEC));
+    if (roundApprox && totalSec >= 60) {
+        totalSec = Math.max(5, Math.round(totalSec / 5) * 5);
+    }
+    if (totalSec < 60) {
+        return `${totalSec}s`;
+    }
+    const hours = Math.floor(totalSec / 3600);
+    const minutes = Math.floor((totalSec % 3600) / 60);
+    const seconds = totalSec % 60;
+    if (hours > 0) {
+        return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
+    }
+
+    return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`;
+}
+
+function formatClearDuration(ms: number): string {
+    const safe = Math.max(0, ms);
+    if (safe < 10 * MS_SEC) {
+        return `${(Math.max(100, safe) / MS_SEC).toFixed(1)}s`;
+    }
+
+    return formatDuration(safe);
+}
+
+function realmLabelById(id: number|null|undefined): string {
+    if (!id) {
+        return '';
+    }
+    if (id === COMMODITY_REALM_ID) {
+        return 'Commodities (US)';
+    }
+    const cr = connectedRealms().find(item => item.id === id);
+    if (!cr) {
+        return `reino #${id}`;
+    }
+
+    return Realms.getConnectedRealmNames(cr).name;
+}
+
+function resetEta() {
+    my.etaScanStartedAt = null;
+    my.etaLastDone = 0;
+    my.etaSmoothedMs = null;
+    my.etaAnchorAt = 0;
+}
+
+function updateSmoothedEta(scan: ScanProgress|null|undefined) {
+    if (!scan || !isRunning() || scan.phase !== 'realms' || !scan.total) {
+        if (!scan || !isRunning() || scan.phase === 'starting' || scan.phase === 'deals') {
+            resetEta();
+        }
+
+        return;
+    }
+
+    if (my.etaScanStartedAt !== scan.startedAt) {
+        my.etaScanStartedAt = scan.startedAt;
+        my.etaLastDone = 0;
+        my.etaSmoothedMs = null;
+        my.etaAnchorAt = 0;
+    }
+
+    const minSamples = scan.total <= 3 ? 1 : 2;
+    if (scan.done < minSamples || scan.done >= scan.total) {
+        if (scan.done >= scan.total) {
+            my.etaSmoothedMs = null;
+        }
+
+        return;
+    }
+
+    if (scan.done === my.etaLastDone && my.etaSmoothedMs !== null) {
+        return;
+    }
+
+    const now = Date.now();
+    const remaining = Math.max(0, scan.total - scan.done);
+    const elapsedRealmsMs = Math.max(500, now - (scan.realmsStartedAt || scan.startedAt));
+    const wallPerRealm = elapsedRealmsMs / scan.done;
+    const conc = Math.max(1, scan.concurrency || my.concurrency || 1);
+    const avgPerRealm = scan.avgRealmMs ? (scan.avgRealmMs / conc) : wallPerRealm;
+    const blendedRateMs = scan.done < 5
+        ? (0.5 * wallPerRealm + 0.5 * avgPerRealm)
+        : (0.75 * wallPerRealm + 0.25 * avgPerRealm);
+    const rawEtaMs = Math.max(MS_SEC, remaining * blendedRateMs);
+
+    if (my.etaSmoothedMs === null) {
+        my.etaSmoothedMs = rawEtaMs;
+    } else {
+        const projectedPrev = Math.max(MS_SEC, my.etaSmoothedMs - Math.max(0, now - my.etaAnchorAt));
+        my.etaSmoothedMs = projectedPrev * (1 - ETA_EMA_ALPHA) + rawEtaMs * ETA_EMA_ALPHA;
+    }
+    my.etaAnchorAt = now;
+    my.etaLastDone = scan.done;
+}
+
+function getDisplayedEtaMs(scan: ScanProgress|null|undefined): number|null {
+    if (!scan || !isRunning() || scan.phase !== 'realms' || my.etaSmoothedMs === null || scan.done >= scan.total) {
+        return null;
+    }
+    const drifted = my.etaSmoothedMs - Math.max(0, Date.now() - my.etaAnchorAt);
+
+    return Math.max(MS_SEC, drifted);
+}
 
 function loadStoredCategories(available: ScanCategoryDef[]) {
     const validSlugs = new Set(available.map(c => c.slug));
@@ -262,6 +411,12 @@ const getButton = () => qs('.main .search-bar button.scan') as HTMLButtonElement
 const getPanel = () => qs('.main .scan-panel') as HTMLElement|null;
 const getStrip = () => qs('.main .scan-strip') as HTMLElement|null;
 
+function isPanelOpen(): boolean {
+    const panel = getPanel();
+
+    return !!panel && panel.style.display !== 'none';
+}
+
 const localDateTimeFormatter = new Intl.DateTimeFormat(undefined, {
     year: 'numeric',
     month: '2-digit',
@@ -308,8 +463,12 @@ function isRunning(): boolean {
     return !!my.status?.running;
 }
 
+function isClearing(): boolean {
+    return my.clearStarting || !!my.status?.clearing;
+}
+
 function isBusy(): boolean {
-    return isRunning() || my.clearing || !!my.status?.clearing;
+    return isRunning() || isClearing();
 }
 
 /**
@@ -405,7 +564,9 @@ function realmTimeInfo(id: number): {text: string; title: string} {
             case 'pending':
                 return {text: 'en cola', title: 'Pendiente de escaneo'};
             case 'running':
-                return {text: 'escaneando...', title: 'Escaneo en curso'};
+                return live.step === 'processing'
+                    ? {text: 'procesando...', title: 'Procesando subastas descargadas'}
+                    : {text: 'descargando...', title: 'Descargando subastas de Battle.net'};
             case 'done':
                 if (live.outcome === 'error') {
                     return {text: 'error', title: live.detail || 'Error durante el escaneo'};
@@ -428,6 +589,203 @@ function realmTimeInfo(id: number): {text: string; title: string} {
     };
 }
 
+function describeActiveScanStage(scan: ScanProgress): {
+    pct: number;
+    indeterminate: boolean;
+    stageLine: string;
+    metaLine: string;
+    stripLine: string;
+} {
+    const elapsedMs = Math.max(0, Date.now() - scan.startedAt);
+    const elapsedLabel = formatDuration(elapsedMs);
+
+    if (scan.stage === 'cleaning' || (scan.phase === 'starting' && scan.cleanProgress)) {
+        const cp = scan.cleanProgress;
+        if (cp && cp.total > 0) {
+            const pct = Math.min(100, Math.round(cp.done / cp.total * 100));
+            const shown = Math.min(cp.total, cp.done + (cp.done < cp.total ? 1 : 0));
+            const realmName = realmLabelById(cp.currentId);
+            const realmPart = realmName ? ` (${realmName})` : '';
+            const stageLine = cp.stage === 'updating-state'
+                ? 'Actualizando estado global antes de escanear...'
+                : `Borrando datos antiguos: reino ${shown} de ${cp.total} (${pct}%)${realmPart}...`;
+            const metaLine = `Archivos: ${cp.filesRemoved.toLocaleString()} · Liberado: ${formatBytes(cp.bytesFreed)} · Transcurrido: ${elapsedLabel}`;
+
+            return {
+                pct: cp.stage === 'updating-state' ? 100 : pct,
+                indeterminate: cp.stage === 'updating-state',
+                stageLine,
+                metaLine,
+                stripLine: `${stageLine} `,
+            };
+        }
+
+        return {
+            pct: 100,
+            indeterminate: true,
+            stageLine: scan.message || 'Borrando datos antiguos...',
+            metaLine: `Transcurrido: ${elapsedLabel}`,
+            stripLine: 'Borrando datos antiguos... ',
+        };
+    }
+
+    if (scan.phase === 'starting' || scan.stage === 'authenticating') {
+        const stageLine = scan.stage === 'authenticating'
+            ? 'Autenticando con Battle.net...'
+            : (scan.message || 'Preparando escaneo...');
+
+        return {
+            pct: 100,
+            indeterminate: true,
+            stageLine,
+            metaLine: `Transcurrido: ${elapsedLabel}`,
+            stripLine: `${stageLine} `,
+        };
+    }
+
+    if (scan.phase === 'deals' || scan.stage === 'rebuilding') {
+        const stageLine = 'Reconstruyendo region y ofertas (deals)...';
+        const metaLine = `Reinos procesados: ${scan.done}/${scan.total} · Transcurrido: ${elapsedLabel}`;
+
+        return {
+            pct: 100,
+            indeterminate: true,
+            stageLine,
+            metaLine,
+            stripLine: `${stageLine} (${elapsedLabel}). `,
+        };
+    }
+
+    const pct = scan.total ? Math.min(100, Math.round(scan.done / scan.total * 100)) : 0;
+    const downloading: string[] = [];
+    const processing: string[] = [];
+    for (const id of scan.current || []) {
+        const state = scan.realms[id];
+        const label = realmLabelById(id);
+        if (state?.step === 'processing') {
+            processing.push(label);
+        } else {
+            downloading.push(label);
+        }
+    }
+    const activityParts: string[] = [];
+    if (downloading.length) {
+        const extra = downloading.length > 2 ? ` +${downloading.length - 2}` : '';
+        activityParts.push(`descargando ${downloading.slice(0, 2).join(', ')}${extra}`);
+    }
+    if (processing.length) {
+        const extra = processing.length > 2 ? ` +${processing.length - 2}` : '';
+        activityParts.push(`procesando ${processing.slice(0, 2).join(', ')}${extra}`);
+    }
+
+    let stageLine = `Escaneando: ${scan.done} de ${scan.total} reinos (${pct}%)`;
+    if (scan.cancelled) {
+        stageLine += ' — cancelando, terminando en curso...';
+    } else if (activityParts.length) {
+        stageLine += ` — ${activityParts.join(' · ')}`;
+    }
+
+    const etaMs = getDisplayedEtaMs(scan);
+    const metaParts = [`Transcurrido: ${elapsedLabel}`];
+    if (!scan.cancelled) {
+        if (etaMs !== null) {
+            metaParts.push(`Restante aprox.: ~${formatDuration(etaMs, true)}`);
+        } else if (scan.total > 0 && scan.done < scan.total) {
+            metaParts.push('Calculando tiempo restante...');
+        }
+    }
+    if (scan.concurrency) {
+        metaParts.push(`${scan.concurrency} hilo(s)`);
+    }
+
+    const stripEta = etaMs !== null ? ` · ~${formatDuration(etaMs, true)} restante` : '';
+    const stripLine = `Escaneando ${scan.done}/${scan.total} (${pct}%)${stripEta}. `;
+
+    return {
+        pct,
+        indeterminate: false,
+        stageLine,
+        metaLine: metaParts.join(' · '),
+        stripLine,
+    };
+}
+
+function describeActiveClear(clear: ClearProgress): {
+    pct: number;
+    indeterminate: boolean;
+    stageLine: string;
+    metaLine: string;
+    stripLine: string;
+} {
+    const elapsedMs = Math.max(0, Date.now() - clear.startedAt);
+    const elapsedLabel = formatDuration(elapsedMs);
+    const freedLabel = formatBytes(clear.bytesFreed);
+
+    if (clear.stage === 'rebuilding-deals' || clear.phase === 'rebuilding') {
+        const stageLine = 'Reconstruyendo region y ofertas (deals)...';
+        const metaLine = `Archivos eliminados: ${clear.filesRemoved.toLocaleString()} · Liberado: ${freedLabel} · Transcurrido: ${elapsedLabel}`;
+
+        return {
+            pct: 100,
+            indeterminate: true,
+            stageLine,
+            metaLine,
+            stripLine: `Borrando datos: reconstruyendo region/deals (${elapsedLabel})... `,
+        };
+    }
+
+    if (clear.stage === 'updating-state') {
+        const stageLine = 'Actualizando indice y estado global...';
+        const metaLine = `Archivos eliminados: ${clear.filesRemoved.toLocaleString()} · Liberado: ${freedLabel} · Transcurrido: ${elapsedLabel}`;
+
+        return {
+            pct: 100,
+            indeterminate: true,
+            stageLine,
+            metaLine,
+            stripLine: `Borrando datos: actualizando estado global (${elapsedLabel})... `,
+        };
+    }
+
+    if (clear.total > 0) {
+        const pct = Math.min(100, Math.round(clear.done / clear.total * 100));
+        const shown = Math.min(clear.total, clear.done + (clear.done < clear.total ? 1 : 0));
+        const realmName = realmLabelById(clear.currentId);
+        const realmPart = realmName ? ` (${realmName})` : '';
+        const stageLine = `Borrando datos: reino ${shown} de ${clear.total} (${pct}%)${realmPart}...`;
+        const metaLine = `Archivos eliminados: ${clear.filesRemoved.toLocaleString()} · Liberado: ${freedLabel} · Transcurrido: ${elapsedLabel}`;
+
+        return {
+            pct,
+            indeterminate: false,
+            stageLine,
+            metaLine,
+            stripLine: `Borrando datos: reino ${shown} de ${clear.total} (${pct}%) · ${freedLabel} liberados. `,
+        };
+    }
+
+    return {
+        pct: 100,
+        indeterminate: true,
+        stageLine: clear.message || 'Borrando datos guardados...',
+        metaLine: `Transcurrido: ${elapsedLabel}`,
+        stripLine: `Borrando datos guardados (${elapsedLabel})... `,
+    };
+}
+
+function formatClearFinishedMessage(clear: ClearProgress): string {
+    const durationMs = Math.max(0, (clear.finishedAt ?? Date.now()) - clear.startedAt);
+    const durLabel = formatClearDuration(durationMs);
+    if (clear.removedIds.length === 0) {
+        return `No habia archivos guardados que borrar (estado actualizado en ${durLabel}).`;
+    }
+    const count = clear.removedIds.length;
+    const noun = count === 1 ? 'reino' : 'reinos';
+    const freed = formatBytes(clear.bytesFreed);
+
+    return `Datos borrados: ${count} ${noun}, ${freed} liberados, en ${durLabel}.`;
+}
+
 function renderStrip() {
     const strip = getStrip();
     const cov = coverage();
@@ -438,10 +796,19 @@ function renderStrip() {
     ee(strip);
 
     const scan = my.status?.scan;
-    if (isRunning() && scan) {
+    const clear = my.status?.clear;
+    if (isClearing()) {
         strip.dataset.running = '1';
-        const pct = scan.total ? Math.round(scan.done / scan.total * 100) : 0;
-        strip.appendChild(ct(`Escaneando... ${scan.done} de ${scan.total} (${pct}%). `));
+        strip.appendChild(ce('span', {className: 'scan-spinner scan-spinner-inline'}));
+        if (clear) {
+            strip.appendChild(ct(' ' + describeActiveClear(clear).stripLine));
+        } else {
+            strip.appendChild(ct(' Borrando datos guardados... '));
+        }
+    } else if (isRunning() && scan) {
+        strip.dataset.running = '1';
+        strip.appendChild(ce('span', {className: 'scan-spinner scan-spinner-inline'}));
+        strip.appendChild(ct(' ' + describeActiveScanStage(scan).stripLine));
     } else {
         delete strip.dataset.running;
     }
@@ -455,8 +822,12 @@ function renderButton() {
         return;
     }
     const scan = my.status?.scan;
-    if (isRunning() && scan) {
-        button.textContent = `Scan ${scan.done}/${scan.total}`;
+    const clear = my.status?.clear;
+    if (isClearing()) {
+        button.textContent = clear && clear.total > 0 ? `Borrando ${clear.done}/${clear.total}` : 'Borrando...';
+        button.dataset.running = '1';
+    } else if (isRunning() && scan) {
+        button.textContent = scan.total > 0 ? `Scan ${scan.done}/${scan.total}` : 'Scan...';
         button.dataset.running = '1';
     } else {
         button.textContent = 'Scan';
@@ -470,8 +841,10 @@ function renderPanel() {
         return;
     }
     const running = isRunning();
+    const clearing = isClearing();
     const busy = isBusy();
     const scan = my.status?.scan ?? undefined;
+    const clear = my.status?.clear ?? undefined;
     const cov = coverage();
 
     const lastAt = lastGlobalScanAt(cov);
@@ -581,7 +954,7 @@ function renderPanel() {
     const clearTarget = getClearTarget();
     const hasAnythingToClear = clearTarget.savedRealms > 0 || clearTarget.hasCommodities;
     refs.clear.disabled = busy || !hasAnythingToClear;
-    refs.clear.textContent = my.clearing ? 'Borrando...' : 'Borrar datos guardados';
+    refs.clear.textContent = clearing ? 'Borrando...' : 'Borrar datos guardados';
     refs.clear.title = my.mode === 'all'
         ? 'Elimina todos los datos guardados en backend/data y reinicia el estado global.'
         : 'Elimina los datos guardados de los reinos seleccionados (y commodities si esta marcado) y reconstruye el estado global.';
@@ -590,23 +963,53 @@ function renderPanel() {
     refs.cancel.disabled = !!scan?.cancelled;
     refs.cancel.textContent = scan?.cancelled ? 'Cancelando...' : 'Cancelar';
 
-    const showProgress = !!scan && (running || FINISHED_PHASES.includes(scan.phase));
+    const showActiveClear = clearing;
+    const showActiveScan = !clearing && running && !!scan;
+    const showFinishedScan = !busy && !!scan && FINISHED_PHASES.includes(scan.phase);
+    const showProgress = showActiveClear || showActiveScan || showFinishedScan;
+
     refs.bar.style.display = showProgress ? '' : 'none';
-    refs.progressText.style.display = showProgress ? '' : 'none';
-    if (scan && showProgress) {
-        const pct = scan.total ? Math.round(scan.done / scan.total * 100) : (running ? 0 : 100);
-        refs.barFill.style.width = `${pct}%`;
-        if (running) {
-            refs.progressText.textContent = scan.phase === 'deals' ?
-                'Calculando arbitraje y ofertas...' :
-                (scan.phase === 'starting' && scan.message ? scan.message :
-                `${scan.done} de ${scan.total} reinos (${pct}%)` +
-                (scan.cancelled ? ' - cancelando, terminando los que estan en curso...' : ''));
+    refs.progressRow.style.display = showProgress ? '' : 'none';
+    refs.spinner.style.display = (showActiveClear || showActiveScan) ? '' : 'none';
+    refs.barFill.classList.remove('indeterminate');
+    refs.barFill.classList.remove('clearing');
+
+    if (showActiveClear) {
+        refs.barFill.classList.add('clearing');
+        if (clear) {
+            const view = describeActiveClear(clear);
+            refs.barFill.style.width = `${view.pct}%`;
+            if (view.indeterminate) {
+                refs.barFill.classList.add('indeterminate');
+            }
+            refs.progressText.textContent = view.stageLine;
+            refs.progressMeta.textContent = view.metaLine;
+            refs.progressMeta.style.display = view.metaLine ? '' : 'none';
         } else {
-            refs.progressText.textContent = finalMessage(scan);
+            refs.barFill.style.width = '100%';
+            refs.barFill.classList.add('indeterminate');
+            refs.progressText.textContent = 'Iniciando borrado de datos guardados...';
+            refs.progressMeta.textContent = '';
+            refs.progressMeta.style.display = 'none';
         }
+    } else if (showActiveScan && scan) {
+        const view = describeActiveScanStage(scan);
+        refs.barFill.style.width = `${view.pct}%`;
+        if (view.indeterminate) {
+            refs.barFill.classList.add('indeterminate');
+        }
+        refs.progressText.textContent = view.stageLine;
+        refs.progressMeta.textContent = view.metaLine;
+        refs.progressMeta.style.display = view.metaLine ? '' : 'none';
+    } else if (showFinishedScan && scan) {
+        const pct = scan.total ? Math.round(scan.done / scan.total * 100) : 100;
+        refs.barFill.style.width = `${pct}%`;
+        refs.progressText.textContent = finalMessage(scan);
+        refs.progressMeta.textContent = '';
+        refs.progressMeta.style.display = 'none';
     }
 
+    refs.resultText.style.display = my.resultMessage ? '' : 'none';
     refs.resultText.textContent = my.resultMessage || '';
     refs.errorText.textContent = my.error || '';
 }
@@ -615,12 +1018,12 @@ function finalMessage(scan: ScanProgress): string {
     const results = Object.values(scan.realms).filter(r => r.state === 'done');
     const errors = results.filter(r => r.outcome === 'error').length;
     const unchanged = results.filter(r => r.outcome === 'unchanged').length;
-    const duration = scan.finishedAt ? Math.round((scan.finishedAt - scan.startedAt) / MS_SEC) : 0;
+    const durationMs = scan.finishedAt ? Math.max(0, scan.finishedAt - scan.startedAt) : 0;
     const catLabel = formatCategoryList(scan.categories);
     const catTag = catLabel ? ` [${catLabel}]` : '';
     const base = `${results.length - errors} reino(s) escaneado(s)` +
         (unchanged ? ` (${unchanged} sin cambios: ya estaban al dia)` : '') +
-        (errors ? `, ${errors} con error` : '') + ` en ${duration} s${catTag}.`;
+        (errors ? `, ${errors} con error` : '') + ` en ${formatDuration(durationMs)}${catTag}.`;
 
     switch (scan.phase) {
         case 'cancelled':
@@ -636,6 +1039,46 @@ function renderAll() {
     renderButton();
     renderStrip();
     renderPanel();
+}
+
+function syncElapsedTimer() {
+    if (isBusy() && !document.hidden) {
+        if (my.elapsedTimer === undefined) {
+            my.elapsedTimer = window.setInterval(() => {
+                if (!isBusy() || document.hidden) {
+                    window.clearInterval(my.elapsedTimer);
+                    my.elapsedTimer = undefined;
+                    return;
+                }
+                renderAll();
+            }, ELAPSED_TICK_MS);
+        }
+    } else if (my.elapsedTimer !== undefined) {
+        window.clearInterval(my.elapsedTimer);
+        my.elapsedTimer = undefined;
+    }
+}
+
+function scheduleNextPoll(delayOverride?: number) {
+    window.clearTimeout(my.pollTimer);
+    my.pollTimer = undefined;
+
+    if (document.hidden) {
+        return;
+    }
+
+    if (delayOverride !== undefined) {
+        my.pollTimer = window.setTimeout(poll, delayOverride);
+        return;
+    }
+
+    if (isBusy()) {
+        my.pollTimer = window.setTimeout(poll, POLL_ACTIVE);
+    } else if (isPanelOpen()) {
+        my.pollTimer = window.setTimeout(poll, POLL_IDLE_OPEN);
+    } else if ((my.status?.auto?.minutes ?? 0) > 0) {
+        my.pollTimer = window.setTimeout(poll, POLL_IDLE_AUTO);
+    }
 }
 
 function buildPanel() {
@@ -823,6 +1266,7 @@ function buildPanel() {
     start.addEventListener('click', async () => {
         my.error = '';
         my.resultMessage = '';
+        resetEta();
         const ids = targetIds();
         const catPayload = getCategoryPayload();
         if (my.clean) {
@@ -869,22 +1313,27 @@ function buildPanel() {
         }
         my.error = '';
         my.resultMessage = '';
-        my.clearing = true;
-        renderPanel();
+        my.clearStarting = true;
+        renderAll();
+        syncElapsedTimer();
         try {
             const res = await ScanState.clear(target.realms, target.commodities);
-            my.resultMessage = res.removedIds.length
-                ? `Datos borrados: ${res.removedIds.length} carpeta(s) eliminada(s). Estado global actualizado.`
-                : 'No habia archivos guardados que borrar.';
-            Auctions.invalidateCaches();
-            document.dispatchEvent(new CustomEvent('undermine:scan-finished'));
-            Search.refresh().catch(e => console.error('Could not refresh search after clear', e));
+            if (my.status) {
+                my.status.clearing = res.clearing;
+                my.status.clear = res.clear;
+            }
+            my.wasClearing = true;
+            my.clearStarting = false;
+            renderAll();
+            syncElapsedTimer();
+            scheduleNextPoll(400);
         } catch (e) {
+            my.clearStarting = false;
             my.error = e instanceof Error ? e.message : String(e);
-        } finally {
-            my.clearing = false;
+            renderAll();
+            syncElapsedTimer();
+            await poll();
         }
-        await poll();
     });
 
     const cancel = ce('button', {className: 'scan-cancel'}, ct('Cancelar'));
@@ -928,7 +1377,17 @@ function buildPanel() {
     bar.style.display = 'none';
     const barRow = ce('div', {className: 'scan-bar-row'}, threadsLabel);
     barRow.appendChild(bar);
+
+    const spinner = ce('span', {className: 'scan-spinner'});
+    spinner.style.display = 'none';
     const progressText = ce('div', {className: 'scan-progress-text'});
+    const progressMeta = ce('div', {className: 'scan-progress-meta'});
+    const progressLines = ce('div', {className: 'scan-progress-lines'}, progressText);
+    progressLines.appendChild(progressMeta);
+    const progressRow = ce('div', {className: 'scan-progress-row'}, spinner);
+    progressRow.appendChild(progressLines);
+    progressRow.style.display = 'none';
+
     const resultText = ce('div', {className: 'scan-result'});
     const errorText = ce('div', {className: 'scan-error'});
 
@@ -947,7 +1406,7 @@ function buildPanel() {
     panel.appendChild(summary);
     panel.appendChild(actions);
     panel.appendChild(barRow);
-    panel.appendChild(progressText);
+    panel.appendChild(progressRow);
     panel.appendChild(resultText);
     panel.appendChild(errorText);
     panel.appendChild(note);
@@ -955,7 +1414,8 @@ function buildPanel() {
     my.refs = {
         lastRun, modeLabels, manualBox, realmList, categoryList, categoriesHint, lastCategoriesText,
         clean, cleanWarning, summary, start, clear, cancel, bar, barFill,
-        progressText, resultText, errorText, history, commodities, filter, threads,
+        spinner, progressRow, progressText, progressMeta, resultText, errorText,
+        history, commodities, filter, threads,
     };
     syncCategoryList();
 }
@@ -973,10 +1433,12 @@ function togglePanel(open?: boolean) {
         poll();
     } else {
         panel.style.display = 'none';
+        scheduleNextPoll();
     }
 }
 
 function onFinished(scan: ScanProgress) {
+    resetEta();
     const useful = scan.clean || Object.values(scan.realms).some(r => r.state === 'done' && r.outcome !== 'error');
     if (!useful) {
         return;
@@ -986,38 +1448,88 @@ function onFinished(scan: ScanProgress) {
     Search.refresh().catch(e => console.error('Could not refresh search after scan', e));
 }
 
+function onClearFinished(clear: ClearProgress) {
+    if (clear.finishedAt && my.lastHandledClearFinishedAt === clear.finishedAt) {
+        return;
+    }
+    my.lastHandledClearFinishedAt = clear.finishedAt ?? Date.now();
+
+    if (clear.phase === 'error') {
+        my.error = clear.error || 'Error al borrar los datos guardados.';
+        my.resultMessage = '';
+    } else {
+        my.error = '';
+        my.resultMessage = formatClearFinishedMessage(clear);
+    }
+    Auctions.invalidateCaches();
+    document.dispatchEvent(new CustomEvent('undermine:scan-finished'));
+    Search.refresh().catch(e => console.error('Could not refresh search after clear', e));
+}
+
 async function poll() {
+    if (my.pollInFlight) {
+        my.pollQueued = true;
+        return;
+    }
     window.clearTimeout(my.pollTimer);
+    my.pollTimer = undefined;
+    my.pollInFlight = true;
+
     try {
         const status = await ScanState.getStatus();
         const wasRunning = my.wasRunning;
+        const wasClearing = my.wasClearing;
         my.status = status;
         my.wasRunning = status.running;
+        my.wasClearing = !!status.clearing;
+        if (my.clearStarting && !status.clearing) {
+            my.clearStarting = false;
+        }
         if (!my.concurrencyCustom && status.defaults?.concurrency && THREAD_OPTIONS.includes(status.defaults.concurrency)) {
             my.concurrency = status.defaults.concurrency;
         }
+        updateSmoothedEta(status.scan);
+
         if (status.scan && wasRunning && !status.running) {
             onFinished(status.scan);
+        }
+        if (status.clear && wasClearing && !status.clearing) {
+            onClearFinished(status.clear);
         }
     } catch (e) {
         my.status = undefined;
         my.wasRunning = false;
+        my.wasClearing = false;
+        my.clearStarting = false;
+        resetEta();
         const strip = getStrip();
         if (strip) {
             strip.style.display = 'none';
         }
         my.error = 'No se pudo contactar con el servidor local de escaneo.';
         renderPanel();
-
-        my.pollTimer = window.setTimeout(poll, POLL_IDLE);
+        syncElapsedTimer();
+        my.pollInFlight = false;
+        scheduleNextPoll(POLL_ERROR_RETRY);
 
         return;
     }
+
     if (my.error === 'No se pudo contactar con el servidor local de escaneo.') {
         my.error = '';
     }
     renderAll();
-    my.pollTimer = window.setTimeout(poll, isRunning() ? POLL_RUNNING : POLL_IDLE);
+    syncElapsedTimer();
+
+    my.pollInFlight = false;
+    if (my.pollQueued) {
+        my.pollQueued = false;
+        if (!document.hidden) {
+            poll();
+            return;
+        }
+    }
+    scheduleNextPoll();
 }
 
 /**
@@ -1039,6 +1551,20 @@ export function init() {
     document.addEventListener('keydown', event => {
         if (event.key === 'Escape') {
             togglePanel(false);
+        }
+    });
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+            window.clearTimeout(my.pollTimer);
+            my.pollTimer = undefined;
+            syncElapsedTimer();
+        } else {
+            syncElapsedTimer();
+            if (isBusy() || isPanelOpen()) {
+                poll();
+            } else {
+                scheduleNextPoll();
+            }
         }
     });
     qs('.main .search-bar select')?.addEventListener('change', () => renderPanel());

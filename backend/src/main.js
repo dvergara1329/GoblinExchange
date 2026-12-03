@@ -630,18 +630,23 @@ async function runScan(args) {
 
     const status = {
         phase: 'starting',
+        stage: cleanBeforeScan ? 'cleaning' : 'authenticating',
         total: 0,
         done: 0,
         current: [],
         startedAt: Date.now(),
+        realmsStartedAt: null,
+        avgRealmMs: null,
+        cleanProgress: null,
         finishedAt: null,
         cancelled: false,
         error: null,
-        message: '',
+        message: cleanBeforeScan ? 'Borrando datos antiguos...' : 'Preparando escaneo...',
         commodities: includeCommodities,
         history: includeHistory,
         clean: cleanBeforeScan,
         categories: requestedCategories,
+        concurrency,
         realms: {},
     };
     const report = () => {
@@ -733,16 +738,45 @@ async function runScan(args) {
         }
 
         if (cleanBeforeScan) {
+            status.stage = 'cleaning';
             status.message = 'Borrando datos antiguos de los reinos seleccionados...';
             report();
-            const cleaned = await CleanData.cleanRealmData(ids, {region: 'us'});
-            logMsg(`Clean before scan: removed ${cleaned.removedIds.length} realm data folder(s) inside backend/data.`);
+            const cleaned = await CleanData.cleanRealmData(ids, {
+                region: 'us',
+                onProgress: info => {
+                    status.cleanProgress = {
+                        stage: info.stage,
+                        done: info.done,
+                        total: info.total,
+                        currentId: info.currentId ?? null,
+                        filesRemoved: info.filesRemoved,
+                        bytesFreed: info.bytesFreed,
+                    };
+                    if (info.stage === 'updating-state') {
+                        status.message = 'Actualizando estado global antes de escanear...';
+                    } else if (info.total > 0) {
+                        const shown = Math.min(info.total, info.done + (info.done < info.total ? 1 : 0));
+                        status.message = `Borrando datos antiguos: reino ${shown} de ${info.total}...`;
+                    }
+                    report();
+                },
+            });
+            logMsg(`Clean before scan: removed ${cleaned.removedIds.length} realm data folder(s) (${cleaned.filesRemoved} files) inside backend/data.`);
+            status.cleanProgress = null;
             status.message = '';
         }
 
+        status.stage = 'authenticating';
+        status.message = 'Autenticando con Battle.net...';
+        report();
+        await api.authenticate();
+
         status.total = ids.length;
         status.phase = 'realms';
+        status.stage = 'scanning';
+        status.message = '';
         status.concurrency = concurrency;
+        status.realmsStartedAt = Date.now();
         ids.forEach(id => status.realms[id] = {state: 'pending'});
         report();
         logMsg(
@@ -758,14 +792,18 @@ async function runScan(args) {
                 logMsg(`Battle.net respondio HTTP ${statusCode}. Concurrencia ${concurrency} -> ${next}.`);
                 concurrency = next;
                 status.concurrency = concurrency;
+                report();
             }
         });
 
         const history = await readScanHistory();
         let historyWrite = Promise.resolve();
+        let durationSumMs = 0;
+        let durationCount = 0;
 
         const scanRealm = async (realmId) => {
-            status.realms[realmId] = {state: 'running'};
+            const realmStartedAt = Date.now();
+            status.realms[realmId] = {state: 'running', step: 'downloading', startedAt: realmStartedAt};
             status.current.push(realmId);
             report();
 
@@ -779,6 +817,12 @@ async function runScan(args) {
                 allowedClasses: selectedCategories?.classSet ?? null,
                 allowedClassIds: selectedCategories?.classIds ?? null,
                 allowNotModified,
+                onStep: step => {
+                    if (status.realms[realmId] && status.realms[realmId].state === 'running') {
+                        status.realms[realmId].step = step;
+                        report();
+                    }
+                },
             })
                 .catch(error => {
                     logMsg("Error while processing realm", realmId);
@@ -788,7 +832,11 @@ async function runScan(args) {
                 });
 
             const at = Date.now();
-            status.realms[realmId] = {state: 'done', outcome: result.outcome, at, detail: result.detail || undefined};
+            const durationMs = Math.max(50, at - realmStartedAt);
+            durationSumMs += durationMs;
+            durationCount++;
+            status.avgRealmMs = Math.round(durationSumMs / durationCount);
+            status.realms[realmId] = {state: 'done', outcome: result.outcome, at, durationMs, detail: result.detail || undefined};
             status.current = status.current.filter(id => id !== realmId);
             status.done++;
             if (result.outcome !== 'error') {
@@ -828,7 +876,8 @@ async function runScan(args) {
 
         if (okCount > 0 || cleanBeforeScan) {
             status.phase = 'deals';
-            status.message = 'Calculando arbitraje y ofertas...';
+            status.stage = 'rebuilding';
+            status.message = 'Reconstruyendo region y ofertas...';
             report();
             await updateDeals('us');
             history.dealsAt = Date.now();
@@ -840,6 +889,7 @@ async function runScan(args) {
         }
 
         status.phase = cancelRequested ? 'cancelled' : (okCount === 0 ? 'error' : 'done');
+        status.stage = status.phase;
         if (okCount === 0 && !cancelRequested) {
             status.message = `Ningun reino se pudo escanear (${status.error ?? 'error desconocido'}). Revisa tus credenciales y tu conexion.`;
         } else if (errors.length) {
@@ -850,6 +900,7 @@ async function runScan(args) {
         logMsg(`Scan finished: ${status.phase}, ${okCount} ok, ${errors.length} failed.`);
     } catch (error) {
         status.phase = 'error';
+        status.stage = 'error';
         status.error = error?.message ?? String(error);
         status.message = `Error durante el escaneo: ${status.error}`;
         console.error(error);
@@ -872,6 +923,7 @@ async function processConnectedRealm(connectedRealmId, options = {}) {
     const allowedClasses = options.allowedClasses ?? null;
     const allowedClassIds = options.allowedClassIds ?? null;
     const allowNotModified = options.allowNotModified !== false;
+    const onStep = typeof options.onStep === 'function' ? options.onStep : () => {};
 
     let outcome = {outcome: 'error', snapshot: null, detail: null};
     const region = realmList[connectedRealmId] || CommodityRealm.getRegionForRealm(connectedRealmId);
@@ -893,6 +945,7 @@ async function processConnectedRealm(connectedRealmId, options = {}) {
 
     const checkStart = Date.now();
     shortRealmState.lastCheck = checkStart;
+    onStep('downloading');
     let response;
     try {
         response = await api.fetch(region, CommodityRealm.getApiPath(connectedRealmId, region), {}, headers);
@@ -906,6 +959,7 @@ async function processConnectedRealm(connectedRealmId, options = {}) {
     if (response.status === 200) {
         downloadTime = Date.now() - checkStart;
         logMsg("Downloaded auctions in " + (downloadTime / Constants.MS_SEC) + " seconds", connectedRealmId);
+        onStep('processing');
 
         const thisSnapshot = (new Date(response.headers['last-modified'])).valueOf();
         const product = api.getProduct(region);

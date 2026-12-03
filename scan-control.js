@@ -27,6 +27,7 @@ const autoMinutes = Math.max(0, parseInt(process.env.AUTO_SCAN_MINUTES || '0', 1
 let child = null;
 let clearing = false;
 let current = null;
+let clearOp = null;
 let nextAutoAt = null;
 let realmIdsCache = {mtime: 0, ids: []};
 
@@ -154,6 +155,7 @@ async function getStatus() {
         running: isRunning(),
         clearing,
         scan: current,
+        clear: clearOp,
         coverage: await buildCoverage(),
         auto: {minutes: autoMinutes, nextAt: nextAutoAt},
         defaults: {concurrency: DEFAULT_CONCURRENCY, cpus: CPU_COUNT},
@@ -216,16 +218,21 @@ async function start({realms, commodities, concurrency, history, categories, cle
         args.push('--categories', parsedCategories.slugs.join(','));
     }
 
+    clearOp = null;
     current = {
         phase: 'starting',
+        stage: clean ? 'cleaning' : 'authenticating',
         total: 0,
         done: 0,
         current: [],
         startedAt: Date.now(),
+        realmsStartedAt: null,
+        avgRealmMs: null,
+        cleanProgress: null,
         finishedAt: null,
         cancelled: false,
         error: null,
-        message: clean ? 'Borrando datos antiguos...' : '',
+        message: clean ? 'Borrando datos antiguos...' : 'Preparando escaneo...',
         commodities: !!commodities,
         history: !!history,
         clean: !!clean,
@@ -312,13 +319,14 @@ function rebuildDeals() {
     });
 }
 
-async function clear({realms, commodities}) {
+async function clear({realms, commodities, onFinished} = {}) {
     if (child || clearing) {
         throw new ApiError(409, 'No se pueden borrar datos mientras hay un escaneo o limpieza en curso.');
     }
 
     const known = await getConnectedRealmIds();
     const existing = await CleanData.listExistingRealmDirs();
+    const existingSet = new Set(existing);
     const validUniverse = new Set([...known, ...existing, COMMODITY_REALM_ID]);
 
     let idsToClean;
@@ -345,32 +353,112 @@ async function clear({realms, commodities}) {
         throw new ApiError(400, 'Parametro "realms" invalido.');
     }
 
-    clearing = true;
-    try {
-        const cleaned = await CleanData.cleanRealmData(idsToClean, {region: 'us'});
-        if (
-            cleaned.remainingRealmIds.length > 0 &&
-            fs.existsSync(REALMS_FILE) &&
-            fs.existsSync(ITEMS_ALL_FILE)
-        ) {
-            await rebuildDeals();
-        }
-        if (!child) {
-            current = null;
-        }
-        console.log(
-            `[scan] Datos guardados borrados: ${cleaned.removedIds.length} reino(s) eliminado(s), ` +
-            `${cleaned.remainingRealmIds.length} restante(s).`
-        );
+    const initialTotal = idsToClean.filter(id => existingSet.has(id)).length;
+    const op = {
+        phase: 'deleting',
+        stage: 'deleting',
+        total: initialTotal,
+        done: 0,
+        currentId: null,
+        removedIds: [],
+        remainingRealms: 0,
+        filesRemoved: 0,
+        bytesFreed: 0,
+        startedAt: Date.now(),
+        finishedAt: null,
+        error: null,
+        message: initialTotal > 0 ? `Borrando datos: 0 de ${initialTotal}...` : 'Limpiando estado guardado...',
+    };
 
-        return {
-            cleared: true,
-            removedIds: cleaned.removedIds,
-            remainingRealms: cleaned.remainingRealmIds.length,
-        };
-    } finally {
-        clearing = false;
-    }
+    clearing = true;
+    clearOp = op;
+
+    const runAsyncClear = async () => {
+        try {
+            const cleaned = await CleanData.cleanRealmData(idsToClean, {
+                region: 'us',
+                onProgress: info => {
+                    op.stage = info.stage;
+                    op.done = info.done;
+                    op.total = info.total;
+                    op.currentId = info.currentId ?? null;
+                    op.filesRemoved = info.filesRemoved;
+                    op.bytesFreed = info.bytesFreed;
+                    if (info.stage === 'updating-state') {
+                        op.message = 'Actualizando indice y estado global...';
+                    } else if (info.total > 0) {
+                        const shown = Math.min(info.total, info.done + (info.done < info.total ? 1 : 0));
+                        op.message = `Borrando datos: reino ${shown} de ${info.total}...`;
+                    } else {
+                        op.message = 'Limpiando estado guardado...';
+                    }
+                },
+            });
+
+            if (
+                cleaned.remainingRealmIds.length > 0 &&
+                fs.existsSync(REALMS_FILE) &&
+                fs.existsSync(ITEMS_ALL_FILE)
+            ) {
+                op.phase = 'rebuilding';
+                op.stage = 'rebuilding-deals';
+                op.currentId = null;
+                op.message = 'Reconstruyendo region y ofertas...';
+                await rebuildDeals();
+            }
+
+            if (!child) {
+                current = null;
+            }
+
+            op.phase = 'done';
+            op.stage = 'done';
+            op.done = op.total;
+            op.currentId = null;
+            op.removedIds = cleaned.removedIds;
+            op.remainingRealms = cleaned.remainingRealmIds.length;
+            op.filesRemoved = cleaned.filesRemoved;
+            op.bytesFreed = cleaned.bytesFreed;
+            op.finishedAt = Date.now();
+            op.message = '';
+
+            const elapsedSec = ((op.finishedAt - op.startedAt) / 1000).toFixed(1);
+            const mbFreed = (cleaned.bytesFreed / (1024 * 1024)).toFixed(1);
+            console.log(
+                `[scan] Datos guardados borrados: ${cleaned.removedIds.length} reino(s) eliminado(s), ` +
+                `${cleaned.filesRemoved} archivo(s), ${mbFreed} MB liberados en ${elapsedSec}s, ` +
+                `${cleaned.remainingRealmIds.length} restante(s).`
+            );
+        } catch (err) {
+            op.phase = 'error';
+            op.stage = 'error';
+            op.currentId = null;
+            op.error = err?.message ?? String(err);
+            op.message = op.error;
+            op.finishedAt = Date.now();
+            console.error('[scan] Error borrando datos guardados:', err);
+        } finally {
+            clearing = false;
+            if (typeof onFinished === 'function') {
+                try {
+                    onFinished();
+                } catch (e) {
+                    // Ignore cache invalidation errors.
+                }
+            }
+        }
+    };
+
+    // Start asynchronously on next tick so POST /api/scan/clear responds immediately.
+    setImmediate(() => {
+        runAsyncClear();
+    });
+
+    return {
+        started: true,
+        clearing: true,
+        clear: {...op},
+    };
 }
 
 function cancel() {

@@ -626,11 +626,50 @@ body {
         .scan-bar-fill {
           background-color: $buttonRedBright;
           height: 100%;
-          transition: width 0.4s;
+          transition: width 0.35s ease;
           width: 0;
+
+          &.clearing {
+            background-color: #b45a2a;
+          }
+
+          &.indeterminate {
+            background-image: repeating-linear-gradient(
+              -45deg,
+              rgba(255, 255, 255, 0.22) 0,
+              rgba(255, 255, 255, 0.22) 10px,
+              transparent 10px,
+              transparent 20px
+            );
+            background-size: 28px 28px;
+            animation: scan-bar-stripes 0.9s linear infinite;
+          }
         }
       }
-      .scan-progress-text, .scan-result {margin-top: $marginStep * 0.5}
+      .scan-progress-row {
+        align-items: flex-start;
+        display: flex;
+        gap: $marginStep * 0.75;
+        margin-top: $marginStep * 0.6;
+      }
+      .scan-progress-lines {
+        flex: 1 1 auto;
+        min-width: 0;
+      }
+      .scan-progress-text {
+        color: $text10;
+        margin-top: 0;
+      }
+      .scan-progress-meta {
+        color: $text30;
+        font-size: 90%;
+        margin-top: 2px;
+      }
+      .scan-result {
+        color: #9be29b;
+        margin-top: $marginStep * 0.5;
+      }
+      .scan-result:empty {display: none}
       .scan-error {color: #f88; margin-top: $marginStep * 0.5}
       .scan-error:empty {display: none}
       .scan-note {color: $text30; font-size: 90%; margin-top: $marginStep}
@@ -667,7 +706,37 @@ body {
     padding: 3px $marginStep;
 
     b {color: $buttonText}
-    &[data-running] {border-color: $buttonRedBright}
+    &[data-running] {border-color: $buttonRedBright; color: $text10}
+  }
+
+  .scan-spinner {
+    border: 2px solid rgba(255, 255, 255, 0.18);
+    border-top-color: $buttonText;
+    border-radius: 50%;
+    box-sizing: border-box;
+    display: inline-block;
+    flex: 0 0 auto;
+    height: 14px;
+    margin-top: 2px;
+    width: 14px;
+    animation: scan-spin 0.8s linear infinite;
+
+    &.scan-spinner-inline {
+      height: 10px;
+      margin-top: 0;
+      vertical-align: -1px;
+      width: 10px;
+    }
+  }
+
+  @keyframes scan-spin {
+    from {transform: rotate(0deg)}
+    to {transform: rotate(360deg)}
+  }
+
+  @keyframes scan-bar-stripes {
+    from {background-position: 0 0}
+    to {background-position: 28px 0}
   }
 
   .main-result {

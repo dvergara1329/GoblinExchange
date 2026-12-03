@@ -124,6 +124,15 @@ module.exports = function () {
     };
 
     /**
+     * Ensures an OAuth client-credentials token is acquired before starting batch requests.
+     *
+     * @return {Promise<string>}
+     */
+    this.authenticate = async function () {
+        return getClientCredentials();
+    };
+
+    /**
      * Make an API call to the given path. Returns the axios response.
      * 429 and 5xx are retried with backoff. Other errors are returned to the caller.
      *

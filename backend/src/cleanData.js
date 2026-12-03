@@ -11,6 +11,10 @@ const ShatariWriter = require('./shatariWriter');
 const DATA_ROOT = path.resolve(Constants.DATA_DIR);
 const SCAN_HISTORY_PATH = path.resolve(__dirname, '..', 'scan-history.json');
 const REALM_DIR_RE = /^\d+$/;
+const UNLINK_BATCH_SIZE = 64;
+const PROGRESS_THROTTLE_MS = 120;
+
+const yieldEventLoop = () => new Promise(resolve => setImmediate(resolve));
 
 /**
  * Validates and resolves a connected realm (or commodity) data directory strictly inside backend/data.
@@ -70,24 +74,119 @@ async function readScanHistory() {
 }
 
 /**
+ * Asynchronously deletes a realm directory in small batches, yielding to the event loop between
+ * batches so HTTP status requests stay responsive even with tens of thousands of .bin files.
+ *
+ * @param {string} rootDir
+ * @param {(delta: {files: number, bytes: number}) => void} [onBatch]
+ * @returns {Promise<{filesRemoved: number, bytesFreed: number}>}
+ */
+async function removeDirBatched(rootDir, onBatch) {
+    const dirsToRemove = [];
+    const stack = [rootDir];
+    let filesRemoved = 0;
+    let bytesFreed = 0;
+
+    while (stack.length > 0) {
+        const currentDir = stack.pop();
+        dirsToRemove.push(currentDir);
+
+        let entries;
+        try {
+            entries = await fsp.readdir(currentDir, {withFileTypes: true});
+        } catch (err) {
+            if (err.code === 'ENOENT') {
+                continue;
+            }
+            throw err;
+        }
+
+        const filePaths = [];
+        for (const entry of entries) {
+            const fullPath = path.join(currentDir, entry.name);
+            if (entry.isSymbolicLink()) {
+                throw new Error(`Se rechazo borrar enlace simbolico dentro de backend/data: ${fullPath}`);
+            }
+            if (entry.isDirectory()) {
+                stack.push(fullPath);
+            } else {
+                filePaths.push(fullPath);
+            }
+        }
+
+        for (let i = 0; i < filePaths.length; i += UNLINK_BATCH_SIZE) {
+            const batch = filePaths.slice(i, i + UNLINK_BATCH_SIZE);
+            let batchFiles = 0;
+            let batchBytes = 0;
+
+            await Promise.all(batch.map(async filePath => {
+                try {
+                    const stat = await fsp.lstat(filePath);
+                    if (stat.isSymbolicLink()) {
+                        throw new Error(`Se rechazo borrar enlace simbolico dentro de backend/data: ${filePath}`);
+                    }
+                    const size = Number.isFinite(stat.size) ? stat.size : 0;
+                    await fsp.unlink(filePath);
+                    batchFiles++;
+                    batchBytes += size;
+                } catch (err) {
+                    if (err.code !== 'ENOENT') {
+                        throw err;
+                    }
+                }
+            }));
+
+            filesRemoved += batchFiles;
+            bytesFreed += batchBytes;
+            if (onBatch && (batchFiles > 0 || batchBytes > 0)) {
+                onBatch({files: batchFiles, bytes: batchBytes});
+            }
+            await yieldEventLoop();
+        }
+    }
+
+    // Remove subdirectories deepest-first.
+    for (let i = dirsToRemove.length - 1; i >= 0; i--) {
+        const dirPath = dirsToRemove[i];
+        try {
+            await fsp.rmdir(dirPath);
+        } catch (err) {
+            if (err.code === 'ENOENT') {
+                continue;
+            }
+            // Fallback in case a stray entry appeared concurrently.
+            await fsp.rm(dirPath, {recursive: true, force: true});
+        }
+        if ((dirsToRemove.length - i) % UNLINK_BATCH_SIZE === 0) {
+            await yieldEventLoop();
+        }
+    }
+
+    return {filesRemoved, bytesFreed};
+}
+
+/**
  * Safely deletes saved auction data (state.bin, per-item .bin files, auctionsMap.json) for the
  * requested realm IDs strictly within backend/data, updates scan-history.json and global/state.bin,
  * and resets region/deals files to empty when no realms remain on disk.
  *
  * @param {number[]} realmIds
- * @param {{region?: string}} [options]
- * @returns {Promise<{removedIds: number[], remainingRealmIds: number[]}>}
+ * @param {{region?: string, onProgress?: (info: object) => void}} [options]
+ * @returns {Promise<{removedIds: number[], remainingRealmIds: number[], filesRemoved: number, bytesFreed: number, durationMs: number}>}
  */
 async function cleanRealmData(realmIds, options = {}) {
+    const startedAt = Date.now();
     const region = options.region || 'us';
+    const onProgress = typeof options.onProgress === 'function' ? options.onProgress : null;
     const uniqueIds = [...new Set((realmIds || []).map(id => Number(id)))];
     const validatedTargets = uniqueIds.map(id => ({id, dir: resolveSafeRealmDir(id)}));
 
-    const removedIds = [];
-    for (const {id, dir} of validatedTargets) {
+    // Resolve which target directories actually exist on disk so progress total is exact.
+    const existingTargets = [];
+    for (const target of validatedTargets) {
         let stat;
         try {
-            stat = await fsp.lstat(dir);
+            stat = await fsp.lstat(target.dir);
         } catch (err) {
             if (err.code === 'ENOENT') {
                 continue;
@@ -95,14 +194,56 @@ async function cleanRealmData(realmIds, options = {}) {
             throw err;
         }
         if (stat.isSymbolicLink()) {
-            throw new Error(`Se rechazo borrar enlace simbolico dentro de backend/data: ${dir}`);
+            throw new Error(`Se rechazo borrar enlace simbolico dentro de backend/data: ${target.dir}`);
         }
         if (!stat.isDirectory()) {
-            throw new Error(`Se esperaba una carpeta de reino en backend/data: ${dir}`);
+            throw new Error(`Se esperaba una carpeta de reino en backend/data: ${target.dir}`);
         }
-        await fsp.rm(dir, {recursive: true, force: true});
-        removedIds.push(id);
+        existingTargets.push(target);
     }
+
+    const total = existingTargets.length;
+    const removedIds = [];
+    let done = 0;
+    let filesRemoved = 0;
+    let bytesFreed = 0;
+    let lastEmitAt = 0;
+
+    const emit = (stage, currentId, force = false) => {
+        if (!onProgress) {
+            return;
+        }
+        const now = Date.now();
+        if (!force && now - lastEmitAt < PROGRESS_THROTTLE_MS) {
+            return;
+        }
+        lastEmitAt = now;
+        onProgress({
+            stage,
+            done,
+            total,
+            currentId,
+            filesRemoved,
+            bytesFreed,
+        });
+    };
+
+    emit('deleting', existingTargets[0]?.id ?? null, true);
+
+    for (const {id, dir} of existingTargets) {
+        emit('deleting', id, true);
+        await removeDirBatched(dir, ({files, bytes}) => {
+            filesRemoved += files;
+            bytesFreed += bytes;
+            emit('deleting', id, false);
+        });
+        removedIds.push(id);
+        done++;
+        emit('deleting', id, true);
+        await yieldEventLoop();
+    }
+
+    emit('updating-state', null, true);
 
     const cleanedSet = new Set(uniqueIds);
 
@@ -165,7 +306,13 @@ async function cleanRealmData(realmIds, options = {}) {
         ]);
     }
 
-    return {removedIds, remainingRealmIds};
+    return {
+        removedIds,
+        remainingRealmIds,
+        filesRemoved,
+        bytesFreed,
+        durationMs: Date.now() - startedAt,
+    };
 }
 
 module.exports = {

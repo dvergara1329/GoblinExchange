@@ -444,10 +444,11 @@ async function handleApi(req, res, pathname) {
                 const result = await Scan.clear({
                     realms: body.realms,
                     commodities: body.commodities,
+                    onFinished: () => realmSummaryCache.clear(),
                 });
                 realmSummaryCache.clear();
 
-                return sendJson(res, 200, result);
+                return sendJson(res, 202, result);
             }
 
             if (body.clean) {

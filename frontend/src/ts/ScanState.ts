@@ -1,16 +1,32 @@
 export type ScanRealmState = {
     state: 'pending'|'running'|'done';
+    step?: 'downloading'|'processing';
+    startedAt?: number;
+    durationMs?: number;
     outcome?: 'updated'|'unchanged'|'error';
     at?: number;
     detail?: string;
 };
 
+export type ScanCleanProgress = {
+    stage: 'deleting'|'updating-state';
+    done: number;
+    total: number;
+    currentId: number|null;
+    filesRemoved: number;
+    bytesFreed: number;
+};
+
 export type ScanProgress = {
     phase: 'starting'|'realms'|'deals'|'done'|'cancelled'|'error';
+    stage?: 'cleaning'|'authenticating'|'scanning'|'rebuilding'|'done'|'cancelled'|'error';
     total: number;
     done: number;
     current: number[];
     startedAt: number;
+    realmsStartedAt?: number|null;
+    avgRealmMs?: number|null;
+    cleanProgress?: ScanCleanProgress|null;
     finishedAt: number|null;
     cancelled: boolean;
     error: string|null;
@@ -21,6 +37,22 @@ export type ScanProgress = {
     categories?: 'all'|string[];
     concurrency?: number;
     realms: Record<string, ScanRealmState>;
+};
+
+export type ClearProgress = {
+    phase: 'deleting'|'rebuilding'|'done'|'error';
+    stage: 'deleting'|'updating-state'|'rebuilding-deals'|'done'|'error';
+    total: number;
+    done: number;
+    currentId: number|null;
+    removedIds: number[];
+    remainingRealms: number;
+    filesRemoved: number;
+    bytesFreed: number;
+    startedAt: number;
+    finishedAt: number|null;
+    error: string|null;
+    message: string;
 };
 
 export type ScanCoverage = {
@@ -39,15 +71,16 @@ export type ScanStatus = {
     running: boolean;
     clearing?: boolean;
     scan: ScanProgress|null;
+    clear?: ClearProgress|null;
     coverage: ScanCoverage;
     auto: {minutes: number; nextAt: number|null};
     defaults?: {concurrency: number; cpus: number};
 };
 
-export type ScanClearResult = {
-    cleared: boolean;
-    removedIds: number[];
-    remainingRealms: number;
+export type ScanClearStartResult = {
+    started: boolean;
+    clearing: boolean;
+    clear: ClearProgress;
 };
 
 export const FINISHED_PHASES = ['done', 'cancelled', 'error'];
@@ -97,7 +130,7 @@ const ScanState = {
     clear: (
         realms: 'all'|number[],
         commodities?: boolean,
-    ): Promise<ScanClearResult> =>
+    ): Promise<ScanClearStartResult> =>
         call('api/scan/clear', {realms, commodities}),
 
     cancel: (): Promise<void> => call('api/scan/cancel', {}),
