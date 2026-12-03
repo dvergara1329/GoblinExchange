@@ -13,8 +13,8 @@
     <script type="module" src="/src/ts/main.ts"></script>
     <meta http-equiv="Content-Security-Policy" content="base-uri 'none'; default-src 'none'; frame-src 'self'; manifest-src 'self'; font-src 'self' https://wow.zamimg.com; style-src 'self' https://wow.zamimg.com; style-src-attr 'unsafe-inline'; connect-src 'self' https://*.wowhead.com; img-src 'self' data: https://wow.zamimg.com; script-src 'self'">
 </head>
-<body>
-<div class="main">
+<body class="product-retail" data-product="mainline">
+<div class="main product-retail" data-product="mainline">
     <div class="search-bar">
         <select class="product-select" aria-label="Cliente de WoW" title="Selecciona el cliente de World of Warcraft">
             <option value="mainline">Retail</option>
@@ -90,7 +90,155 @@
     <div class="scan-strip" style="display: none"></div>
     <div class="main-result">
         <div class="categories-parent">
-            <div class="categories"></div>
+            <div class="categories-scroll">
+                <div class="categories"></div>
+                <div class="client-emblem" aria-live="polite">
+                    <div class="client-emblem-card client-emblem-retail" role="img" aria-label="World of Warcraft: Retail">
+                        <svg class="client-emblem-svg" viewBox="0 0 160 154" xmlns="http://www.w3.org/2000/svg" focusable="false" aria-hidden="true">
+                            <defs>
+                                <radialGradient id="retail-aura" cx="50%" cy="42%" r="54%">
+                                    <stop offset="0%" stop-color="#c48cff" stop-opacity="0.62"/>
+                                    <stop offset="58%" stop-color="#6e2ece" stop-opacity="0.22"/>
+                                    <stop offset="100%" stop-color="#1a0836" stop-opacity="0"/>
+                                </radialGradient>
+                                <radialGradient id="retail-orb" cx="42%" cy="30%" r="66%">
+                                    <stop offset="0%" stop-color="#a66eff"/>
+                                    <stop offset="42%" stop-color="#521fa0"/>
+                                    <stop offset="82%" stop-color="#220a4a"/>
+                                    <stop offset="100%" stop-color="#110426"/>
+                                </radialGradient>
+                                <linearGradient id="retail-gold" x1="0%" y1="0%" x2="100%" y2="100%">
+                                    <stop offset="0%" stop-color="#fff7cf"/>
+                                    <stop offset="32%" stop-color="#f7c852"/>
+                                    <stop offset="68%" stop-color="#cf8b20"/>
+                                    <stop offset="100%" stop-color="#7c470b"/>
+                                </linearGradient>
+                                <linearGradient id="retail-gold-v" x1="0%" y1="0%" x2="0%" y2="100%">
+                                    <stop offset="0%" stop-color="#fffbe0"/>
+                                    <stop offset="46%" stop-color="#f9cc59"/>
+                                    <stop offset="100%" stop-color="#b06b14"/>
+                                </linearGradient>
+                                <linearGradient id="retail-pill" x1="0%" y1="0%" x2="100%" y2="100%">
+                                    <stop offset="0%" stop-color="#451f82"/>
+                                    <stop offset="100%" stop-color="#1d0a3d"/>
+                                </linearGradient>
+                            </defs>
+                            <!-- Ambient cosmic halo -->
+                            <circle cx="80" cy="58" r="56" fill="url(#retail-aura)"/>
+                            <!-- Compass starlight spikes -->
+                            <g fill="url(#retail-gold)" opacity="0.94">
+                                <polygon points="80,3 85,16 75,16"/>
+                                <polygon points="80,113 85,100 75,100"/>
+                                <polygon points="24,58 37,53 37,63"/>
+                                <polygon points="136,58 123,53 123,63"/>
+                                <polygon points="41,19 51,25 45,31" opacity="0.78"/>
+                                <polygon points="119,19 115,31 109,25" opacity="0.78"/>
+                                <polygon points="41,97 45,85 51,91" opacity="0.78"/>
+                                <polygon points="119,97 109,91 115,85" opacity="0.78"/>
+                            </g>
+                            <!-- Outer ornate beveled gold ring -->
+                            <circle cx="80" cy="58" r="44" fill="#180733" stroke="url(#retail-gold)" stroke-width="4.2"/>
+                            <circle cx="80" cy="58" r="39" fill="none" stroke="#cfa5ff" stroke-width="1" stroke-opacity="0.7"/>
+                            <!-- Cosmic Midnight orb -->
+                            <circle cx="80" cy="58" r="37" fill="url(#retail-orb)"/>
+                            <!-- Subtle eclipse crescent & arcane ring -->
+                            <path d="M 59 30 A 31 31 0 1 1 59 86 A 24 24 0 1 0 59 30 Z" fill="#c99dff" fill-opacity="0.18"/>
+                            <circle cx="80" cy="58" r="30" fill="none" stroke="#e8ccff" stroke-width="0.9" stroke-dasharray="3 3.5" stroke-opacity="0.48"/>
+                            <!-- Subtle star glints -->
+                            <circle cx="56" cy="40" r="1.5" fill="#fff6d6" opacity="0.92"/>
+                            <circle cx="105" cy="39" r="1.2" fill="#ead4ff" opacity="0.88"/>
+                            <circle cx="101" cy="78" r="1.4" fill="#ffe69e" opacity="0.82"/>
+                            <!-- Sculpted WoW 'W' monogram -->
+                            <path d="M 51 40 L 61 40 L 68.5 68 L 75.5 46 L 84.5 46 L 91.5 68 L 99 40 L 109 40 L 97.5 79 L 88.5 79 L 80 56.5 L 71.5 79 L 62.5 79 Z"
+                                  fill="#140529" fill-opacity="0.75" transform="translate(0, 2.2)"/>
+                            <path d="M 51 40 L 61 40 L 68.5 68 L 75.5 46 L 84.5 46 L 91.5 68 L 99 40 L 109 40 L 97.5 79 L 88.5 79 L 80 56.5 L 71.5 79 L 62.5 79 Z"
+                                  fill="url(#retail-gold-v)" stroke="#5c2d06" stroke-width="1.2" stroke-linejoin="round"/>
+                            <path d="M 54.5 42 L 59.5 42 L 67.5 71 L 76 48 L 84 48 L 92.5 71 L 100.5 42 L 105.5 42"
+                                  fill="none" stroke="#fffbe4" stroke-width="1" stroke-opacity="0.78" stroke-linecap="round"/>
+                            <!-- Decorative filigree divider -->
+                            <line x1="18" y1="118" x2="66" y2="118" stroke="url(#retail-gold)" stroke-width="1" stroke-opacity="0.78"/>
+                            <polygon points="80,114.5 84.5,118 80,121.5 75.5,118" fill="url(#retail-gold)"/>
+                            <line x1="94" y1="118" x2="142" y2="118" stroke="url(#retail-gold)" stroke-width="1" stroke-opacity="0.78"/>
+                            <!-- Crisp labels -->
+                            <text x="80" y="131" text-anchor="middle" fill="#e6daff" font-family="system-ui, 'Segoe UI', sans-serif" font-size="8.6" font-weight="700" letter-spacing="1.2">WORLD OF WARCRAFT</text>
+                            <rect x="33" y="135.5" width="94" height="16.5" rx="8.25" fill="url(#retail-pill)" stroke="url(#retail-gold)" stroke-width="1.2"/>
+                            <text x="80" y="147" text-anchor="middle" fill="#ffe68c" font-family="system-ui, 'Segoe UI', sans-serif" font-size="10.2" font-weight="800" letter-spacing="2.2">RETAIL</text>
+                        </svg>
+                    </div>
+                    <div class="client-emblem-card client-emblem-forever" role="img" aria-label="World of Warcraft: Forever">
+                        <svg class="client-emblem-svg" viewBox="0 0 160 154" xmlns="http://www.w3.org/2000/svg" focusable="false" aria-hidden="true">
+                            <defs>
+                                <radialGradient id="forever-aura" cx="50%" cy="42%" r="54%">
+                                    <stop offset="0%" stop-color="#60ebff" stop-opacity="0.6"/>
+                                    <stop offset="58%" stop-color="#1496bd" stop-opacity="0.22"/>
+                                    <stop offset="100%" stop-color="#052438" stop-opacity="0"/>
+                                </radialGradient>
+                                <radialGradient id="forever-orb" cx="44%" cy="30%" r="66%">
+                                    <stop offset="0%" stop-color="#68edff"/>
+                                    <stop offset="38%" stop-color="#1289b0"/>
+                                    <stop offset="78%" stop-color="#074463"/>
+                                    <stop offset="100%" stop-color="#042236"/>
+                                </radialGradient>
+                                <linearGradient id="forever-rim" x1="0%" y1="0%" x2="100%" y2="100%">
+                                    <stop offset="0%" stop-color="#eefcff"/>
+                                    <stop offset="30%" stop-color="#9ce8f7"/>
+                                    <stop offset="58%" stop-color="#ecd07e"/>
+                                    <stop offset="100%" stop-color="#5d8fa3"/>
+                                </linearGradient>
+                                <linearGradient id="forever-inf" x1="0%" y1="0%" x2="100%" y2="100%">
+                                    <stop offset="0%" stop-color="#ffffff"/>
+                                    <stop offset="38%" stop-color="#9ff5ff"/>
+                                    <stop offset="72%" stop-color="#38d5f2"/>
+                                    <stop offset="100%" stop-color="#f5d984"/>
+                                </linearGradient>
+                                <linearGradient id="forever-pill" x1="0%" y1="0%" x2="100%" y2="100%">
+                                    <stop offset="0%" stop-color="#0e6487"/>
+                                    <stop offset="100%" stop-color="#052d44"/>
+                                </linearGradient>
+                            </defs>
+                            <!-- Ambient sea-cyan halo -->
+                            <circle cx="80" cy="58" r="56" fill="url(#forever-aura)"/>
+                            <!-- Classic compass crest tips -->
+                            <g fill="url(#forever-rim)" opacity="0.94">
+                                <polygon points="80,3 85,16 75,16"/>
+                                <polygon points="80,113 85,100 75,100"/>
+                                <polygon points="24,58 37,53 37,63"/>
+                                <polygon points="136,58 123,53 123,63"/>
+                            </g>
+                            <!-- Outer forged silver-gold medallion ring -->
+                            <circle cx="80" cy="58" r="44" fill="#04263b" stroke="url(#forever-rim)" stroke-width="4.2"/>
+                            <circle cx="80" cy="58" r="39" fill="none" stroke="#9ef2ff" stroke-width="1" stroke-opacity="0.74"/>
+                            <!-- Luminous marine-cyan core -->
+                            <circle cx="80" cy="58" r="37" fill="url(#forever-orb)"/>
+                            <!-- Classic engraved inner ring & 4 rivets -->
+                            <circle cx="80" cy="58" r="31" fill="none" stroke="#cbf9ff" stroke-width="0.9" stroke-opacity="0.48"/>
+                            <circle cx="80" cy="17" r="2.1" fill="#f7de94"/>
+                            <circle cx="80" cy="99" r="2.1" fill="#f7de94"/>
+                            <circle cx="39" cy="58" r="2.1" fill="#f7de94"/>
+                            <circle cx="121" cy="58" r="2.1" fill="#f7de94"/>
+                            <!-- Central faceted classic star behind infinity -->
+                            <polygon points="80,31 85.5,52.5 105,58 85.5,63.5 80,85 74.5,63.5 55,58 74.5,52.5" fill="#d8fcff" fill-opacity="0.24"/>
+                            <!-- Sculpted Classic Infinity symbol -->
+                            <path d="M 80 58 C 71 42, 48 42, 48 58 C 48 74, 71 74, 80 58 C 89 42, 112 42, 112 58 C 112 74, 89 74, 80 58 Z"
+                                  fill="none" stroke="#032033" stroke-width="10" stroke-linecap="round" stroke-linejoin="round" opacity="0.65" transform="translate(0, 1.8)"/>
+                            <path d="M 80 58 C 71 42, 48 42, 48 58 C 48 74, 71 74, 80 58 C 89 42, 112 42, 112 58 C 112 74, 89 74, 80 58 Z"
+                                  fill="none" stroke="url(#forever-inf)" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+                            <path d="M 80 58 C 71 42, 48 42, 48 58 C 48 74, 71 74, 80 58 C 89 42, 112 42, 112 58 C 112 74, 89 74, 80 58 Z"
+                                  fill="none" stroke="#ffffff" stroke-width="1.5" stroke-opacity="0.74" stroke-linecap="round"/>
+                            <!-- Center gem highlight -->
+                            <polygon points="80,52 85,58 80,64 75,58" fill="#fff5cc" stroke="#1b7ea1" stroke-width="1"/>
+                            <!-- Decorative filigree divider -->
+                            <line x1="18" y1="118" x2="66" y2="118" stroke="url(#forever-rim)" stroke-width="1" stroke-opacity="0.82"/>
+                            <polygon points="80,114.5 84.5,118 80,121.5 75.5,118" fill="#8ef1ff"/>
+                            <line x1="94" y1="118" x2="142" y2="118" stroke="url(#forever-rim)" stroke-width="1" stroke-opacity="0.82"/>
+                            <!-- Crisp labels -->
+                            <text x="80" y="131" text-anchor="middle" fill="#d0f7ff" font-family="system-ui, 'Segoe UI', sans-serif" font-size="8.6" font-weight="700" letter-spacing="1.2">WORLD OF WARCRAFT</text>
+                            <rect x="29" y="135.5" width="102" height="16.5" rx="8.25" fill="url(#forever-pill)" stroke="#6ce9ff" stroke-width="1.2"/>
+                            <text x="80" y="147" text-anchor="middle" fill="#ecfdff" font-family="system-ui, 'Segoe UI', sans-serif" font-size="10.2" font-weight="800" letter-spacing="2">FOREVER</text>
+                        </svg>
+                    </div>
+                </div>
+            </div>
         </div>
         <div class="search-result">
             <div class="welcome">

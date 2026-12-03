@@ -136,9 +136,16 @@ function getSavedProduct(): Types.Product {
 }
 
 function applyProductToDom(product: Types.Product) {
+    const isForever = product === Types.Product.Forever;
+    document.body.dataset.product = product;
+    document.body.classList.toggle('product-retail', !isForever);
+    document.body.classList.toggle('product-forever', isForever);
+
     const main = qs('.main') as HTMLElement | null;
     if (main) {
         main.dataset.product = product;
+        main.classList.toggle('product-retail', !isForever);
+        main.classList.toggle('product-forever', isForever);
     }
     const productSelect = getProductSelect();
     if (productSelect && productSelect.value !== product) {

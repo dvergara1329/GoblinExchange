@@ -770,8 +770,10 @@ body {
       margin: $marginStep
     }
 
-    .categories {
+    .categories-scroll {
       bottom: math.div($marginStep, 2);
+      display: flex;
+      flex-direction: column;
       left: math.div($marginStep, 2);
       overflow-y: auto;
       position: absolute;
@@ -782,6 +784,10 @@ body {
         border-right:0;
         border-left-width:6px;
       }
+    }
+
+    .categories {
+      flex: 0 0 auto;
 
       &-parent {
         background-color: $background10;
@@ -808,9 +814,9 @@ body {
         color: $qColor;
         cursor: pointer;
         font: $fontSizeFriz * 0.85 $fontFriz;
-        margin: math.div($marginStep, 2) 0;
+        margin: 3px 0;
         overflow: hidden;
-        padding: $marginStep * 0.5 $marginStep * 0.75;
+        padding: 3px ($marginStep * 0.75);
         text-overflow: ellipsis;
         text-shadow: $thin $thin $thin #000;
         white-space: nowrap;
@@ -2032,4 +2038,302 @@ button.scan-open-inline {
   margin-left: 0.4em;
   padding: 0.15em 0.75em !important;
   vertical-align: baseline;
+}
+
+// =============================================================================
+// Client Sidebar Emblem & Product Themes (Retail: Midnight / Forever: Marine)
+// =============================================================================
+
+.client-emblem {
+  align-items: center;
+  box-sizing: border-box;
+  display: flex;
+  flex: 0 0 auto;
+  justify-content: center;
+  margin: auto 0 2px;
+  padding: 8px 4px 2px;
+  width: 100%;
+
+  .client-emblem-card {
+    align-items: center;
+    border-radius: 12px;
+    box-sizing: border-box;
+    display: none;
+    justify-content: center;
+    max-width: 100%;
+    padding: 6px 6px 5px;
+    transition: transform 0.2s ease, box-shadow 0.25s ease, border-color 0.25s ease;
+    width: 150px;
+  }
+
+  .client-emblem-svg {
+    display: block;
+    height: auto;
+    max-width: 100%;
+    width: 138px;
+  }
+
+  @media screen and (max-width: 550px) {
+    padding: 8px 4px 2px;
+
+    .client-emblem-card {
+      padding: 6px;
+      width: 124px;
+    }
+
+    .client-emblem-svg {
+      width: 112px;
+    }
+  }
+}
+
+.main[data-product="mainline"],
+.main:not([data-product]) {
+  .client-emblem-retail {
+    background: radial-gradient(circle at 50% 34%, rgba(132, 72, 235, 0.26) 0%, rgba(28, 12, 54, 0.72) 68%, rgba(14, 6, 28, 0.88) 100%);
+    border: 1px solid rgba(212, 168, 92, 0.46);
+    box-shadow: 0 4px 18px rgba(10, 3, 24, 0.55), inset 0 0 18px rgba(154, 96, 255, 0.2);
+    display: flex;
+  }
+}
+
+.main[data-product="forever"] {
+  .client-emblem-forever {
+    background: radial-gradient(circle at 50% 34%, rgba(62, 212, 245, 0.26) 0%, rgba(9, 48, 70, 0.72) 68%, rgba(5, 25, 40, 0.88) 100%);
+    border: 1px solid rgba(104, 224, 252, 0.52);
+    box-shadow: 0 4px 18px rgba(2, 20, 34, 0.55), inset 0 0 18px rgba(72, 220, 255, 0.22);
+    display: flex;
+  }
+}
+
+// --- Retail (WoW: Midnight — deep void violet top -> lighter indigo-violet bottom) ---
+body.product-retail,
+body[data-product="mainline"] {
+  background: linear-gradient(180deg, #17062e 0%, #2b1152 46%, #4d2c80 100%);
+  background-attachment: fixed;
+  transition: background 0.25s ease;
+}
+
+.main.product-retail,
+.main[data-product="mainline"] {
+  background: linear-gradient(180deg, #250c4a 0%, #45217c 46%, #825ec2 100%);
+  border: 1px solid rgba(202, 162, 255, 0.38);
+  box-shadow: 0 12px 42px rgba(8, 2, 22, 0.72);
+  transition: background 0.25s ease, border-color 0.25s ease;
+
+  .search-bar {
+    select, input[type="text"] {
+      background-color: rgba(20, 11, 36, 0.9);
+      border-color: rgba(10, 4, 20, 0.9) rgba(10, 4, 20, 0.9) rgba(176, 134, 248, 0.48);
+    }
+
+    select.product-select {
+      background: linear-gradient(180deg, #3a1a6b 0%, #240e47 100%);
+      border-color: rgba(235, 192, 92, 0.7) rgba(188, 140, 255, 0.55) rgba(145, 92, 228, 0.65);
+      box-shadow: 0 0 10px rgba(154, 96, 255, 0.35);
+      color: #ffe9a8;
+      font-weight: 600;
+    }
+
+    select.product-select option {
+      background-color: #1c0c33;
+      color: $text10;
+    }
+
+    button:not(.search), a.filter, a.small-button {
+      background-color: rgba(25, 14, 44, 0.88);
+      border-color: rgba(178, 136, 250, 0.36) rgba(122, 82, 196, 0.34) rgba(10, 4, 20, 0.85);
+    }
+
+    .scan-panel {
+      background-color: rgba(16, 10, 28, 0.97);
+      border-color: rgba(186, 142, 255, 0.55) rgba(124, 86, 192, 0.45) rgba(100, 68, 162, 0.55);
+    }
+  }
+
+  .main-result {
+    .categories-parent {
+      background: linear-gradient(180deg, rgba(16, 8, 30, 0.86) 0%, rgba(28, 15, 52, 0.76) 100%);
+      border-color: rgba(14, 6, 26, 0.85) rgba(116, 76, 186, 0.34) rgba(196, 154, 255, 0.42);
+    }
+
+    .categories > div {
+      background-color: rgba(31, 19, 54, 0.92);
+      border-color: rgba(124, 86, 194, 0.42) rgba(58, 36, 98, 0.55) rgba(12, 6, 24, 0.85);
+
+      @media (hover: hover) {
+        &:hover {
+          border-color: #d6b6ff;
+          box-shadow: inset 0 0 18px 2px rgba(156, 98, 255, 0.72);
+        }
+      }
+    }
+
+    .search-result {
+      background: linear-gradient(180deg, rgba(16, 12, 25, 0.95) 0%, rgba(23, 18, 34, 0.93) 100%);
+      border-color: rgba(14, 6, 26, 0.88) rgba(120, 82, 188, 0.36) rgba(192, 150, 255, 0.42);
+
+      .search-result-border {
+        border-color: rgba(138, 100, 204, 0.32);
+      }
+
+      table thead {
+        background-color: rgba(34, 22, 56, 0.96);
+
+        td {
+          border-color: rgba(140, 102, 208, 0.38);
+        }
+      }
+    }
+
+    .welcome {
+      h1 {
+        color: #f3e4ff;
+        text-shadow: 0 2px 12px rgba(142, 86, 245, 0.48);
+      }
+      h2 {color: #ffd982}
+    }
+
+    .item .panels > div {
+      border-color: rgba(14, 6, 26, 0.88) rgba(120, 82, 188, 0.36) rgba(192, 150, 255, 0.42);
+
+      &.details {
+        background-color: rgba(24, 18, 36, 0.95);
+      }
+      &.auctions {
+        background-color: rgba(16, 12, 25, 0.95);
+      }
+    }
+  }
+
+  .bottom-bar {
+    background-color: rgba(16, 8, 30, 0.56);
+    border-top: 1px solid rgba(196, 156, 255, 0.25);
+    border-radius: 0 0 ($borderRadius - 1px) ($borderRadius - 1px);
+    color: #e6dcf7;
+    margin: 0;
+    padding: ($marginStep * 0.65) ($marginStep * 1.25);
+
+    a {color: #e6dcf7}
+    select {
+      background-color: rgba(20, 11, 36, 0.9);
+      border-color: rgba(10, 4, 20, 0.9) rgba(10, 4, 20, 0.9) rgba(176, 134, 248, 0.45);
+    }
+  }
+}
+
+// --- WoW Forever (Celeste marino intenso arriba -> celeste marino claro abajo) ---
+body.product-forever,
+body[data-product="forever"] {
+  background: linear-gradient(180deg, #04324e 0%, #0d668c 46%, #3da9ca 100%);
+  background-attachment: fixed;
+  transition: background 0.25s ease;
+}
+
+.main.product-forever,
+.main[data-product="forever"] {
+  background: linear-gradient(180deg, #074c73 0%, #1680a8 46%, #5ac5de 100%);
+  border: 1px solid rgba(144, 236, 255, 0.46);
+  box-shadow: 0 12px 42px rgba(2, 22, 36, 0.68);
+  transition: background 0.25s ease, border-color 0.25s ease;
+
+  .search-bar {
+    select, input[type="text"] {
+      background-color: rgba(7, 24, 36, 0.9);
+      border-color: rgba(3, 14, 22, 0.9) rgba(3, 14, 22, 0.9) rgba(114, 224, 250, 0.52);
+    }
+
+    select.product-select {
+      background: linear-gradient(180deg, #0c5d80 0%, #073952 100%);
+      border-color: rgba(136, 238, 255, 0.8) rgba(80, 206, 238, 0.62) rgba(46, 168, 206, 0.72);
+      box-shadow: 0 0 10px rgba(72, 222, 255, 0.38);
+      color: #dcfaff;
+      font-weight: 600;
+    }
+
+    select.product-select option {
+      background-color: #072638;
+      color: $text10;
+    }
+
+    button:not(.search), a.filter, a.small-button {
+      background-color: rgba(8, 30, 46, 0.88);
+      border-color: rgba(112, 224, 250, 0.4) rgba(54, 166, 200, 0.38) rgba(4, 16, 26, 0.85);
+    }
+
+    .scan-panel {
+      background-color: rgba(7, 20, 30, 0.97);
+      border-color: rgba(116, 228, 252, 0.58) rgba(60, 174, 208, 0.48) rgba(42, 138, 172, 0.58);
+    }
+  }
+
+  .main-result {
+    .categories-parent {
+      background: linear-gradient(180deg, rgba(6, 24, 38, 0.86) 0%, rgba(11, 44, 66, 0.76) 100%);
+      border-color: rgba(4, 16, 26, 0.85) rgba(58, 174, 208, 0.4) rgba(146, 236, 255, 0.48);
+    }
+
+    .categories > div {
+      background-color: rgba(11, 38, 56, 0.92);
+      border-color: rgba(68, 186, 218, 0.44) rgba(24, 88, 118, 0.55) rgba(4, 16, 26, 0.85);
+
+      @media (hover: hover) {
+        &:hover {
+          border-color: #9bf1ff;
+          box-shadow: inset 0 0 18px 2px rgba(48, 204, 242, 0.68);
+        }
+      }
+    }
+
+    .search-result {
+      background: linear-gradient(180deg, rgba(8, 19, 28, 0.95) 0%, rgba(12, 27, 38, 0.93) 100%);
+      border-color: rgba(4, 16, 26, 0.88) rgba(64, 182, 214, 0.4) rgba(144, 236, 255, 0.48);
+
+      .search-result-border {
+        border-color: rgba(74, 192, 224, 0.34);
+      }
+
+      table thead {
+        background-color: rgba(13, 38, 56, 0.96);
+
+        td {
+          border-color: rgba(76, 196, 228, 0.4);
+        }
+      }
+    }
+
+    .welcome {
+      h1 {
+        color: #dcfaff;
+        text-shadow: 0 2px 12px rgba(58, 212, 246, 0.46);
+      }
+      h2 {color: #8eeeff}
+    }
+
+    .item .panels > div {
+      border-color: rgba(4, 16, 26, 0.88) rgba(64, 182, 214, 0.4) rgba(144, 236, 255, 0.48);
+
+      &.details {
+        background-color: rgba(11, 26, 38, 0.95);
+      }
+      &.auctions {
+        background-color: rgba(8, 19, 28, 0.95);
+      }
+    }
+  }
+
+  .bottom-bar {
+    background-color: rgba(5, 24, 38, 0.58);
+    border-top: 1px solid rgba(154, 240, 255, 0.32);
+    border-radius: 0 0 ($borderRadius - 1px) ($borderRadius - 1px);
+    color: #e2f9ff;
+    margin: 0;
+    padding: ($marginStep * 0.65) ($marginStep * 1.25);
+
+    a {color: #e2f9ff}
+    select {
+      background-color: rgba(7, 24, 36, 0.9);
+      border-color: rgba(3, 14, 22, 0.9) rgba(3, 14, 22, 0.9) rgba(114, 224, 250, 0.48);
+    }
+  }
 }
