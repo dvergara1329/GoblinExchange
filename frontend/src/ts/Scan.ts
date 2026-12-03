@@ -953,11 +953,33 @@ function renderPanel() {
 
     const clearTarget = getClearTarget();
     const hasAnythingToClear = clearTarget.savedRealms > 0 || clearTarget.hasCommodities;
+    const clearScopeText = clearTarget.realms === 'all'
+        ? `todos los datos guardados (${clearTarget.savedRealms} ${clearTarget.savedRealms === 1 ? 'reino' : 'reinos'}${clearTarget.hasCommodities ? ' + commodities' : ''})`
+        : `solo ${clearTarget.savedRealms} ${clearTarget.savedRealms === 1 ? 'reino' : 'reinos'} seleccionado(s)${clearTarget.hasCommodities ? ' + commodities' : ''}`;
+    let clearButtonLabel = 'Borrar datos guardados';
+    if (clearing) {
+        clearButtonLabel = 'Borrando...';
+    } else if (hasAnythingToClear) {
+        if (clearTarget.realms === 'all') {
+            if (clearTarget.savedRealms > 0) {
+                clearButtonLabel = `Borrar datos guardados (todos: ${clearTarget.savedRealms}${clearTarget.hasCommodities ? ' + comm.' : ''})`;
+            } else {
+                clearButtonLabel = 'Borrar datos guardados (commodities)';
+            }
+        } else if (clearTarget.savedRealms > 0) {
+            const noun = clearTarget.savedRealms === 1 ? 'reino' : 'reinos';
+            clearButtonLabel = clearTarget.hasCommodities
+                ? `Borrar datos guardados (${clearTarget.savedRealms} selec. + comm.)`
+                : `Borrar datos guardados (${clearTarget.savedRealms} ${noun})`;
+        } else {
+            clearButtonLabel = 'Borrar datos guardados (commodities)';
+        }
+    }
     refs.clear.disabled = busy || !hasAnythingToClear;
-    refs.clear.textContent = clearing ? 'Borrando...' : 'Borrar datos guardados';
-    refs.clear.title = my.mode === 'all'
-        ? 'Elimina todos los datos guardados en backend/data y reinicia el estado global.'
-        : 'Elimina los datos guardados de los reinos seleccionados (y commodities si esta marcado) y reconstruye el estado global.';
+    refs.clear.textContent = clearButtonLabel;
+    refs.clear.title = hasAnythingToClear
+        ? `Borra ahora mismo sin escanear: ${clearScopeText}. A diferencia de la casilla "Borrar datos antiguos antes de escanear", no inicia ningun escaneo. El catalogo de items se mantiene intacto.`
+        : 'Borra datos guardados ahora mismo sin escanear (no hay datos guardados en el alcance actual). A diferencia de la casilla "Borrar datos antiguos antes de escanear", no inicia ningun escaneo.';
 
     refs.cancel.style.display = running ? '' : 'none';
     refs.cancel.disabled = !!scan?.cancelled;
@@ -1203,9 +1225,12 @@ function buildPanel() {
     });
     const cleanLabel = ce('label', {
         className: 'scan-option scan-option-danger',
-        title: 'Elimina state.bin y los archivos .bin por item de los reinos seleccionados (y commodities si esta marcado) antes de escanear, y reconstruye el estado global sin mezclar datos viejos.',
+        title: 'No borra nada ahora: solo limpia los datos previos de los reinos elegidos justo antes de iniciar un nuevo escaneo. Para borrar ahora sin escanear, usa el boton "Borrar datos guardados".',
     }, clean);
     cleanLabel.appendChild(ct(' Borrar datos antiguos antes de escanear'));
+    const cleanHelp = ce('div', {className: 'scan-option-help'}, ct(
+        'Solo al pulsar Escanear: limpia los datos previos de los reinos elegidos justo antes de descargar.'
+    ));
     const cleanWarning = ce('div', {className: 'scan-clean-warning'});
     cleanWarning.style.display = 'none';
 
@@ -1254,6 +1279,7 @@ function buildPanel() {
     optionsBox.appendChild(historyLabel);
     optionsBox.appendChild(commoditiesLabel);
     optionsBox.appendChild(cleanLabel);
+    optionsBox.appendChild(cleanHelp);
     optionsBox.appendChild(cleanWarning);
     optionsBox.appendChild(categoriesHeader);
     optionsBox.appendChild(categoryList);
@@ -1303,10 +1329,10 @@ function buildPanel() {
             return;
         }
         const scopeDesc = target.realms === 'all'
-            ? `TODOS los datos guardados (${target.savedRealms} reino(s)${target.hasCommodities ? ' + commodities' : ''})`
-            : `los datos guardados de ${target.savedRealms} reino(s) seleccionado(s)${target.hasCommodities ? ' y commodities (32512)' : ''}`;
+            ? `TODOS los datos guardados (${target.savedRealms} ${target.savedRealms === 1 ? 'reino' : 'reinos'}${target.hasCommodities ? ' + commodities' : ''})`
+            : `SOLO los datos guardados de ${target.savedRealms} ${target.savedRealms === 1 ? 'reino' : 'reinos'} seleccionado(s)${target.hasCommodities ? ' y commodities (32512)' : ''}`;
         const confirmed = window.confirm(
-            `Se borraran ${scopeDesc} dentro de backend/data (state.bin y archivos .bin por item) y se reconstruira el estado global (region-us.bin y deals-us.bin).\n\nEl catalogo de items del buscador se mantiene intacto (los items sin datos mostraran "Sin datos" hasta que vuelvas a escanear).\n\nEsta accion no se puede deshacer. Continuar?`
+            `Vas a borrar ahora mismo (sin escanear) ${scopeDesc} dentro de backend/data (state.bin y archivos .bin por item) y reconstruir el estado global (region-us.bin y deals-us.bin).\n\nEl catalogo de items del buscador se mantiene intacto (los items sin datos mostraran "Sin datos" hasta que vuelvas a escanear).\n\nEsta accion no se puede deshacer. Continuar?`
         );
         if (!confirmed) {
             return;
