@@ -6,6 +6,7 @@ const Path = require('path');
 const Aliveness = require('./aliveness');
 const BNet = require('./battlenet');
 const Categories = require('./categories');
+const CleanData = require('./cleanData');
 const dateFormat = require('dateformat');
 const DealState = require('./dealState');
 const ItemKeySerialize = require('./itemKeySerialize');
@@ -590,7 +591,7 @@ async function readScanHistory() {
  * One-shot scan of the requested connected realms, then a deals/arbitrage refresh. When started with fork(), progress
  * is reported to the parent via process.send, and {action: 'cancel'} on the IPC channel stops after in-flight realms.
  *
- * Args: --realms all|<id,id,...> [--commodities] [--history] [--categories all|<slug,slug,...>] [--concurrency N]
+ * Args: --realms all|<id,id,...> [--commodities] [--history] [--clean] [--categories all|<slug,slug,...>] [--concurrency N]
  */
 function parseScanConcurrency(args) {
     const index = args.indexOf('--concurrency');
@@ -614,6 +615,7 @@ async function runScan(args) {
     const categoriesArg = catIndex >= 0 ? (args[catIndex + 1] ?? '') : 'all';
     const includeCommodities = args.includes('--commodities');
     const includeHistory = args.includes('--history');
+    const cleanBeforeScan = args.includes('--clean');
     saveItemHistory = includeHistory;
     let concurrency = parseScanConcurrency(args);
 
@@ -638,6 +640,7 @@ async function runScan(args) {
         message: '',
         commodities: includeCommodities,
         history: includeHistory,
+        clean: cleanBeforeScan,
         categories: requestedCategories,
         realms: {},
     };
@@ -729,6 +732,14 @@ async function runScan(args) {
             await finish(2);
         }
 
+        if (cleanBeforeScan) {
+            status.message = 'Borrando datos antiguos de los reinos seleccionados...';
+            report();
+            const cleaned = await CleanData.cleanRealmData(ids, {region: 'us'});
+            logMsg(`Clean before scan: removed ${cleaned.removedIds.length} realm data folder(s) inside backend/data.`);
+            status.message = '';
+        }
+
         status.total = ids.length;
         status.phase = 'realms';
         status.concurrency = concurrency;
@@ -737,6 +748,7 @@ async function runScan(args) {
         logMsg(
             `Scan: ${ids.length} realms requested, concurrency ${concurrency} (${getCpuCount()} CPUs), ` +
             `mode ${includeHistory ? 'full (per-item history)' : 'fast (current state only)'}, ` +
+            `${cleanBeforeScan ? 'clean before scan, ' : ''}` +
             `categories ${requestedCategories === 'all' ? 'all' : requestedCategories.join(',')}.`
         );
 
@@ -814,7 +826,7 @@ async function runScan(args) {
             status.error = errors.find(r => r.detail)?.detail ?? 'error';
         }
 
-        if (okCount > 0) {
+        if (okCount > 0 || cleanBeforeScan) {
             status.phase = 'deals';
             status.message = 'Calculando arbitraje y ofertas...';
             report();

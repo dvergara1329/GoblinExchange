@@ -90,9 +90,11 @@ async function getRealmSummaryIndex(realmId) {
     try {
         stat = await fsp.stat(statePath);
         if (!stat.isFile()) {
+            realmSummaryCache.delete(realmId);
             return null;
         }
     } catch (err) {
+        realmSummaryCache.delete(realmId);
         return null;
     }
 
@@ -430,13 +432,26 @@ async function handleApi(req, res, pathname) {
             return sendJson(res, 200, await Scan.getStatus());
         }
 
-        if (req.method === 'POST' && (pathname === '/api/scan' || pathname === '/api/scan/cancel')) {
+        if (req.method === 'POST' && (pathname === '/api/scan' || pathname === '/api/scan/cancel' || pathname === '/api/scan/clear')) {
             if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) {
                 throw new Scan.ApiError(415, 'Se requiere Content-Type: application/json.');
             }
             const body = await readJsonBody(req);
             if (pathname === '/api/scan/cancel') {
                 return sendJson(res, 200, Scan.cancel());
+            }
+            if (pathname === '/api/scan/clear') {
+                const result = await Scan.clear({
+                    realms: body.realms,
+                    commodities: body.commodities,
+                });
+                realmSummaryCache.clear();
+
+                return sendJson(res, 200, result);
+            }
+
+            if (body.clean) {
+                realmSummaryCache.clear();
             }
 
             return sendJson(res, 202, await Scan.start({
@@ -445,6 +460,7 @@ async function handleApi(req, res, pathname) {
                 concurrency: body.concurrency,
                 history: !!body.history,
                 categories: body.categories,
+                clean: !!body.clean,
             }));
         }
 

@@ -1,13 +1,19 @@
 const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
+const zlib = require('zlib');
+const {promisify} = require('util');
 const {fork} = require('child_process');
 const {getCpuCount, getDefaultConcurrency} = require('./backend/src/pool');
 const Categories = require('./backend/src/categories');
+const CleanData = require('./backend/src/cleanData');
+
+const gunzipAsync = promisify(zlib.gunzip);
 
 const ROOT_DIR = __dirname;
 const MAIN_JS = path.join(ROOT_DIR, 'backend', 'src', 'main.js');
 const REALMS_FILE = path.join(ROOT_DIR, 'backend', 'realms', 'realm-list.json');
+const ITEMS_ALL_FILE = path.join(ROOT_DIR, 'backend', 'game', 'mainline', 'items.all.json');
 const DATA_DIR = path.join(ROOT_DIR, 'backend', 'data');
 const HISTORY_FILE = path.join(ROOT_DIR, 'backend', 'scan-history.json');
 
@@ -19,6 +25,7 @@ const DEFAULT_CONCURRENCY = getDefaultConcurrency();
 const autoMinutes = Math.max(0, parseInt(process.env.AUTO_SCAN_MINUTES || '0', 10) || 0);
 
 let child = null;
+let clearing = false;
 let current = null;
 let nextAutoAt = null;
 let realmIdsCache = {mtime: 0, ids: []};
@@ -64,6 +71,20 @@ async function readHistory() {
     }
 }
 
+async function readStateSnapshotMs(statePath) {
+    try {
+        const buf = await gunzipAsync(await fsp.readFile(statePath));
+        if (buf.length < 5) {
+            return null;
+        }
+        const sec = buf.readUInt32LE(1);
+
+        return sec > 0 ? sec * 1000 : null;
+    } catch (e) {
+        return null;
+    }
+}
+
 async function buildCoverage() {
     const ids = await getConnectedRealmIds();
     const history = await readHistory();
@@ -73,34 +94,50 @@ async function buildCoverage() {
     let scanned = 0;
 
     await Promise.all(ids.map(async id => {
+        const statePath = path.join(DATA_DIR, String(id), 'state.bin');
         let stat;
         try {
-            stat = await fsp.stat(path.join(DATA_DIR, String(id), 'state.bin'));
+            stat = await fsp.stat(statePath);
         } catch (e) {
             return;
         }
         scanned++;
         const record = history.realms[id];
-        const at = record?.at ?? Math.round(stat.mtimeMs);
-        realms[id] = {at, source: record ? 'scan' : 'file', outcome: record?.outcome ?? null};
+        const snapshot = record?.snapshot ?? await readStateSnapshotMs(statePath);
+        const at = record?.at ?? snapshot ?? Math.round(stat.mtimeMs);
+        realms[id] = {
+            at,
+            snapshot: snapshot ?? null,
+            source: record ? 'scan' : 'file',
+            outcome: record?.outcome ?? null,
+        };
         newest = Math.max(newest, at);
         oldest = oldest ? Math.min(oldest, at) : at;
     }));
 
     let commodities = null;
+    const commStatePath = path.join(DATA_DIR, String(COMMODITY_REALM_ID), 'state.bin');
     try {
-        const stat = await fsp.stat(path.join(DATA_DIR, String(COMMODITY_REALM_ID), 'state.bin'));
+        const stat = await fsp.stat(commStatePath);
         const record = history.realms[COMMODITY_REALM_ID];
-        commodities = {at: record?.at ?? Math.round(stat.mtimeMs)};
+        const snapshot = record?.snapshot ?? await readStateSnapshotMs(commStatePath);
+        const at = record?.at ?? snapshot ?? Math.round(stat.mtimeMs);
+        commodities = {at, snapshot: snapshot ?? null};
     } catch (e) {
         // Never scanned.
     }
+
+    const fallbackLast = Math.max(newest || 0, commodities?.at || 0) || null;
+    const lastScanAt = (scanned > 0 || commodities)
+        ? (history.lastScanAt ?? fallbackLast)
+        : null;
 
     return {
         total: ids.length,
         scanned,
         newest,
         oldest,
+        lastScanAt,
         realms,
         commodities,
         dealsAt: history.dealsAt ?? null,
@@ -115,6 +152,7 @@ function isRunning() {
 async function getStatus() {
     return {
         running: isRunning(),
+        clearing,
         scan: current,
         coverage: await buildCoverage(),
         auto: {minutes: autoMinutes, nextAt: nextAutoAt},
@@ -131,9 +169,9 @@ function normalizeConcurrency(value) {
     return Math.min(12, Math.max(1, parsed));
 }
 
-async function start({realms, commodities, concurrency, history, categories}) {
-    if (child) {
-        throw new ApiError(409, 'Ya hay un escaneo en curso.');
+async function start({realms, commodities, concurrency, history, categories, clean}) {
+    if (child || clearing) {
+        throw new ApiError(409, clearing ? 'Hay una limpieza de datos en curso.' : 'Ya hay un escaneo en curso.');
     }
 
     const known = await getConnectedRealmIds();
@@ -171,6 +209,9 @@ async function start({realms, commodities, concurrency, history, categories}) {
     if (history) {
         args.push('--history');
     }
+    if (clean) {
+        args.push('--clean');
+    }
     if (parsedCategories) {
         args.push('--categories', parsedCategories.slugs.join(','));
     }
@@ -184,9 +225,10 @@ async function start({realms, commodities, concurrency, history, categories}) {
         finishedAt: null,
         cancelled: false,
         error: null,
-        message: '',
+        message: clean ? 'Borrando datos antiguos...' : '',
         commodities: !!commodities,
         history: !!history,
+        clean: !!clean,
         categories: categorySpec,
         concurrency: resolvedConcurrency,
         realms: {},
@@ -198,7 +240,8 @@ async function start({realms, commodities, concurrency, history, categories}) {
 
     console.log(
         `[scan] Iniciando escaneo (${realms === 'all' ? 'todos los reinos' : realmsArg.split(',').filter(Boolean).length + ' reinos'}` +
-        `${commodities ? ' + commodities' : ''}, ${history ? 'con historial por item' : 'modo rapido'}, ` +
+        `${commodities ? ' + commodities' : ''}, ${history ? 'con historial por item' : 'modo rapido'}` +
+        `${clean ? ', borrando datos antiguos' : ''}, ` +
         `categorias: ${categorySpec === 'all' ? 'todas' : categorySpec.join(',')}, ${resolvedConcurrency} hilos).`
     );
 
@@ -255,6 +298,81 @@ async function start({realms, commodities, concurrency, history, categories}) {
     return {started: true};
 }
 
+function rebuildDeals() {
+    return new Promise((resolve, reject) => {
+        const proc = fork(MAIN_JS, ['deals', 'us'], {cwd: path.join(ROOT_DIR, 'backend')});
+        proc.on('error', reject);
+        proc.on('exit', (code, signal) => {
+            if (code === 0) {
+                resolve();
+            } else {
+                reject(new Error(`deals rebuild failed (${code ?? signal})`));
+            }
+        });
+    });
+}
+
+async function clear({realms, commodities}) {
+    if (child || clearing) {
+        throw new ApiError(409, 'No se pueden borrar datos mientras hay un escaneo o limpieza en curso.');
+    }
+
+    const known = await getConnectedRealmIds();
+    const existing = await CleanData.listExistingRealmDirs();
+    const validUniverse = new Set([...known, ...existing, COMMODITY_REALM_ID]);
+
+    let idsToClean;
+    if (realms === 'all') {
+        idsToClean = existing.filter(id => commodities === false ? id !== COMMODITY_REALM_ID : true);
+    } else if (Array.isArray(realms)) {
+        const parsed = [];
+        for (const raw of realms) {
+            const isNumeric = typeof raw === 'number' || (typeof raw === 'string' && /^\d+$/.test(raw));
+            const num = Number(raw);
+            if (!isNumeric || !Number.isInteger(num) || num <= 0 || !validUniverse.has(num)) {
+                throw new ApiError(400, `ID de reino invalido: ${String(raw)}`);
+            }
+            parsed.push(num);
+        }
+        if (commodities === true) {
+            parsed.push(COMMODITY_REALM_ID);
+        }
+        idsToClean = [...new Set(parsed)];
+        if (!idsToClean.length) {
+            throw new ApiError(400, 'No se indico ningun reino para borrar.');
+        }
+    } else {
+        throw new ApiError(400, 'Parametro "realms" invalido.');
+    }
+
+    clearing = true;
+    try {
+        const cleaned = await CleanData.cleanRealmData(idsToClean, {region: 'us'});
+        if (
+            cleaned.remainingRealmIds.length > 0 &&
+            fs.existsSync(REALMS_FILE) &&
+            fs.existsSync(ITEMS_ALL_FILE)
+        ) {
+            await rebuildDeals();
+        }
+        if (!child) {
+            current = null;
+        }
+        console.log(
+            `[scan] Datos guardados borrados: ${cleaned.removedIds.length} reino(s) eliminado(s), ` +
+            `${cleaned.remainingRealmIds.length} restante(s).`
+        );
+
+        return {
+            cleared: true,
+            removedIds: cleaned.removedIds,
+            remainingRealms: cleaned.remainingRealmIds.length,
+        };
+    } finally {
+        clearing = false;
+    }
+}
+
 function cancel() {
     if (!child) {
         throw new ApiError(409, 'No hay ningun escaneo en curso.');
@@ -270,7 +388,7 @@ function startAutoScan() {
     }
     const tick = async () => {
         nextAutoAt = Date.now() + autoMinutes * 60 * 1000;
-        if (child) {
+        if (child || clearing) {
             return;
         }
         try {
@@ -294,4 +412,4 @@ function stopForShutdown() {
     }
 }
 
-module.exports = {ApiError, getStatus, start, cancel, isRunning, startAutoScan, stopForShutdown};
+module.exports = {ApiError, getStatus, start, clear, cancel, isRunning, startAutoScan, stopForShutdown};

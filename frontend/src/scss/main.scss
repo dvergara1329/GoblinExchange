@@ -446,7 +446,13 @@ body {
       user-select: none;
       width: 34em;
 
-      h3 {margin: 0 0 $marginStep}
+      h3 {margin: 0 0 $marginStep * 0.4}
+      .scan-last-run {
+        color: $text30;
+        font-size: 88%;
+        margin: 0 0 $marginStep * 0.85;
+      }
+      .scan-last-run:empty {display: none}
 
       label {cursor: pointer}
       input[type="radio"], input[type="checkbox"] {
@@ -463,6 +469,17 @@ body {
         .scan-options-title {color: $text30; font-size: 90%; margin-bottom: $marginStep * 0.4}
         .scan-option {display: block; padding: 2px 0}
         .scan-option-locked {color: $text30; cursor: default}
+        .scan-option-danger {color: #ffb88c}
+        .scan-clean-warning {
+          background-color: rgba(180, 70, 40, 0.16);
+          border: 1px solid rgba(220, 110, 70, 0.45);
+          border-radius: $borderRadius * 0.5;
+          color: #ffd3b6;
+          font-size: 85%;
+          line-height: 1.35;
+          margin: $marginStep * 0.35 0 $marginStep * 0.5;
+          padding: $marginStep * 0.45 $marginStep * 0.6;
+        }
 
         .scan-categories-header {
           align-items: center;
@@ -564,11 +581,21 @@ body {
 
       .scan-actions {
         display: flex;
-        gap: $marginStep;
+        flex-wrap: wrap;
+        gap: $marginStep * 0.75;
         margin-top: $marginStep;
 
-        button {flex: 0 0 auto; padding: 2px $marginStep * 1.5}
+        button {flex: 0 0 auto; padding: 2px $marginStep * 1.25}
         button.scan-start {@include button-red(); font-size: $fontSizeFriz * 0.9}
+        button.scan-clear {
+          background-color: #3a1f1d;
+          border-color: #6d3632;
+          color: #ffcdc7;
+          font-size: $fontSizeFriz * 0.85;
+        }
+        button.scan-clear:hover:not(:disabled) {
+          background-color: #4f2825;
+        }
         button:disabled {opacity: 0.5}
       }
 
