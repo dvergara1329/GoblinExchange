@@ -11,6 +11,7 @@ import {init as LocalesInit} from "./Locales";
 import Realms from "./Realms";
 import {init as ScanInit} from "./Scan";
 import Search from "./Search";
+import Settings from "./Settings";
 import * as Types from "./Types";
 import UndermineMigration from "./UndermineMigration";
 
@@ -24,6 +25,8 @@ async function init() {
     if (UndermineMigration.abortInit()) {
         return;
     }
+
+    await Settings.init();
 
     let hsTag = ce('script', {
         src: 'highstock-10.3.3.js',
@@ -148,10 +151,6 @@ async function init() {
             if (hashRealm && hashRealm.product !== product) {
                 history.replaceState(null, '', location.pathname + location.search);
             }
-        }
-        const expansionSelect = qs('.main .search-bar .filter select.expansion') as HTMLSelectElement | null;
-        if (expansionSelect && product === Types.Product.Forever) {
-            expansionSelect.selectedIndex = 0;
         }
         if (welcome) {
             welcome.style.display = '';

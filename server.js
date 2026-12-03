@@ -21,6 +21,7 @@ const DIST_DIR = path.resolve(ROOT_DIR, 'frontend', 'dist');
 const JSON_DIR = path.resolve(ROOT_DIR, 'frontend', 'json');
 const REALMS_DIR = path.resolve(ROOT_DIR, 'backend', 'realms');
 const DATA_DIR = path.resolve(ROOT_DIR, 'backend', 'data');
+const SETTINGS_FILE = path.resolve(DATA_DIR, 'settings.json');
 
 const MIME_TYPES = {
     '.html': 'text/html; charset=utf-8',
@@ -411,6 +412,40 @@ function readJsonBody(req) {
     });
 }
 
+async function readSettingsFile() {
+    try {
+        const raw = await fsp.readFile(SETTINGS_FILE, 'utf8');
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            return parsed;
+        }
+    } catch (err) {
+        if (err && err.code !== 'ENOENT') {
+            console.error('[settings] No se pudo leer settings.json:', err.message);
+        }
+    }
+
+    return {};
+}
+
+async function writeSettingsFile(settings) {
+    if (!settings || typeof settings !== 'object' || Array.isArray(settings)) {
+        throw new Scan.ApiError(400, 'El cuerpo de configuracion debe ser un objeto JSON.');
+    }
+    await fsp.mkdir(DATA_DIR, {recursive: true});
+    const tmpPath = `${SETTINGS_FILE}.atomicWrite.${process.pid}.${Date.now()}`;
+    const payload = JSON.stringify(settings, null, 2) + '\n';
+    await fsp.writeFile(tmpPath, payload, 'utf8');
+    try {
+        await fsp.rename(tmpPath, SETTINGS_FILE);
+    } catch (err) {
+        try {
+            await fsp.unlink(tmpPath);
+        } catch {}
+        throw err;
+    }
+}
+
 async function handleApi(req, res, pathname) {
     try {
         // Only this machine may drive scans: check the socket, the Host header (DNS rebinding) and the Origin (CSRF).
@@ -427,6 +462,21 @@ async function handleApi(req, res, pathname) {
             if (!ALLOWED_HOSTS.has(originHost)) {
                 throw new Scan.ApiError(403, 'Origen no permitido.');
             }
+        }
+
+        if (pathname === '/api/settings') {
+            if (req.method === 'GET' || req.method === 'HEAD') {
+                return sendJson(res, 200, await readSettingsFile());
+            }
+            if (req.method === 'POST') {
+                if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) {
+                    throw new Scan.ApiError(415, 'Se requiere Content-Type: application/json.');
+                }
+                const body = await readJsonBody(req);
+                await writeSettingsFile(body);
+                return sendJson(res, 200, {ok: true});
+            }
+            throw new Scan.ApiError(405, 'Metodo no permitido.');
         }
 
         if (pathname === '/api/scan/status' && (req.method === 'GET' || req.method === 'HEAD')) {

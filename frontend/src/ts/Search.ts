@@ -18,6 +18,7 @@ import Hash from "./Hash";
 import * as Items from "./Items";
 import {getWowheadDomain, getProductGlobalStrings, GlobalString} from "./Locales";
 import Realms from "./Realms";
+import Settings from "./Settings";
 import Suggestions from "./Suggestions";
 import * as Types from "./Types";
 
@@ -67,6 +68,93 @@ const my: ModuleVars = {
     rows: [],
 };
 
+let restoringFilters = false;
+
+function syncArbitrageDisabledState(checked: boolean) {
+    qsa('.main .search-bar .filter .arbitrage-mode-ignored').forEach(label => {
+        label.classList.toggle('disabled', checked);
+        const input = label.querySelector('input');
+        if (input) {
+            input.disabled = checked;
+        }
+    });
+}
+
+function selectOptionByValue(select: HTMLSelectElement | null, value: string): boolean {
+    if (!select) {
+        return false;
+    }
+    const idx = Array.from(select.options).findIndex(opt => opt.value === value);
+    if (idx >= 0) {
+        select.selectedIndex = idx;
+        return true;
+    }
+    return false;
+}
+
+function applyGlobalFiltersFromSettings() {
+    const s = Settings.get();
+    restoringFilters = true;
+    try {
+        const arbitrage = getArbitrageModeControl();
+        if (arbitrage) {
+            arbitrage.checked = !!s.arbitrageMode;
+            syncArbitrageDisabledState(arbitrage.checked);
+        }
+        const regionMedian = getRegionMedianControl();
+        if (regionMedian) {
+            regionMedian.checked = !!s.showRegionMedian;
+        }
+        const transmog = qs('.main .search-bar .filter [name="transmog-mode"]') as HTMLInputElement | null;
+        if (transmog) {
+            transmog.checked = !!s.transmogMode;
+        }
+        const vendorFlip = qs('.main .search-bar .filter [name="vendor-flip"]') as HTMLInputElement | null;
+        if (vendorFlip) {
+            vendorFlip.checked = !!s.vendorFlip;
+        }
+        const outOfStock = qs('.main .search-bar .filter [name="out-of-stock"]') as HTMLInputElement | null;
+        if (outOfStock) {
+            outOfStock.checked = s.outOfStock ?? true;
+        }
+        const rarityFrom = qs('.main .search-bar .filter select.rarity[name="rarity-from"]') as HTMLSelectElement | null;
+        const rarityTo = qs('.main .search-bar .filter select.rarity[name="rarity-to"]') as HTMLSelectElement | null;
+        if (rarityFrom && rarityTo) {
+            selectOptionByValue(rarityFrom, String(s.rarityFrom ?? 0));
+            selectOptionByValue(rarityTo, String(s.rarityTo ?? 5));
+            rarityFrom.dispatchEvent(new Event('change'));
+            rarityTo.dispatchEvent(new Event('change'));
+        }
+    } finally {
+        restoringFilters = false;
+    }
+}
+
+function applyProductFiltersFromSettings(product: Types.Product) {
+    const ps = Settings.getProduct(product);
+    restoringFilters = true;
+    try {
+        const levelMin = qs('.main .search-bar .filter input[name="level-min"]') as HTMLInputElement | null;
+        if (levelMin) {
+            levelMin.value = ps.levelMin ?? '';
+        }
+        const levelMax = qs('.main .search-bar .filter input[name="level-max"]') as HTMLInputElement | null;
+        if (levelMax) {
+            levelMax.value = ps.levelMax ?? '';
+        }
+        const expansionSelect = qs('.main .search-bar .filter select.expansion') as HTMLSelectElement | null;
+        if (expansionSelect) {
+            if (product === Types.Product.Forever) {
+                expansionSelect.selectedIndex = 0;
+            } else if (!selectOptionByValue(expansionSelect, ps.era ?? '')) {
+                expansionSelect.selectedIndex = 0;
+            }
+        }
+    } finally {
+        restoringFilters = false;
+    }
+}
+
 /**
  * Manages the search result list.
  */
@@ -75,15 +163,7 @@ const Search = {
      * Returns the current list of favorite item keys.
      */
     getFavorites(): Types.ItemKeyString[] {
-        let favorites;
-        const key = Realms.getCurrentProduct() === Types.Product.Forever ? 'favorites-forever' : 'favorites';
-        try {
-            favorites = localStorage.getItem(key);
-        } catch (e) {
-            // Ignore
-        }
-
-        return favorites ? favorites.split(',') : [];
+        return (Settings.getProduct(Realms.getCurrentProduct()).favorites ?? []).slice();
     },
 
     /**
@@ -106,22 +186,102 @@ const Search = {
 
         qs('.main .search-bar .deals')?.addEventListener('click', () => Search.perform(false, true));
 
-        try {
-            getRegionMedianControl().checked = !!localStorage.getItem('show-region-median');
-        } catch (e) {
-            // Oh well.
-        }
+        applyGlobalFiltersFromSettings();
+        applyProductFiltersFromSettings(Realms.getCurrentProduct());
+
+        const canPersist = () => !restoringFilters && !Settings.isApplyingHash();
 
         {
             const checkbox = getArbitrageModeControl();
-            checkbox.addEventListener('click', () => {
-                qsa('.main .search-bar .filter .arbitrage-mode-ignored').forEach(label => {
-                    label.classList.toggle('disabled', checkbox.checked);
-                    const input = label.querySelector('input');
-                    input && (input.disabled = checkbox.checked);
-                });
+            checkbox.addEventListener('change', () => {
+                syncArbitrageDisabledState(checkbox.checked);
+                if (canPersist()) {
+                    Settings.update({arbitrageMode: checkbox.checked});
+                }
             });
-            checkbox.checked = false;
+        }
+
+        {
+            const regionMedian = getRegionMedianControl();
+            regionMedian?.addEventListener('change', () => {
+                if (canPersist()) {
+                    Settings.update({showRegionMedian: regionMedian.checked});
+                }
+            });
+        }
+
+        {
+            const transmog = qs('.main .search-bar .filter [name="transmog-mode"]') as HTMLInputElement | null;
+            transmog?.addEventListener('change', () => {
+                if (canPersist()) {
+                    Settings.update({transmogMode: transmog.checked});
+                }
+            });
+            const vendorFlip = qs('.main .search-bar .filter [name="vendor-flip"]') as HTMLInputElement | null;
+            vendorFlip?.addEventListener('change', () => {
+                if (canPersist()) {
+                    Settings.update({vendorFlip: vendorFlip.checked});
+                }
+            });
+            const outOfStock = qs('.main .search-bar .filter [name="out-of-stock"]') as HTMLInputElement | null;
+            outOfStock?.addEventListener('change', () => {
+                if (canPersist()) {
+                    Settings.update({outOfStock: outOfStock.checked});
+                }
+            });
+        }
+
+        {
+            const rarityFrom = qs('.main .search-bar .filter select.rarity[name="rarity-from"]') as HTMLSelectElement | null;
+            const rarityTo = qs('.main .search-bar .filter select.rarity[name="rarity-to"]') as HTMLSelectElement | null;
+            const persistRarity = () => {
+                if (canPersist() && rarityFrom && rarityTo) {
+                    const fromNum = parseInt(rarityFrom.value, 10);
+                    const toNum = parseInt(rarityTo.value, 10);
+                    Settings.update({
+                        rarityFrom: Number.isFinite(fromNum) ? fromNum : 0,
+                        rarityTo: Number.isFinite(toNum) ? toNum : 5,
+                    });
+                }
+            };
+            rarityFrom?.addEventListener('change', persistRarity);
+            rarityTo?.addEventListener('change', persistRarity);
+        }
+
+        {
+            const expansionSelect = qs('.main .search-bar .filter select.expansion') as HTMLSelectElement | null;
+            expansionSelect?.addEventListener('change', () => {
+                if (canPersist() && Realms.getCurrentProduct() !== Types.Product.Forever) {
+                    Settings.updateProduct(Realms.getCurrentProduct(), {era: expansionSelect.value});
+                }
+            });
+        }
+
+        {
+            const levelMin = qs('.main .search-bar .filter input[name="level-min"]') as HTMLInputElement | null;
+            const levelMax = qs('.main .search-bar .filter input[name="level-max"]') as HTMLInputElement | null;
+            let levelTimer: number | undefined;
+            const persistLevels = () => {
+                window.clearTimeout(levelTimer);
+                levelTimer = undefined;
+                if (canPersist()) {
+                    Settings.updateProduct(Realms.getCurrentProduct(), {
+                        levelMin: levelMin?.value.trim() ?? '',
+                        levelMax: levelMax?.value.trim() ?? '',
+                    });
+                }
+            };
+            const scheduleLevels = () => {
+                if (!canPersist()) {
+                    return;
+                }
+                window.clearTimeout(levelTimer);
+                levelTimer = window.setTimeout(persistLevels, 300);
+            };
+            levelMin?.addEventListener('input', scheduleLevels);
+            levelMin?.addEventListener('change', persistLevels);
+            levelMax?.addEventListener('input', scheduleLevels);
+            levelMax?.addEventListener('change', persistLevels);
         }
 
         /**
@@ -154,8 +314,9 @@ const Search = {
         });
 
         Suggestions.init();
-        Realms.registerProductCallback(() => {
+        Realms.registerProductCallback(product => {
             updateFavoritesButton(Search.getFavorites().length > 0);
+            applyProductFiltersFromSettings(product);
         });
     },
 
@@ -193,14 +354,8 @@ const Search = {
         Detail.hide();
         emptyItemList();
         Realms.savePreferredRealm();
-        try {
-            if (getRegionMedianControl().checked) {
-                localStorage.setItem('show-region-median', '1');
-            } else {
-                localStorage.removeItem('show-region-median');
-            }
-        } catch (e) {
-            console.error('Could not update localStorage for show-region-median', e);
+        if (!Settings.isApplyingHash()) {
+            Settings.update({showRegionMedian: getRegionMedianControl().checked});
         }
 
         let searchTypeName = 'search';
@@ -693,15 +848,9 @@ function getPreferredSort(): {columnPos: SortableColumn, dir: SortDirection} {
         return result;
     }
 
-    let categorySorts: CategorySorts = {};
-    try {
-        categorySorts = JSON.parse(localStorage.getItem('category-sort') || '{}');
-    } catch (e) {
-        // Ignore
-    }
-
+    const categorySorts: CategorySorts = Settings.get().categorySort ?? {};
     const storedValue = categorySorts[categoryClass];
-    if (storedValue !== null) {
+    if (storedValue != null) {
         if (storedValue < 0) {
             result.dir = SortDirection.Descending;
 
@@ -748,18 +897,8 @@ function onRowLeave(event: MouseEvent) {
  * @param {ItemKeyString[]} favorites
  */
 function setFavorites(favorites: Types.ItemKeyString[]) {
-    const key = Realms.getCurrentProduct() === Types.Product.Forever ? 'favorites-forever' : 'favorites';
-    try {
-        if (favorites.length) {
-            localStorage.setItem(key, favorites.join(','));
-        } else {
-            localStorage.removeItem(key);
-        }
-        updateFavoritesButton(favorites.length > 0);
-    } catch (e) {
-        alert('Could not save favorites to your browser! ' + e);
-        updateFavoritesButton(false);
-    }
+    Settings.updateProduct(Realms.getCurrentProduct(), {favorites: favorites.slice()});
+    updateFavoritesButton(favorites.length > 0);
 }
 
 /**
@@ -771,20 +910,9 @@ function setPreferredSort(columnPos: SortableColumn, dir: SortDirection) {
         return;
     }
 
-    let categorySorts: CategorySorts = {};
-    try {
-        categorySorts = JSON.parse(localStorage.getItem('category-sort') || '{}');
-    } catch (e) {
-        // Ignore
-    }
-
+    const categorySorts: CategorySorts = {...(Settings.get().categorySort ?? {})};
     categorySorts[categoryClass] = columnPos * (dir === SortDirection.Ascending ? 1 : -1);
-
-    try {
-        localStorage.setItem('category-sort', JSON.stringify(categorySorts));
-    } catch (e) {
-        // Ignore
-    }
+    Settings.update({categorySort: categorySorts});
 }
 
 /**

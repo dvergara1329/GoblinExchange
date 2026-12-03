@@ -10,6 +10,7 @@ import {ItemClass} from "./Items";
 import {registerCallback as registerLocaleCallback, getCurrent as getCurrentLocale} from "./Locales";
 import Progress from "./Progress";
 import Realms from "./Realms";
+import Settings from "./Settings";
 import * as Types from "./Types";
 
 type Category = {
@@ -63,6 +64,20 @@ const my: ModuleVars = {
 
     detailColumn: undefined,
 };
+
+let restoringCategory = false;
+
+function persistSelectedCategory() {
+    if (restoringCategory || Settings.isApplyingHash()) {
+        return;
+    }
+    if (my.classId === ItemClass.WowToken) {
+        return;
+    }
+    Settings.updateProduct(Realms.getCurrentProduct(), {
+        categoryHash: my.hashCode ?? '',
+    });
+}
 
 /**
  * Manages the categories sidebar list.
@@ -293,6 +308,16 @@ const Categories = {
 
         registerLocaleCallback(onLocaleChange);
         Realms.registerProductCallback(onLocaleChange);
+
+        const savedHash = Settings.getProduct(Realms.getCurrentProduct()).categoryHash;
+        if (savedHash && savedHash !== `${ItemClass.WowToken}`) {
+            restoringCategory = true;
+            try {
+                Categories.setHashCode(savedHash);
+            } finally {
+                restoringCategory = false;
+            }
+        }
     },
 
     /**
@@ -380,6 +405,8 @@ function clickCategory(catDiv: HTMLDivElement) {
         // Exit WoW Token mode.
         Detail.hide();
     }
+
+    persistSelectedCategory();
 }
 
 /**
@@ -435,6 +462,8 @@ function clickSubCategory(subCatDiv: HTMLDivElement) {
         const catDiv = qs(selector) as HTMLDivElement|undefined;
         my.hashCode = catDiv ? catDiv.dataset.hashCode : subCatDiv.dataset.parentClass;
     }
+
+    persistSelectedCategory();
 }
 
 /**
@@ -471,6 +500,8 @@ function clickSubSubCategory(subsubCatDiv: HTMLDivElement) {
             clickSubCategory(subCatDiv);
         }
     }
+
+    persistSelectedCategory();
 }
 
 /**

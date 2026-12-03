@@ -6,6 +6,7 @@ import {createElement as ce, productAvailable, querySelector as qs} from "./util
 import Progress from "./Progress";
 import {FactionSlug, Product} from "./Types";
 import Realms from "./Realms";
+import Settings from "./Settings";
 
 export enum Locale {
     enus = 'enus',
@@ -163,7 +164,7 @@ export const getWowheadPathPrefix = (product ?: Product): string => {
  * Sets up any controls and reads the user's preferred locale from local storage.
  */
 export async function init() {
-    let storedLocale = localStorage.getItem('locale') ?? '';
+    let storedLocale = Settings.get().locale ?? localStorage.getItem('locale') ?? '';
     if (isLocale(storedLocale)) {
         my.locale = storedLocale;
     }
@@ -201,11 +202,7 @@ async function changeLocale(sel: HTMLSelectElement) {
 
     my.locale = chosenLocale;
 
-    try {
-        localStorage.setItem('locale', my.locale);
-    } catch (e) {
-        // Ignore
-    }
+    Settings.update({locale: my.locale});
 
     await loadGlobalStrings();
 

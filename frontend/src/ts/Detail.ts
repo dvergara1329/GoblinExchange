@@ -18,6 +18,7 @@ import * as Items from "./Items";
 import {getWowheadDomain, getWowheadPathPrefix} from "./Locales";
 import Realms from "./Realms";
 import Search from "./Search";
+import Settings from "./Settings";
 import * as Types from "./Types";
 import {isPaid, showBenefitsText} from "./Account";
 
@@ -1729,11 +1730,7 @@ async function populateDetails(item: Types.Item, itemState: Types.ItemState) {
                 }
             }
 
-            try {
-                localStorage.setItem('other-realms-sort', `${sortCol * (dir === 'desc' ? -1 : 1)}`);
-            } catch (e) {
-                // Ignore
-            }
+            Settings.update({otherRealmsSort: sortCol * (dir === 'desc' ? -1 : 1)});
 
             headerTd.dataset.sort = dir;
             let table = headerTr.closest('table') as HTMLTableElement;
@@ -1826,8 +1823,8 @@ async function populateDetails(item: Types.Item, itemState: Types.ItemState) {
 
         regionElements.listTable = tbody;
         afterList = () => {
-            let sortNum = parseInt(localStorage.getItem('other-realms-sort') ?? '');
-            if (isNaN(sortNum)) {
+            let sortNum = Settings.get().otherRealmsSort;
+            if (typeof sortNum !== 'number' || !Number.isFinite(sortNum) || sortNum === 0) {
                 sortNum = 1;
             }
             const desc = sortNum < 0;
@@ -2083,17 +2080,18 @@ function makeSectionControls(parent: HTMLElement) {
         }
 
         try {
-            const orderString = localStorage.getItem('detail-section-order');
-            const savedOrder = orderString?.split(',') || [];
-            result.sort((a, b) => {
-                const aSaved = savedOrder.indexOf(a);
-                const bSaved = savedOrder.indexOf(b);
-                if (aSaved >= 0 && bSaved >= 0) {
-                    return aSaved - bSaved;
-                }
+            const savedOrder = Settings.get().detailSectionOrder ?? [];
+            if (savedOrder.length) {
+                result.sort((a, b) => {
+                    const aSaved = savedOrder.indexOf(a);
+                    const bSaved = savedOrder.indexOf(b);
+                    if (aSaved >= 0 && bSaved >= 0) {
+                        return aSaved - bSaved;
+                    }
 
-                return SECTION_KEYS.indexOf(a) - SECTION_KEYS.indexOf(b);
-            });
+                    return SECTION_KEYS.indexOf(a) - SECTION_KEYS.indexOf(b);
+                });
+            }
         } catch (e) {
             // Use default.
         }
@@ -2150,11 +2148,7 @@ function makeSectionControls(parent: HTMLElement) {
         const relativeIndex = sectionOrder.indexOf(relativeNode.dataset.sectionKey ?? 'null');
         sectionOrder.splice(relativeIndex + Math.max(0, direction), 0, sectionKey);
 
-        try {
-            localStorage.setItem('detail-section-order', sectionOrder.join(','));
-        } catch (e) {
-            // do nothing.
-        }
+        Settings.update({detailSectionOrder: sectionOrder.slice()});
 
         updateSections(sectionOrder);
         const sectionNode = parent.querySelector(`[data-section-key="${sectionKey}"]`) as HTMLElement;

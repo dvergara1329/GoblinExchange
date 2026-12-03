@@ -6,6 +6,7 @@ import Detail from "./Detail";
 import {getItemByKey, parseKey, stringifyKeyParts} from "./Items";
 import Realms from "./Realms";
 import Search from "./Search";
+import Settings from "./Settings";
 import * as Types from "./Types";
 
 /**
@@ -268,35 +269,41 @@ async function performSearch(
         rmax = rmin;
     }
 
-    Categories.setHashCode(catHash);
-    ([
-        ['.rarity[name="rarity-from"]', `${rmin}`],
-        ['.rarity[name="rarity-to"]', `${rmax}`],
-        ['.expansion', `${expansion ?? ''}`],
-    ] as [string, string][]).forEach(([selector, value]) => {
-        const sel = qs(`.main .search-bar .filter select${selector}`) as HTMLSelectElement;
-        Array.from(sel.options).forEach((opt, index) => {
-            if (opt.value === value) {
-                sel.selectedIndex = index;
-            }
+    Settings.setApplyingHash(true);
+    try {
+        Categories.setHashCode(catHash);
+        ([
+            ['.rarity[name="rarity-from"]', `${rmin}`],
+            ['.rarity[name="rarity-to"]', `${rmax}`],
+            ['.expansion', `${expansion ?? ''}`],
+        ] as [string, string][]).forEach(([selector, value]) => {
+            const sel = qs(`.main .search-bar .filter select${selector}`) as HTMLSelectElement;
+            Array.from(sel.options).forEach((opt, index) => {
+                if (opt.value === value) {
+                    sel.selectedIndex = index;
+                }
+            });
+            sel.dispatchEvent(new Event('change'));
         });
-        sel.dispatchEvent(new Event('change'));
-    });
-    (qs('.main .search-bar input[name="level-min"]') as HTMLInputElement).value = `${lmin ?? ''}`;
-    (qs('.main .search-bar input[name="level-max"]') as HTMLInputElement).value = `${lmax ?? ''}`;
-    (qs('.main .search-bar .filter [name="transmog-mode"]') as HTMLInputElement).checked = transmogMode;
-    (qs('.main .search-bar .filter [name="vendor-flip"]') as HTMLInputElement).checked = vendorFlip;
-    (qs('.main .search-bar .filter [name="out-of-stock"]') as HTMLInputElement).checked = outOfStock;
-    {
-        const checkbox = qs('.main .search-bar .filter [name="arbitrage-mode"]') as HTMLInputElement;
-        if (checkbox.checked !== arbitrage) {
-            checkbox.click();
+        (qs('.main .search-bar input[name="level-min"]') as HTMLInputElement).value = `${lmin ?? ''}`;
+        (qs('.main .search-bar input[name="level-max"]') as HTMLInputElement).value = `${lmax ?? ''}`;
+        (qs('.main .search-bar .filter [name="transmog-mode"]') as HTMLInputElement).checked = transmogMode;
+        (qs('.main .search-bar .filter [name="vendor-flip"]') as HTMLInputElement).checked = vendorFlip;
+        (qs('.main .search-bar .filter [name="out-of-stock"]') as HTMLInputElement).checked = outOfStock;
+        {
+            const checkbox = qs('.main .search-bar .filter [name="arbitrage-mode"]') as HTMLInputElement;
+            if (checkbox.checked !== arbitrage) {
+                checkbox.checked = arbitrage;
+                checkbox.dispatchEvent(new Event('change'));
+            }
         }
+
+        (qs('.main .search-bar input[type="text"]') as HTMLInputElement).value = searchText;
+
+        await Search.perform(searchType === 'favorites', searchType === 'deals');
+    } finally {
+        Settings.setApplyingHash(false);
     }
-
-    (qs('.main .search-bar input[type="text"]') as HTMLInputElement).value = searchText;
-
-    await Search.perform(searchType === 'favorites', searchType === 'deals');
 }
 
 /**
@@ -318,7 +325,12 @@ const read = async function (): Promise<boolean> {
         // Didn't recognize realm.
         return false;
     }
-    await Realms.setCurrentRealm(realm);
+    Settings.setApplyingHash(true);
+    try {
+        await Realms.setCurrentRealm(realm);
+    } finally {
+        Settings.setApplyingHash(false);
+    }
 
     let match = /^\d+(?:-\d+(?:-\d+)?)?$/.exec(hashParts[1]);
     if (match) {

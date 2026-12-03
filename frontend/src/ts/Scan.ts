@@ -11,6 +11,7 @@ import Categories from "./Categories";
 import Realms from "./Realms";
 import ScanState, {ClearProgress, FINISHED_PHASES, ScanCoverage, ScanProgress, ScanStatus} from "./ScanState";
 import Search from "./Search";
+import Settings from "./Settings";
 import * as Types from "./Types";
 
 const COMMODITY_REALM_ID = 0x7F00;
@@ -23,8 +24,6 @@ const POLL_IDLE_AUTO = 15 * MS_SEC;
 const POLL_ERROR_RETRY = 10 * MS_SEC;
 const ELAPSED_TICK_MS = 1000;
 const ETA_EMA_ALPHA = 0.28;
-const STORAGE_KEY_CATEGORIES_MAINLINE = 'scan-categories';
-const STORAGE_KEY_CATEGORIES_FOREVER = 'scan-categories-forever';
 
 type ScanCategoryDef = {
     classId: number;
@@ -85,10 +84,6 @@ function activeRegion(): Types.Region {
 
 function hasRegionalCommodities(): boolean {
     return Auctions.hasRegionalCommodities(activeRegion());
-}
-
-function categoryStorageKey(): string {
-    return isForever() ? STORAGE_KEY_CATEGORIES_FOREVER : STORAGE_KEY_CATEGORIES_MAINLINE;
 }
 
 function classIdToSlug(classId: number): string {
@@ -376,40 +371,45 @@ function getDisplayedEtaMs(scan: ScanProgress|null|undefined): number|null {
     return Math.max(MS_SEC, drifted);
 }
 
+function loadScanSettings(product: Types.Product) {
+    const s = Settings.get();
+    const ps = Settings.getProduct(product);
+    my.history = s.scanHistory ?? false;
+    my.commodities = s.scanCommodities ?? false;
+    my.clean = s.scanClean ?? false;
+    if (s.scanConcurrency != null && THREAD_OPTIONS.includes(s.scanConcurrency)) {
+        my.concurrency = s.scanConcurrency;
+        my.concurrencyCustom = true;
+    }
+    my.mode = ps.scanMode ?? 'all';
+    my.selected = new Set(ps.scanManualRealms ?? []);
+}
+
+function saveManualRealms() {
+    Settings.updateProduct(activeProduct(), {
+        scanManualRealms: [...my.selected],
+    });
+}
+
 function loadStoredCategories(available: ScanCategoryDef[]) {
     const validSlugs = new Set(available.map(c => c.slug));
-    try {
-        const raw = localStorage.getItem(categoryStorageKey());
-        if (!raw || raw === 'all') {
-            my.categoriesAll = true;
-            my.selectedCategories = new Set(validSlugs);
-            return;
-        }
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-            const kept = parsed.map(v => String(v)).filter(slug => validSlugs.has(slug));
-            my.selectedCategories = new Set(kept);
-            my.categoriesAll = kept.length === validSlugs.size && validSlugs.size > 0;
-            return;
-        }
-    } catch (e) {
-        // Ignore storage errors.
+    const stored = Settings.getProduct(activeProduct()).scanCategories ?? 'all';
+    if (stored === 'all') {
+        my.categoriesAll = true;
+        my.selectedCategories = new Set(validSlugs);
+        return;
     }
-    my.categoriesAll = true;
-    my.selectedCategories = new Set(validSlugs);
+    const kept = stored.map(v => String(v)).filter(slug => validSlugs.has(slug));
+    my.selectedCategories = new Set(kept);
+    my.categoriesAll = kept.length === validSlugs.size && validSlugs.size > 0;
 }
 
 function saveStoredCategories(available: ScanCategoryDef[]) {
     my.categoriesTouched = true;
     my.categoriesAll = available.length > 0 && available.every(c => my.selectedCategories.has(c.slug));
-    try {
-        localStorage.setItem(
-            categoryStorageKey(),
-            my.categoriesAll ? 'all' : JSON.stringify([...my.selectedCategories])
-        );
-    } catch (e) {
-        // Ignore storage errors.
-    }
+    Settings.updateProduct(activeProduct(), {
+        scanCategories: my.categoriesAll ? 'all' : [...my.selectedCategories],
+    });
 }
 
 function getCategoryPayload(): 'all'|string[] {
@@ -484,17 +484,21 @@ function rebuildRealmList() {
     }
     ee(refs.realmList);
     my.rows.clear();
-    my.selected.clear();
+    const savedManual = new Set(Settings.getProduct(activeProduct()).scanManualRealms ?? []);
+    const validIds = new Set<number>();
 
     connectedRealms().forEach(cr => {
+        validIds.add(cr.id);
         const {name: crName, names} = Realms.getConnectedRealmNames(cr);
         const checkbox = ce('input', {type: 'checkbox'});
+        checkbox.checked = savedManual.has(cr.id);
         checkbox.addEventListener('change', () => {
             if (checkbox.checked) {
                 my.selected.add(cr.id);
             } else {
                 my.selected.delete(cr.id);
             }
+            saveManualRealms();
             renderPanel();
         });
         const time = ce('span', {className: 'scan-realm-time'});
@@ -509,6 +513,8 @@ function rebuildRealmList() {
         refs.realmList.appendChild(row);
         my.rows.set(cr.id, {row, checkbox, time, search: names.join(' ').toLocaleLowerCase()});
     });
+
+    my.selected = new Set([...savedManual].filter(id => validIds.has(id)));
 }
 
 const getButton = () => qs('.main .search-bar button.scan') as HTMLButtonElement|null;
@@ -1274,6 +1280,7 @@ function buildPanel() {
         const input = ce('input', {type: 'radio', name: 'scan-mode', value: mode});
         input.addEventListener('change', () => {
             my.mode = mode;
+            Settings.updateProduct(activeProduct(), {scanMode: mode});
             renderPanel();
         });
         const text = ce('span');
@@ -1295,11 +1302,13 @@ function buildPanel() {
                 my.selected.add(id);
             }
         });
+        saveManualRealms();
         renderPanel();
     });
     const selectNone = ce('a', {className: 'scan-link'}, ct('Desmarcar todos'));
     selectNone.addEventListener('click', () => {
         my.selected.clear();
+        saveManualRealms();
         renderPanel();
     });
     const selectCurrent = ce('a', {className: 'scan-link'}, ct('Mi reino'));
@@ -1307,6 +1316,7 @@ function buildPanel() {
         const realm = Realms.getCurrentRealm();
         if (realm) {
             my.selected.add(realm.connectedId);
+            saveManualRealms();
             renderPanel();
         }
     });
@@ -1334,6 +1344,7 @@ function buildPanel() {
     const history = ce('input', {type: 'checkbox'});
     history.addEventListener('change', () => {
         my.history = history.checked;
+        Settings.update({scanHistory: my.history});
         renderPanel();
     });
     const historyLabel = ce('label', {
@@ -1345,6 +1356,7 @@ function buildPanel() {
     const commodities = ce('input', {type: 'checkbox'});
     commodities.addEventListener('change', () => {
         my.commodities = commodities.checked;
+        Settings.update({scanCommodities: my.commodities});
         renderPanel();
     });
     const commoditiesLabel = ce('label', {
@@ -1361,6 +1373,7 @@ function buildPanel() {
     const clean = ce('input', {type: 'checkbox'});
     clean.addEventListener('change', () => {
         my.clean = clean.checked;
+        Settings.update({scanClean: my.clean});
         renderPanel();
     });
     const cleanLabel = ce('label', {
@@ -1540,6 +1553,7 @@ function buildPanel() {
         if (THREAD_OPTIONS.includes(parsed)) {
             my.concurrency = parsed;
             my.concurrencyCustom = true;
+            Settings.update({scanConcurrency: parsed});
             renderPanel();
         }
     });
@@ -1714,6 +1728,7 @@ export function init() {
     if (!button) {
         return;
     }
+    loadScanSettings(activeProduct());
     button.addEventListener('click', event => {
         event.stopPropagation();
         togglePanel();
@@ -1742,12 +1757,13 @@ export function init() {
         }
     });
     qs('.main .search-bar select.realm-select')?.addEventListener('change', () => renderPanel());
-    Realms.registerProductCallback(() => {
+    Realms.registerProductCallback(product => {
         my.categoriesTouched = false;
         my.categoriesSignature = '';
         my.resultMessage = '';
         my.error = '';
         my.filter = '';
+        loadScanSettings(product);
         if (my.refs) {
             my.refs.filter.value = '';
             rebuildRealmList();

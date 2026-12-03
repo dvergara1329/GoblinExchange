@@ -13,6 +13,7 @@ import {
     Locale
 } from "./Locales";
 import Progress from "./Progress";
+import Settings from "./Settings";
 import * as Types from "./Types";
 
 const REGIONS: Types.Region[] = [
@@ -109,6 +110,10 @@ function compareForeverRealms(a: Types.Realm, b: Types.Realm): number {
 }
 
 function getSavedRealmIdForProduct(product: Types.Product): Types.RealmID {
+    const saved = Settings.getProduct(product).realmId;
+    if (saved) {
+        return saved;
+    }
     try {
         const specific = localStorage.getItem(`realm-${product}`);
         if (specific) {
@@ -124,6 +129,13 @@ function getSavedRealmIdForProduct(product: Types.Product): Types.RealmID {
 }
 
 function getSavedProduct(): Types.Product {
+    const fromSettings = Settings.get().product;
+    if (fromSettings === Types.Product.Forever && productAvailable(Types.Product.Forever)) {
+        return Types.Product.Forever;
+    }
+    if (fromSettings === Types.Product.Mainline) {
+        return Types.Product.Mainline;
+    }
     try {
         const stored = localStorage.getItem('product');
         if (stored === Types.Product.Forever && productAvailable(Types.Product.Forever)) {
@@ -359,20 +371,16 @@ const Realms = {
      * Saves the current/given realm to localstorage as the preferred realm.
      */
     savePreferredRealm(realm?: Types.Realm) {
+        if (Settings.isApplyingHash()) {
+            return;
+        }
         realm = realm || Realms.getCurrentRealm();
         if (!realm) {
             return;
         }
 
-        try {
-            localStorage.setItem('product', realm.product);
-            localStorage.setItem(`realm-${realm.product}`, `${realm.id}`);
-            if (realm.product === Types.Product.Mainline) {
-                localStorage.setItem('realm', `${realm.id}`);
-            }
-        } catch (e) {
-            // Ignore
-        }
+        Settings.update({product: realm.product});
+        Settings.updateProduct(realm.product, {realmId: realm.id});
     },
 
     /**
@@ -385,10 +393,8 @@ const Realms = {
         const changed = product !== my.lastProduct;
         my.lastProduct = product;
         applyProductToDom(product);
-        try {
-            localStorage.setItem('product', product);
-        } catch (e) {
-            // Ignore
+        if (!Settings.isApplyingHash()) {
+            Settings.update({product});
         }
 
         const targetRealmId = preferredRealmId ?? getSavedRealmIdForProduct(product);
