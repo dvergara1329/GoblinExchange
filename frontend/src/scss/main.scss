@@ -966,6 +966,15 @@ body {
                   vertical-align: text-bottom;
                 }
               }
+              &.no-data-banner {
+                background-color: $background20;
+                td {
+                  color: $text30;
+                  font-size: 95%;
+                  line-height: 1.45;
+                  padding: $marginStep * 1.25 $marginStep * 1.5;
+                }
+              }
               @media (hover: hover) {
                 &:hover {
                   background: unset;
@@ -979,6 +988,7 @@ body {
               text-align: right;
               width: $priceWidth;
               .silver {display: inline-block; width: $silverWidth}
+              .no-data-price {color: $text30; opacity: 0.7}
 
               // Nonsense to handle the row-wide link.
               padding-top: 0;
@@ -1026,6 +1036,12 @@ body {
             &.quantity {
               padding-right: 1em;
               position: relative;
+              &.no-data {
+                font-size: 85%;
+                font-style: italic;
+                padding-right: 1.6em;
+                white-space: nowrap;
+              }
               .delta-timestamp {
                 font-size: 70%;
                 padding-left: 1em;
@@ -1141,6 +1157,23 @@ body {
             background-color: $panelBackground;
 
             flex: 14 1;
+
+            .no-data-banner {
+              background-color: $background15;
+              border: $thin solid $background40;
+              border-left: 3px solid $rowHighlightColor;
+              border-radius: $borderRadius;
+              color: $text20;
+              font-size: 95%;
+              line-height: 1.45;
+              margin: 0 (2 * $marginStep) $marginStep;
+              padding: $marginStep (1.5 * $marginStep);
+            }
+
+            .no-data-cell {
+              color: $text30;
+              font-style: italic;
+            }
 
             .title {
               align-items: center;
@@ -1586,11 +1619,19 @@ body {
               max-width: unset;
             }
 
-            .fast-mode-note {
+            .fast-mode-note, .no-data-note {
               color: $text30;
               font-size: 90%;
               line-height: 1.4;
               padding: $marginStep;
+            }
+
+            .no-data-note {
+              background-color: $background15;
+              border: $thin solid $background40;
+              border-radius: $borderRadius;
+              color: $text20;
+              margin: $marginStep;
             }
 
             table {
@@ -1892,4 +1933,15 @@ body > .wowhead-tooltip {max-width: 320px !important; width: auto !important;
   font-size: 75%;
 
   &:before {content: ' / '}
+}
+
+button.scan-open-inline {
+  @include button-red();
+  display: inline-block;
+  font-size: 85%;
+  height: auto;
+  line-height: 1.4;
+  margin-left: 0.4em;
+  padding: 0.15em 0.75em !important;
+  vertical-align: baseline;
 }

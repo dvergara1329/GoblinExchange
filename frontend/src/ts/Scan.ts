@@ -534,7 +534,7 @@ function renderPanel() {
     if (my.clean) {
         let warn = 'Se borraran state.bin y los archivos .bin por item de los reinos seleccionados' +
             (my.commodities ? ' y commodities (32512)' : '') +
-            ' antes de escanear, y se reconstruiran las medianas y arbitraje globales sin mezclar datos viejos.';
+            ' antes de escanear, y se reconstruiran las medianas y arbitraje globales sin mezclar datos viejos. El catalogo de items del buscador se mantiene intacto.';
         if (isFilteredCategories) {
             warn += ' Atencion: tienes un filtro de categorias activo; las categorias no seleccionadas quedaran vacias en esos reinos.';
         }
@@ -835,7 +835,7 @@ function buildPanel() {
                 ? '\n\nATENCION: tienes un filtro de categorias activo. Al borrar los datos antiguos, las categorias no seleccionadas quedaran vacias en esos reinos.'
                 : '';
             const confirmed = window.confirm(
-                `Se borraran los datos guardados de ${scopeText}${commText} (state.bin y archivos .bin por item) antes de escanear, y se reconstruiran region-us.bin y deals-us.bin sin datos viejos.${catWarn}\n\nDeseas continuar?`
+                `Se borraran los datos guardados de ${scopeText}${commText} (state.bin y archivos .bin por item) antes de escanear, y se reconstruiran region-us.bin y deals-us.bin sin datos viejos.\n\nEl catalogo de items del buscador se mantiene intacto.${catWarn}\n\nDeseas continuar?`
             );
             if (!confirmed) {
                 return;
@@ -862,7 +862,7 @@ function buildPanel() {
             ? `TODOS los datos guardados (${target.savedRealms} reino(s)${target.hasCommodities ? ' + commodities' : ''})`
             : `los datos guardados de ${target.savedRealms} reino(s) seleccionado(s)${target.hasCommodities ? ' y commodities (32512)' : ''}`;
         const confirmed = window.confirm(
-            `Se borraran ${scopeDesc} dentro de backend/data (state.bin y archivos .bin por item) y se reconstruira el estado global (region-us.bin y deals-us.bin).\n\nEsta accion no se puede deshacer. Continuar?`
+            `Se borraran ${scopeDesc} dentro de backend/data (state.bin y archivos .bin por item) y se reconstruira el estado global (region-us.bin y deals-us.bin).\n\nEl catalogo de items del buscador se mantiene intacto (los items sin datos mostraran "Sin datos" hasta que vuelvas a escanear).\n\nEsta accion no se puede deshacer. Continuar?`
         );
         if (!confirmed) {
             return;

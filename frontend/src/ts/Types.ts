@@ -99,12 +99,16 @@ export type ItemState = {
     snapshots: SummaryLine[];
     // A list of prices and bonus information, ordered by price ascending
     specifics: AuctionDetail[];
+    // False when no saved auction data exists for this item/realm yet
+    hasData?: boolean;
 }
 export type PricedItem = Item & {
     price: Money;
     quantity: number;
     regionMedian?: Money;
     snapshot: Timestamp;
+    noData?: boolean;
+    isCommodity?: boolean;
 }
 export type Realm = {
     category: string;
@@ -131,6 +135,8 @@ export type RealmState = {
     variants: Record<ItemID, Array<ItemKeyString>>;
     speciesVariants: Record<BattlePetSpeciesID, Array<ItemKeyString>>;
     bonusStatItems: Record<StatID, Array<ItemKeyString>>;
+    hasRealmData?: boolean;
+    hasCommodityData?: boolean;
 }
 export type RegionState = {
     region: Region;

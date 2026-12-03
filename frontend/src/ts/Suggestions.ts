@@ -135,7 +135,13 @@ async function update() {
     }
 
     lastSearch = typed;
-    const items = await Auctions.hydrateList(await Items.search(Items.SearchMode.Suggestions), {});
+    let items: Types.PricedItem[];
+    try {
+        items = await Auctions.hydrateList(await Items.search(Items.SearchMode.Suggestions), {});
+    } catch (e) {
+        console.debug('Could not load search suggestions', e);
+        return;
+    }
     if (lastSearch !== typed) {
         return;
     }

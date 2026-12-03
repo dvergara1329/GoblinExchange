@@ -77,11 +77,9 @@ const Auctions = {
      * Forces the next state requests to re-check the server, e.g. after a scan wrote new data.
      */
     invalidateCaches() {
-        [my.lastCommodityRealmState, my.lastRealmState, my.lastRegionState].forEach(state => {
-            if (state) {
-                state.checked = 0;
-            }
-        });
+        my.lastCommodityRealmState = undefined;
+        my.lastRealmState = undefined;
+        my.lastRegionState = undefined;
         my.lastSnapshotList = undefined;
     },
 
@@ -174,7 +172,9 @@ const Auctions = {
         if (updatedElement) {
             ee(updatedElement);
 
-            if (Date.now() - realmState.snapshot > 2 * MS_HOUR) {
+            if (realmState.snapshot === 0) {
+                updatedElement.appendChild(ct(realm.name + ': sin datos de subastas escaneados.'));
+            } else if (Date.now() - realmState.snapshot > 2 * MS_HOUR) {
                 updatedElement.appendChild(ct(realm.name + ' last updated '));
                 updatedElement.appendChild(ce('span', {
                     className: 'delta-timestamp',
@@ -291,12 +291,15 @@ const Auctions = {
 
         items.forEach(function (item) {
             const keyString = stringifyKeyParts(item.id, item.bonusLevel, item.bonusSuffix);
+            const isCommodity = (item.stack ?? 1) > 1;
 
             let pricedItem: Types.PricedItem = {
                 ...item,
                 price: 0,
                 quantity: 0,
                 snapshot: 0,
+                isCommodity,
+                noData: true,
             };
 
             if (arbitrage) {
@@ -304,6 +307,7 @@ const Auctions = {
                 if (cur) {
                     pricedItem.price = cur.min;
                     pricedItem.quantity = Math.round(cur.realms / regionRealmCount * 100);
+                    pricedItem.noData = false;
                 }
             } else {
                 const cur = realmState?.summary[keyString];
@@ -311,6 +315,7 @@ const Auctions = {
                     pricedItem.price = cur.price;
                     pricedItem.quantity = cur.quantity;
                     pricedItem.snapshot = cur.snapshot;
+                    pricedItem.noData = false;
                 }
             }
 
@@ -335,6 +340,8 @@ const Auctions = {
                 quantity,
                 regionMedian,
                 snapshot,
+                noData,
+                isCommodity,
                 ...result
             } = pricedItem;
 
@@ -359,7 +366,7 @@ async function fetchSnapshotList(): Promise<Record<Types.ConnectedRealmID, Types
 
     const response = await Progress.fetch('data/global/state.bin', {mode: 'same-origin'});
     if (!response.ok) {
-        throw "Unable to get global state";
+        return {};
     }
 
     if (my.lastSnapshotList?.data &&
@@ -467,6 +474,7 @@ async function getItemState(realm: Types.Realm, item: Types.Item, useCached: boo
         specifics: [],
         snapshots: [],
         daily: [],
+        hasData: false,
     };
 
     let basename = stringifyKeyParts(item.id, item.bonusLevel, item.bonusSuffix);
@@ -482,6 +490,8 @@ async function getItemState(realm: Types.Realm, item: Types.Item, useCached: boo
     if (!response.ok) {
         return result;
     }
+
+    result.hasData = true;
 
     const buffer = await response.arrayBuffer();
     const view = new DataView(buffer);
@@ -645,12 +655,38 @@ async function getRealmState(realm: Types.Realm): Promise<Types.RealmState> {
     ]);
 
     if (!response.ok) {
-        throw "Unable to get realm state for " + realm.connectedId;
+        if (isCommodityRealm) {
+            throw "Unable to get realm state for " + realm.connectedId;
+        }
+        const emptyResult: Types.RealmState = {
+            realm: {...realm},
+            snapshot: 0,
+            lastCheck: 0,
+            snapshots: [],
+            summary: {},
+            variants: {},
+            speciesVariants: {},
+            bonusStatItems: {},
+            hasRealmData: false,
+            hasCommodityData: !!commodityRealmState,
+        };
+        if (commodityRealmState) {
+            mergeCommodityData(emptyResult, commodityRealmState);
+        }
+        my.lastRealmState = {
+            id: realm.connectedId,
+            modified: null,
+            checked: Date.now(),
+            data: emptyResult,
+        };
+
+        return emptyResult;
     }
 
     if (
         lastState?.data &&
         lastState.id === realm.connectedId &&
+        lastState.modified !== null &&
         lastState.modified === response.headers.get('last-modified')
     ) {
         lastState.checked = Date.now();
@@ -692,6 +728,8 @@ async function getRealmState(realm: Types.Realm): Promise<Types.RealmState> {
         variants: {},
         speciesVariants: {},
         bonusStatItems: {},
+        hasRealmData: true,
+        hasCommodityData: !!commodityRealmState,
     };
     for (let remaining = view.getUint16(read(2), true); remaining > 0; remaining--) {
         result.snapshots.push(view.getUint32(read(4), true) * MS_SEC);
@@ -769,12 +807,27 @@ async function getRegionState(region: Types.Region): Promise<Types.RegionState> 
 
     const response = await Progress.fetch(`data/global/region-${region}.bin`, {mode: 'same-origin'});
     if (!response.ok) {
-        throw `Unable to get region state for ${region}`;
+        const emptyRegion: Types.RegionState = {
+            region,
+            arbitrage: {},
+            arbitrageVariants: {},
+            arbitrageSpeciesVariants: {},
+            items: {},
+        };
+        my.lastRegionState = {
+            region,
+            modified: null,
+            checked: Date.now(),
+            data: emptyRegion,
+        };
+
+        return emptyRegion;
     }
 
     if (
         my.lastRegionState?.data &&
         my.lastRegionState.region === region &&
+        my.lastRegionState.modified !== null &&
         my.lastRegionState.modified === response.headers.get('last-modified')
     ) {
         my.lastRegionState.checked = Date.now();
@@ -895,14 +948,20 @@ async function getSnapshotList(realm: Types.Realm): Promise<Types.Timestamp[]> {
 function mergeCommodityData(realmState: Types.RealmState, commodityRealmState: Types.RealmState) {
     let closestCache: Record<Types.Timestamp, Types.Timestamp> = {};
     let getClosestSnapshot = (commSnapshot: Types.Timestamp) => {
+        if (!realmState.snapshots.length) {
+            return closestCache[commSnapshot] = commSnapshot;
+        }
         let snapshots = realmState.snapshots.slice();
         snapshots.sort((a, b) => Math.abs(a - commSnapshot) - Math.abs(b - commSnapshot));
 
         return closestCache[commSnapshot] = snapshots[0];
-    }
+    };
 
     for (const [keyString, itemData] of Object.entries(commodityRealmState.summary)) {
-        itemData.snapshot = closestCache[itemData.snapshot] || getClosestSnapshot(itemData.snapshot);
-        realmState.summary[keyString] = itemData;
+        const mergedSnapshot = closestCache[itemData.snapshot] || getClosestSnapshot(itemData.snapshot);
+        realmState.summary[keyString] = {
+            ...itemData,
+            snapshot: mergedSnapshot,
+        };
     }
 }

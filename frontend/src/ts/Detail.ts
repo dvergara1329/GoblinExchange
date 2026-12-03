@@ -523,14 +523,36 @@ async function fetchOtherRealms(item: Types.Item, region: Types.Region): Promise
     return await Promise.all(toFetch);
 }
 
+function hasNoAuctionData(itemState: Types.ItemState): boolean {
+    return itemState.hasData === false || (itemState.snapshot === 0 && itemState.quantity === 0 && itemState.price === 0);
+}
+
+function buildNoDataNotice(item: Types.Item, itemState: Types.ItemState, className: string): HTMLDivElement {
+    const isCommodity = (item.stack ?? 1) > 1;
+    const msg = isCommodity
+        ? 'Sin datos. Haz un nuevo escaneo con "Incluir commodities" habilitado en Scan (este item es un commodity).'
+        : `Sin datos en ${itemState.realm.name}. Haz un nuevo escaneo en Scan para ver precios y disponibilidad.`;
+    const box = ce('div', {className}, ct(msg + ' '));
+    const btn = ce('button', {type: 'button', className: 'scan-open-inline'}, ct('Abrir Scan'));
+    btn.addEventListener('click', event => {
+        event.preventDefault();
+        event.stopPropagation();
+        document.dispatchEvent(new CustomEvent('undermine:open-scan'));
+    });
+    box.appendChild(btn);
+
+    return box;
+}
+
 /**
  * Populate the auctions list in the rightmost panel.
  */
 function populateAuctions(item: Types.Item, itemState: Types.ItemState) {
     const wowheadDomain = getWowheadDomain();
+    const noData = hasNoAuctionData(itemState);
 
     const availableSpan = qs('.main .main-result .item .back-bar .available') as HTMLSpanElement;
-    availableSpan.appendChild(ct(itemState.quantity.toLocaleString() + ' Available'));
+    availableSpan.appendChild(ct(noData ? 'Sin datos' : (itemState.quantity.toLocaleString() + ' Available')));
 
     const auctionsPanel = qs('.main .main-result .item .auctions') as HTMLDivElement;
     const scroller = ce('div', {className: 'scroller'});
@@ -540,7 +562,9 @@ function populateAuctions(item: Types.Item, itemState: Types.ItemState) {
     const table = ce('table');
     scroller.appendChild(table);
 
-    if (itemState.quantity > 0 && itemState.auctions.length === 0 && itemState.specifics.length === 0) {
+    if (noData) {
+        scroller.appendChild(buildNoDataNotice(item, itemState, 'no-data-note'));
+    } else if (itemState.quantity > 0 && itemState.auctions.length === 0 && itemState.specifics.length === 0) {
         scroller.appendChild(ce('div', {className: 'fast-mode-note'}, ct(
             'Modo rapido: solo se guardo el estado actual (precio y cantidad). ' +
             'Activa "Guardar historial por item" en Scan para ver cada subasta y los graficos historicos.'
@@ -821,6 +845,11 @@ async function populateDetails(item: Types.Item, itemState: Types.ItemState) {
         namePanel.appendChild(favSpan);
     }
 
+    const noData = hasNoAuctionData(itemState);
+    if (noData) {
+        scroller.appendChild(buildNoDataNotice(item, itemState, 'no-data-banner'));
+    }
+
     const sectionParent = ce('div', {className: 'section-parent'});
     scroller.appendChild(sectionParent);
 
@@ -860,7 +889,11 @@ async function populateDetails(item: Types.Item, itemState: Types.ItemState) {
         if (!itemState.quantity) {
             table.appendChild(tr = ce('tr'));
             tr.appendChild(ce('td', {}, ct('Last Seen')));
-            tr.appendChild(ce('td', {}, ce('span', {className: 'delta-timestamp', dataset: {timestamp: itemState.snapshot}})));
+            if (itemState.snapshot > 0) {
+                tr.appendChild(ce('td', {}, ce('span', {className: 'delta-timestamp', dataset: {timestamp: itemState.snapshot}})));
+            } else {
+                tr.appendChild(ce('td', {className: 'no-data-cell'}, ct('Sin datos')));
+            }
             tr.appendChild(ce('td'));
         }
 
@@ -1960,7 +1993,7 @@ async function populateDetails(item: Types.Item, itemState: Types.ItemState) {
                     let bar = ce('div', {
                         className: 'bar',
                         style: {
-                            height: `${entry[type] / max * 100}%`,
+                            height: `${max > 0 ? (entry[type] / max * 100) : 0}%`,
                         }
                     });
                     container.appendChild(bar);

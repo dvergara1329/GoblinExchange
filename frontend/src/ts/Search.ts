@@ -211,23 +211,10 @@ const Search = {
 
         my.lastSearch = {favoritesOnly, dealsOnly};
 
-        let itemsList: Types.PricedItem[];
-        try {
-            itemsList = await Auctions.hydrateList(
-                await Items.search(favoritesOnly ? Items.SearchMode.Favorites : Items.SearchMode.Normal),
-                {arbitrage: Search.isArbitrageMode(), regionMedian: isPaid() && getRegionMedianControl().checked},
-            );
-        } catch (e) {
-            if (typeof e === 'string' && e.startsWith('Unable to get realm state')) {
-                emptyItemList();
-                alert(`El reino ${thisRealm.name} todavia no se ha escaneado. Usa el boton "Scan" para escanearlo.`);
-                document.dispatchEvent(new CustomEvent('undermine:open-scan'));
-
-                return;
-            }
-
-            throw e;
-        }
+        let itemsList: Types.PricedItem[] = await Auctions.hydrateList(
+            await Items.search(favoritesOnly ? Items.SearchMode.Favorites : Items.SearchMode.Normal),
+            {arbitrage: Search.isArbitrageMode(), regionMedian: isPaid() && getRegionMedianControl().checked},
+        );
 
         if (dealsOnly) {
             itemsList = await findDeals(itemsList);
@@ -373,6 +360,17 @@ function createRestricted(contents: Node): HTMLSpanElement {
     return ce('span', {className: 'restricted'}, contents);
 }
 
+function createOpenScanButton(): HTMLButtonElement {
+    const btn = ce('button', {type: 'button', className: 'scan-open-inline'}, ct('Abrir Scan'));
+    btn.addEventListener('click', event => {
+        event.preventDefault();
+        event.stopPropagation();
+        document.dispatchEvent(new CustomEvent('undermine:open-scan'));
+    });
+
+    return btn;
+}
+
 /**
  * Creates a search result row.
  */
@@ -386,6 +384,9 @@ function createRow(
     arbitrage: boolean,
     restricted: boolean,
     wowheadDomain: string,
+    hasRealmData: boolean,
+    hasCommodityData: boolean,
+    hasArbitrageData: boolean,
     favorites: Types.ItemKeyString[],
 ): HTMLTableRowElement {
     let suffix;
@@ -394,11 +395,16 @@ function createRow(
     }
 
     const restrictedName = restricted && (Categories.getBonusStat() != null);
+    const isCommodity = item.isCommodity ?? ((item.stack ?? 1) > 1);
+    const noData = !restricted && (!!item.noData || ((item.quantity || 0) === 0 && (item.price || 0) === 0 && (item.snapshot || 0) === 0));
 
     let tr: HTMLTableRowElement = document.createElement('tr');
     tr.addEventListener('mouseenter', onRowEnter);
     tr.addEventListener('mouseleave', onRowLeave);
     tr.classList.add('result');
+    if (noData) {
+        tr.classList.add('no-data-row');
+    }
     let td: HTMLTableCellElement;
 
     //
@@ -424,6 +430,8 @@ function createRow(
                 tr.classList.add('vendor-flip');
                 fixes.push(html => html + '<div class="q2">Posted for under vendor price!</div>');
             }
+        } else if (noData) {
+            td.appendChild(ce('span', {className: 'no-data-price'}, ct('—')));
         }
         if (canHover()) {
             if (restricted) {
@@ -552,6 +560,35 @@ function createRow(
         tr.appendChild(td = document.createElement('td'));
         td.className = 'quantity';
         td.appendChild(createRestricted(ct('67')));
+    } else if (noData) {
+        tr.appendChild(td = document.createElement('td'));
+        td.className = 'quantity q0 no-data';
+        let label = 'Sin datos';
+        let tooltip = 'Sin datos. Haz un nuevo escaneo en el panel Scan.';
+        if (arbitrage && !hasArbitrageData) {
+            if (isCommodity) {
+                label = 'Sin datos (commodity)';
+                tooltip = 'Sin datos. Haz un nuevo escaneo con "Incluir commodities" habilitado (los commodities son regionales y no aplican a Arbitrage Mode).';
+            } else {
+                label = 'Sin datos (haz un escaneo)';
+                tooltip = 'Sin datos. Haz un nuevo escaneo de reinos en el panel Scan.';
+            }
+        } else if (isCommodity) {
+            if (!hasCommodityData) {
+                label = 'Sin datos (activa commodities)';
+                tooltip = 'Sin datos. Haz un nuevo escaneo con "Incluir commodities" habilitado en el panel Scan.';
+            } else {
+                label = 'Sin datos';
+                tooltip = 'Sin datos en el ultimo escaneo. Haz un nuevo escaneo con "Incluir commodities" habilitado si es necesario.';
+            }
+        } else if (!hasRealmData) {
+            label = 'Sin datos (haz un escaneo)';
+            tooltip = 'Sin datos. Haz un nuevo escaneo en el panel Scan.';
+        } else {
+            label = 'Sin datos';
+            tooltip = 'Sin datos en el ultimo escaneo (sin subastas activas o categoria no escaneada).';
+        }
+        td.appendChild(ce('span', {className: 'no-data-label', title: tooltip}, ct(label)));
     } else {
         const quantity = item.quantity || 0;
         tr.appendChild(td = document.createElement('td'));
@@ -758,8 +795,14 @@ async function showItemList(itemsList: Types.PricedItem[], includeNeverSeen: boo
     const wowheadDomain = getWowheadDomain();
 
     let itemKeyAllowList;
-    if (bonusStat != null) {
-        const realmState = await Auctions.getRealmState();
+    const realmState = arbitrage ? undefined : await Auctions.getRealmState();
+    const regionState = arbitrage ? await Auctions.getRegionState() : undefined;
+    const hasRealmData = arbitrage ? true : !!realmState?.hasRealmData;
+    const hasCommodityData = arbitrage ? false : !!realmState?.hasCommodityData;
+    const hasArbitrageData = arbitrage ? Object.keys(regionState?.arbitrage ?? {}).length > 0 : true;
+    const currentRealmName = Realms.getCurrentRealm()?.name ?? 'este reino';
+
+    if (bonusStat != null && realmState) {
         itemKeyAllowList = realmState.bonusStatItems[bonusStat] || [];
     }
 
@@ -812,6 +855,7 @@ async function showItemList(itemsList: Types.PricedItem[], includeNeverSeen: boo
     }
 
     my.rows = [];
+    let shownHasMissingCommodity = false;
     const tbody = ce('tbody');
     table.appendChild(tbody);
     for (let itemIndex = 0; itemIndex < itemsList.length; itemIndex++) {
@@ -823,13 +867,20 @@ async function showItemList(itemsList: Types.PricedItem[], includeNeverSeen: boo
             }
         }
         const restricted = !paid && !!(item.bonusSuffix || (item.bonusLevel && item.id !== ITEM_PET_CAGE));
+        const isCommodity = item.isCommodity ?? ((item.stack ?? 1) > 1);
+        const noData = !restricted && (!!item.noData || ((item.quantity || 0) === 0 && (item.price || 0) === 0 && (item.snapshot || 0) === 0));
+        const missingScanForItem = !showingDeals && noData && (
+            arbitrage ? (!hasArbitrageData && includeNeverSeen) : (isCommodity ? !hasCommodityData : !hasRealmData)
+        );
 
         if ((item.quantity || 0) === 0) {
-            if (!showOutOfStock) {
-                continue;
-            }
-            if (!includeNeverSeen && (item.price || 0) === 0 && !showingRedactedStatsList) {
-                continue;
+            if (!missingScanForItem) {
+                if (!showOutOfStock) {
+                    continue;
+                }
+                if (!includeNeverSeen && (item.price || 0) === 0 && !showingRedactedStatsList) {
+                    continue;
+                }
             }
         }
         if (vendorFlip) {
@@ -838,6 +889,9 @@ async function showItemList(itemsList: Types.PricedItem[], includeNeverSeen: boo
                 continue;
             }
         }
+        if (!arbitrage && isCommodity && !hasCommodityData && noData) {
+            shownHasMissingCommodity = true;
+        }
 
         let suffix;
         if (item.bonusSuffix) {
@@ -845,7 +899,7 @@ async function showItemList(itemsList: Types.PricedItem[], includeNeverSeen: boo
         }
 
         const sortRow: SortRow = [
-            createRow.bind(null, item, tbody, detailColumn, vendorFlip, showingDeals, hasRegionMedian, arbitrage, restricted, wowheadDomain),
+            createRow.bind(null, item, tbody, detailColumn, vendorFlip, showingDeals, hasRegionMedian, arbitrage, restricted, wowheadDomain, hasRealmData, hasCommodityData, hasArbitrageData),
             0, // Price
             '', // Name
         ];
@@ -923,14 +977,40 @@ async function showItemList(itemsList: Types.PricedItem[], includeNeverSeen: boo
 
     if (my.rows.length === 0) {
         tbody.appendChild(ce('tr', {className: 'message'}, td = ce('td', {colSpan: colSpan})));
-        td.appendChild(ct('No results found. Double-check your category and filter settings.'));
+        if (showingDeals) {
+            td.appendChild(ct('No hay ofertas disponibles: aun no hay datos de subastas escaneados. Haz un nuevo escaneo en Scan. '));
+            td.appendChild(createOpenScanButton());
+        } else if (arbitrage && !hasArbitrageData) {
+            td.appendChild(ct('No hay datos de arbitraje guardados. Haz un nuevo escaneo de reinos en Scan para comparar precios entre reinos. '));
+            td.appendChild(createOpenScanButton());
+        } else {
+            td.appendChild(ct('No results found. Double-check your category and filter settings.'));
+        }
     } else {
-        const td = ce('td', {colSpan: colSpan});
-        td.appendChild(ce('img', {src: 'images/line-chart-line.svg'}));
-        td.appendChild(ct('Click an entry for more information.'));
-        td.appendChild(ce('img', {src: 'images/line-chart-line.svg'}));
+        let bannerText = '';
+        if (arbitrage && !hasArbitrageData) {
+            bannerText = 'Sin datos de arbitraje guardados (mostrando catalogo de items). Haz un nuevo escaneo en Scan para ver precios.';
+        } else if (!arbitrage && !hasRealmData && !hasCommodityData) {
+            bannerText = `Sin datos de subastas para ${currentRealmName} (mostrando catalogo del juego). Haz un nuevo escaneo en Scan (con "Incluir commodities" si buscas commodities).`;
+        } else if (!arbitrage && !hasCommodityData && shownHasMissingCommodity) {
+            bannerText = 'Commodities sin escanear: haz un nuevo escaneo con "Incluir commodities" habilitado para ver precios de materiales apilables.';
+        } else if (!arbitrage && !hasRealmData && hasCommodityData) {
+            bannerText = `${currentRealmName} no tiene datos escaneados todavia (solo commodities). Haz un nuevo escaneo en Scan para ver items del reino.`;
+        }
 
-        tbody.appendChild(ce('tr', {className: 'message'}, td));
+        if (bannerText) {
+            const bannerTd = ce('td', {colSpan: colSpan});
+            bannerTd.appendChild(ct(bannerText + ' '));
+            bannerTd.appendChild(createOpenScanButton());
+            tbody.appendChild(ce('tr', {className: 'message no-data-banner'}, bannerTd));
+        } else {
+            const td = ce('td', {colSpan: colSpan});
+            td.appendChild(ce('img', {src: 'images/line-chart-line.svg'}));
+            td.appendChild(ct('Click an entry for more information.'));
+            td.appendChild(ce('img', {src: 'images/line-chart-line.svg'}));
+
+            tbody.appendChild(ce('tr', {className: 'message'}, td));
+        }
         if (!paid && bonusStat != null) {
             // Note: this second message will always be at the bottom of the list.
             tbody.appendChild(
