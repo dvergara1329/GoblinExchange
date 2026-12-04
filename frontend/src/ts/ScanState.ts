@@ -98,6 +98,7 @@ export type AutoScanStatus = {
     nextAt: number|null;
     lastProbeAt: number|null;
     lastProbeOutcome?: 'unchanged'|'updated'|'error'|'no-data'|'no-credentials'|null;
+    lastChangeAt?: number|null;
     lastError?: string|null;
     probing?: boolean;
     sentinelIds?: number[];

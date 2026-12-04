@@ -128,6 +128,7 @@ function createAutoRegionState(region) {
         nextAt: null,
         lastProbeAt: null,
         lastProbeOutcome: null,
+        lastChangeAt: null,
         lastError: null,
         probing: false,
         sentinelIds: [],
@@ -375,6 +376,7 @@ function formatAutoStatus(region) {
         nextAt: st.nextAt,
         lastProbeAt: st.lastProbeAt,
         lastProbeOutcome: st.lastProbeOutcome,
+        lastChangeAt: st.lastChangeAt,
         lastError: st.lastError,
         probing: st.probing,
         sentinelIds: [...st.sentinelIds],
@@ -1295,6 +1297,7 @@ async function probeRegion(region, {manual = false} = {}) {
         if (detectedHouses.length > 0) {
             detectedHouses.sort((a, b) => a - b);
             st.lastProbeOutcome = 'updated';
+            st.lastChangeAt = now;
             st.lastError = null;
 
             const shouldAutoScan = st.mode === 'scan' && !(autoMinutes > 0 && region === api.REGION_US);

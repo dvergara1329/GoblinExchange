@@ -183,6 +183,11 @@ type ModuleVars = {
     elapsedTimer: number|undefined;
     pollInFlight: boolean;
     pollQueued: boolean;
+    pollNextDelayMs: number|null;
+    pollConsecutiveErrors: number;
+    pollError: string;
+    lastPollOkAt: number|null;
+    watchTooltipVisible: boolean;
     etaScanStartedAt: number|null;
     etaLastDone: number;
     etaSmoothedMs: number|null;
@@ -295,6 +300,11 @@ const my: ModuleVars = {
     elapsedTimer: undefined,
     pollInFlight: false,
     pollQueued: false,
+    pollNextDelayMs: null,
+    pollConsecutiveErrors: 0,
+    pollError: '',
+    lastPollOkAt: null,
+    watchTooltipVisible: false,
     etaScanStartedAt: null,
     etaLastDone: 0,
     etaSmoothedMs: null,
@@ -634,7 +644,20 @@ async function persistAutoScan(patch: Partial<ResolvedAutoScanSettings>) {
             notifyVolume: my.autoScan.notifyVolume,
         },
     });
+    const regionCode = activeRegion();
+    const existingAuto = my.status?.autoByRegion?.[regionCode];
+    if (existingAuto && !(existingAuto.envOverrideMinutes && existingAuto.envOverrideMinutes > 0)) {
+        existingAuto.mode = my.autoScan.mode;
+        existingAuto.intervalMin = my.autoScan.intervalMin;
+        existingAuto.sentinels = my.autoScan.sentinels;
+        existingAuto.rulesets = [...my.autoScan.rulesets];
+        existingAuto.expectedMinute = my.autoScan.expectedMinute;
+        existingAuto.leadMinutes = my.autoScan.leadMinutes;
+        existingAuto.probeIntervalSec = my.autoScan.probeIntervalSec;
+        existingAuto.maxWindowMin = my.autoScan.maxWindowMin;
+    }
     renderPanel();
+    renderWatchIndicator();
     try {
         await Settings.flushAsync();
     } catch {
@@ -778,6 +801,7 @@ function rebuildRealmList() {
 const getButton = () => qs('.main .search-bar button.scan') as HTMLButtonElement|null;
 const getPanel = () => qs('.main .scan-panel') as HTMLElement|null;
 const getStrip = () => qs('.main .scan-strip') as HTMLElement|null;
+const getWatchPill = () => qs('.main .search-bar .watch-status-pill') as HTMLButtonElement|null;
 
 function isPanelOpen(): boolean {
     const panel = getPanel();
@@ -900,7 +924,12 @@ function isAutoActiveAnyRegion(): boolean {
         return Object.values(byReg).some(a => a && (a.mode !== 'off' || (a.minutes ?? 0) > 0));
     }
     const auto = my.status?.auto;
-    return !!auto && (auto.mode !== 'off' || (auto.minutes ?? 0) > 0);
+    if (auto) {
+        return auto.mode !== 'off' || (auto.minutes ?? 0) > 0;
+    }
+    const retailCfg = resolveAutoScanSettings(Settings.getProduct(Types.Product.Mainline).autoScan, Types.Product.Mainline);
+    const foreverCfg = resolveAutoScanSettings(Settings.getProduct(Types.Product.Forever).autoScan, Types.Product.Forever);
+    return retailCfg.mode !== 'off' || foreverCfg.mode !== 'off';
 }
 
 async function startPendingScan() {
@@ -1388,6 +1417,474 @@ function renderStrip() {
     )));
 }
 
+type WatchIndicatorState = 'off'|'notify'|'scan'|'mixed'|'warning';
+
+type ProductWatchSnapshot = {
+    product: Types.Product;
+    region: Types.Region;
+    name: string;
+    shortTag: string;
+    isCurrentClient: boolean;
+    mode: AutoScanMode;
+    active: boolean;
+    probing: boolean;
+    envOverrideMinutes: number;
+    pendingUpdate: AutoScanPendingUpdate|null;
+    lastProbeAt: number|null;
+    lastProbeOutcome: AutoScanStatus['lastProbeOutcome'];
+    lastChangeAt: number|null;
+    lastError: string|null;
+    nextAt: number|null;
+    credentialsConfigured: boolean|undefined;
+    expectedMinute: number|null;
+    leadMinutes: number;
+    maxWindowMin: number;
+    intervalMin: number;
+    sentinels: AutoScanSentinels;
+    rulesets: string[];
+    notifyBrowser: boolean;
+    notifySound: boolean;
+    notifyVolume: number;
+    hasProbeError: boolean;
+    hasNotifDeniedWarning: boolean;
+    coverageScanned: number|undefined;
+};
+
+let watchTooltipEl: HTMLDivElement|null = null;
+let watchTooltipListenersBound = false;
+
+function getProductWatchSnapshot(product: Types.Product): ProductWatchSnapshot {
+    const region: Types.Region = product === Types.Product.Forever ? 'usf' : 'us';
+    const isCurrentClient = activeProduct() === product;
+    const cfg = isCurrentClient
+        ? my.autoScan
+        : resolveAutoScanSettings(Settings.getProduct(product).autoScan, product);
+    const auto = my.status?.autoByRegion?.[region]
+        ?? (my.status?.region === region ? my.status?.auto : undefined);
+    const cov = my.status?.coverageByRegion?.[region]
+        ?? (my.status?.region === region ? my.status?.coverage : undefined);
+
+    const envOverrideMinutes = auto?.envOverrideMinutes ?? 0;
+    const mode: AutoScanMode = envOverrideMinutes > 0
+        ? 'scan'
+        : (auto?.mode ?? cfg.mode);
+    const active = mode !== 'off';
+    const probing = !!auto?.probing || my.probingRegions.has(region);
+    const pendingRaw = auto?.pendingUpdate;
+    const pendingUpdate = pendingRaw && Array.isArray(pendingRaw.houses) && pendingRaw.houses.length > 0
+        ? pendingRaw
+        : null;
+    const lastError = auto?.lastError ?? null;
+    const hasProbeError = active && (auto?.lastProbeOutcome === 'error' || !!lastError);
+    const permState = getNotificationPermissionState();
+    const hasNotifDeniedWarning = active
+        && permState === 'denied'
+        && (mode === 'notify' || cfg.notifyBrowser);
+    const lastChangeAt = pendingUpdate?.at ?? auto?.lastChangeAt ?? null;
+
+    return {
+        product,
+        region,
+        name: product === Types.Product.Forever ? 'WoW Forever' : 'Retail',
+        shortTag: product === Types.Product.Forever ? 'F' : 'R',
+        isCurrentClient,
+        mode,
+        active,
+        probing,
+        envOverrideMinutes,
+        pendingUpdate,
+        lastProbeAt: auto?.lastProbeAt ?? null,
+        lastProbeOutcome: auto?.lastProbeOutcome ?? null,
+        lastChangeAt,
+        lastError,
+        nextAt: auto?.nextAt ?? null,
+        credentialsConfigured: auto?.credentialsConfigured,
+        expectedMinute: auto?.expectedMinute ?? cfg.expectedMinute,
+        leadMinutes: auto?.leadMinutes ?? cfg.leadMinutes,
+        maxWindowMin: auto?.maxWindowMin ?? cfg.maxWindowMin,
+        intervalMin: auto?.intervalMin ?? cfg.intervalMin,
+        sentinels: (auto?.sentinels ?? cfg.sentinels) as AutoScanSentinels,
+        rulesets: auto?.rulesets ?? cfg.rulesets,
+        notifyBrowser: cfg.notifyBrowser,
+        notifySound: cfg.notifySound,
+        notifyVolume: cfg.notifyVolume,
+        hasProbeError,
+        hasNotifDeniedWarning,
+        coverageScanned: cov?.scanned,
+    };
+}
+
+function formatWatchModeLabel(mode: AutoScanMode): string {
+    switch (mode) {
+        case 'scan':
+            return 'Auto-scan';
+        case 'notify':
+            return 'Notify only';
+        default:
+            return 'Off';
+    }
+}
+
+function formatWatchSentinelLabel(snap: ProductWatchSnapshot): string {
+    if (!snap.active) {
+        return '—';
+    }
+    const forever = snap.product === Types.Product.Forever;
+    if (snap.sentinels === 'all') {
+        return forever ? 'All scanned houses' : 'All scanned realms';
+    }
+    if (snap.sentinels === 'rulesets' && forever) {
+        if (!snap.rulesets.length) {
+            return 'No rulesets selected';
+        }
+        const labels = snap.rulesets.map(slug => FOREVER_RULESET_DEFS.find(d => d.slug === slug)?.label ?? slug.toUpperCase());
+        return `Rulesets: ${labels.join(', ')}`;
+    }
+    return forever ? 'Current house' : 'Current realm';
+}
+
+function formatWatchWindowLabel(snap: ProductWatchSnapshot): string {
+    if (!snap.active) {
+        return 'Paused / Off';
+    }
+    if (snap.credentialsConfigured === false || snap.lastProbeOutcome === 'no-credentials') {
+        return 'Waiting for credentials';
+    }
+    if (snap.lastProbeOutcome === 'no-data' || snap.coverageScanned === 0) {
+        return 'Run an initial scan';
+    }
+    if (snap.expectedMinute !== null) {
+        const from = padTwo(snap.expectedMinute - snap.leadMinutes);
+        const to = padTwo(snap.expectedMinute + snap.maxWindowMin);
+        const range = `:${from}–:${to}`;
+        return snap.nextAt ? `${range} (next ${formatLocalExactTime(snap.nextAt)})` : range;
+    }
+    if (snap.nextAt) {
+        return `${formatLocalExactTime(snap.nextAt)} (adaptive, max ${snap.intervalMin}m)`;
+    }
+    return `Every ${snap.intervalMin} min`;
+}
+
+function formatPollingStateLabel(): {text: string; kind: 'live'|'bg'|'error'|'idle'} {
+    if (my.pollConsecutiveErrors > 0) {
+        return {
+            text: `Polling failed · retrying every ${Math.round(POLL_ERROR_RETRY / MS_SEC)}s`,
+            kind: 'error',
+        };
+    }
+    if (my.pollInFlight) {
+        return {text: 'Checking status…', kind: 'live'};
+    }
+    if (my.pollTimer !== undefined && my.pollNextDelayMs !== null) {
+        const sec = Math.max(1, Math.round(my.pollNextDelayMs / MS_SEC));
+        if (document.hidden) {
+            return {text: `Background polling · every ${sec}s`, kind: 'bg'};
+        }
+        return {text: `Live polling · every ${sec}s`, kind: 'live'};
+    }
+    return {text: 'Standby (off)', kind: 'idle'};
+}
+
+function computeWatchSummary() {
+    const retail = getProductWatchSnapshot(Types.Product.Mainline);
+    const forever = getProductWatchSnapshot(Types.Product.Forever);
+    const products = [retail, forever];
+    const watched = products.filter(p => p.active);
+    const permState = getNotificationPermissionState();
+
+    const warnings: string[] = [];
+    if (my.pollConsecutiveErrors > 0) {
+        warnings.push(my.pollError || 'Unable to reach local scan server.');
+    }
+    for (const p of watched) {
+        if (p.hasProbeError) {
+            warnings.push(`${p.name} probe failed: ${p.lastError || 'check error'}.`);
+        }
+    }
+    if (watched.some(p => p.hasNotifDeniedWarning)) {
+        warnings.push('Browser notifications are blocked (permission denied).');
+    }
+
+    let state: WatchIndicatorState = 'off';
+    let label = 'Watch off';
+
+    if (warnings.length > 0) {
+        state = 'warning';
+        if (my.pollConsecutiveErrors > 0) {
+            label = 'Poll error';
+        } else if (watched.some(p => p.hasProbeError)) {
+            label = 'Watch error';
+        } else {
+            label = 'Alerts blocked';
+        }
+    } else if (watched.length > 0) {
+        const hasScan = watched.some(p => p.mode === 'scan');
+        const hasNotify = watched.some(p => p.mode === 'notify');
+        if (hasScan && hasNotify) {
+            state = 'mixed';
+            label = 'Watching';
+        } else if (hasScan) {
+            state = 'scan';
+            label = 'Auto-scan';
+        } else {
+            state = 'notify';
+            label = 'Notify only';
+        }
+    }
+
+    const watching = watched.length > 0 && my.pollConsecutiveErrors === 0;
+    const isMixedModes = watched.length === 2 && watched[0].mode !== watched[1].mode;
+
+    return {
+        retail,
+        forever,
+        products,
+        watched,
+        permState,
+        warnings,
+        state,
+        label,
+        watching,
+        isMixedModes,
+    };
+}
+
+function ensureWatchTooltipEl(): HTMLDivElement {
+    if (!watchTooltipEl) {
+        watchTooltipEl = ce('div', {
+            id: 'watch-status-tooltip',
+            className: 'watch-status-tooltip',
+        }) as HTMLDivElement;
+        watchTooltipEl.setAttribute('role', 'tooltip');
+        document.body.appendChild(watchTooltipEl);
+    }
+    if (!watchTooltipListenersBound) {
+        watchTooltipListenersBound = true;
+        window.addEventListener('scroll', hideWatchTooltip, true);
+        window.addEventListener('resize', () => {
+            if (my.watchTooltipVisible) {
+                positionWatchTooltip();
+            }
+        });
+    }
+    return watchTooltipEl;
+}
+
+function positionWatchTooltip() {
+    const pill = getWatchPill();
+    if (!watchTooltipEl || !pill) {
+        return;
+    }
+    const rect = pill.getBoundingClientRect();
+    const margin = 10;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const tipRect = watchTooltipEl.getBoundingClientRect();
+
+    let left = rect.right - tipRect.width;
+    if (left < margin) {
+        left = Math.max(margin, rect.left);
+    }
+    if (left + tipRect.width > vw - margin) {
+        left = Math.max(margin, vw - tipRect.width - margin);
+    }
+
+    let top = rect.bottom + 8;
+    if (top + tipRect.height > vh - margin) {
+        top = Math.max(margin, rect.top - tipRect.height - 8);
+    }
+
+    watchTooltipEl.style.left = `${Math.round(left)}px`;
+    watchTooltipEl.style.top = `${Math.round(top)}px`;
+}
+
+function renderWatchTooltipContent() {
+    const tip = ensureWatchTooltipEl();
+    const summary = computeWatchSummary();
+    const pollInfo = formatPollingStateLabel();
+
+    ee(tip);
+
+    const header = ce('div', {className: 'watch-tip-head'});
+    header.appendChild(ce('span', {className: 'watch-tip-title'}, ct('Auto-Watch Status')));
+    header.appendChild(ce('span', {
+        className: `watch-tip-poll watch-tip-poll-${pollInfo.kind}`,
+    }, ct(pollInfo.text)));
+    tip.appendChild(header);
+
+    const summaryLine = ce('div', {className: 'watch-tip-summary'});
+    const watchedNames = summary.watched.length
+        ? summary.watched.map(p => `${p.name} (${formatWatchModeLabel(p.mode)})`).join(' · ')
+        : 'Paused / Off (neither client watching)';
+    summaryLine.appendChild(ce('span', {className: 'watch-tip-k'}, ct('Watching')));
+    summaryLine.appendChild(ce('span', {className: 'watch-tip-v'}, ct(watchedNames)));
+    tip.appendChild(summaryLine);
+
+    if (summary.warnings.length > 0) {
+        const warnBox = ce('div', {className: 'watch-tip-warn'});
+        summary.warnings.forEach(msg => {
+            warnBox.appendChild(ce('div', {className: 'watch-tip-warn-line'}, ct(msg)));
+        });
+        tip.appendChild(warnBox);
+    }
+
+    const cards = ce('div', {className: 'watch-tip-products'});
+    for (const snap of summary.products) {
+        const card = ce('div', {
+            className: 'watch-tip-product' + (snap.isCurrentClient ? ' current' : ''),
+        });
+        card.dataset.mode = snap.mode;
+        if (snap.hasProbeError || snap.hasNotifDeniedWarning) {
+            card.dataset.warn = '1';
+        }
+
+        const pHead = ce('div', {className: 'watch-tip-prod-head'});
+        const pTitle = ce('span', {className: 'watch-tip-prod-name'}, ct(snap.name));
+        if (snap.isCurrentClient) {
+            pTitle.appendChild(ce('span', {className: 'watch-tip-active-tag'}, ct('Active')));
+        }
+        pHead.appendChild(pTitle);
+
+        const modeText = snap.envOverrideMinutes > 0
+            ? `Auto-scan (${snap.envOverrideMinutes}m env)`
+            : formatWatchModeLabel(snap.mode);
+        const pMode = ce('span', {className: 'watch-tip-mode-badge'}, ct(modeText));
+        pMode.dataset.mode = snap.mode;
+        pHead.appendChild(pMode);
+        card.appendChild(pHead);
+
+        const addRow = (k: string, v: string, highlight = false) => {
+            const row = ce('div', {className: 'watch-tip-row'});
+            row.appendChild(ce('span', {className: 'watch-tip-k'}, ct(k)));
+            row.appendChild(ce('span', {className: 'watch-tip-v' + (highlight ? ' highlight' : '')}, ct(v)));
+            card.appendChild(row);
+        };
+
+        if (snap.active) {
+            addRow('Scope', formatWatchSentinelLabel(snap));
+        }
+
+        const lastCheckText = snap.probing
+            ? 'Checking now…'
+            : (snap.lastProbeAt ? `${formatLocalTime(snap.lastProbeAt)} (${ago(snap.lastProbeAt)})` : 'Never');
+        addRow('Last check', lastCheckText);
+        addRow('Next window', formatWatchWindowLabel(snap));
+
+        let lastChangeText = 'None yet';
+        if (snap.pendingUpdate) {
+            lastChangeText = `${formatLocalTime(snap.pendingUpdate.at)} (${ago(snap.pendingUpdate.at)}) · New data`;
+        } else if (snap.lastChangeAt) {
+            lastChangeText = `${formatLocalTime(snap.lastChangeAt)} (${ago(snap.lastChangeAt)})`;
+        }
+        addRow('Last change', lastChangeText, !!snap.pendingUpdate);
+
+        cards.appendChild(card);
+    }
+    tip.appendChild(cards);
+
+    const activeSnap = activeProduct() === Types.Product.Forever ? summary.forever : summary.retail;
+    const footer = ce('div', {className: 'watch-tip-alerts'});
+    let permText = 'Pending';
+    if (summary.permState === 'granted') {
+        permText = activeSnap.notifyBrowser ? 'Allowed (on)' : 'Allowed (muted in Auto)';
+    } else if (summary.permState === 'denied') {
+        permText = 'Blocked (denied)';
+    } else if (summary.permState === 'unsupported') {
+        permText = 'Unsupported';
+    }
+    const permRow = ce('div', {className: 'watch-tip-row'});
+    permRow.appendChild(ce('span', {className: 'watch-tip-k'}, ct('Notifications')));
+    permRow.appendChild(ce('span', {
+        className: 'watch-tip-v' + (summary.permState === 'denied' ? ' warn' : ''),
+    }, ct(permText)));
+    footer.appendChild(permRow);
+
+    const soundText = activeSnap.notifySound
+        ? `On (${activeSnap.notifyVolume}% volume)`
+        : 'Off';
+    const soundRow = ce('div', {className: 'watch-tip-row'});
+    soundRow.appendChild(ce('span', {className: 'watch-tip-k'}, ct('Sound')));
+    soundRow.appendChild(ce('span', {className: 'watch-tip-v'}, ct(soundText)));
+    footer.appendChild(soundRow);
+    tip.appendChild(footer);
+
+    tip.appendChild(ce('div', {className: 'watch-tip-hint'}, ct('Click to open Auto settings')));
+}
+
+function showWatchTooltip() {
+    if (isPanelOpen()) {
+        return;
+    }
+    my.watchTooltipVisible = true;
+    renderWatchTooltipContent();
+    const tip = ensureWatchTooltipEl();
+    tip.classList.add('visible');
+    positionWatchTooltip();
+}
+
+function hideWatchTooltip() {
+    my.watchTooltipVisible = false;
+    if (watchTooltipEl) {
+        watchTooltipEl.classList.remove('visible');
+    }
+}
+
+function renderWatchIndicator() {
+    const pill = getWatchPill();
+    if (!pill) {
+        return;
+    }
+    const summary = computeWatchSummary();
+    pill.dataset.state = summary.state;
+    if (summary.watching) {
+        pill.dataset.watching = '1';
+    } else {
+        delete pill.dataset.watching;
+    }
+    if (my.pollInFlight || my.pollTimer !== undefined) {
+        pill.dataset.polling = document.hidden ? 'background' : 'live';
+    } else {
+        delete pill.dataset.polling;
+    }
+    pill.setAttribute('aria-expanded', isPanelOpen() && my.tab === 'auto' ? 'true' : 'false');
+
+    const labelEl = pill.querySelector('.watch-label') as HTMLElement|null;
+    const productsEl = pill.querySelector('.watch-products') as HTMLElement|null;
+    if (labelEl) {
+        labelEl.textContent = summary.label;
+    }
+    if (productsEl) {
+        ee(productsEl);
+        if (summary.watched.length > 0) {
+            for (const snap of summary.watched) {
+                const chipText = summary.isMixedModes
+                    ? `${snap.shortTag}: ${snap.mode === 'scan' ? 'Auto' : 'Notify'}`
+                    : snap.name;
+                const chip = ce('span', {className: 'watch-prod-chip'}, ct(chipText));
+                chip.dataset.product = snap.product;
+                chip.dataset.mode = snap.mode;
+                if (snap.pendingUpdate) {
+                    chip.dataset.pending = '1';
+                }
+                if (snap.hasProbeError || snap.hasNotifDeniedWarning) {
+                    chip.dataset.warn = '1';
+                }
+                productsEl.appendChild(chip);
+            }
+        }
+    }
+
+    const watchedAria = summary.watched.length
+        ? summary.watched.map(p => `${p.name} ${formatWatchModeLabel(p.mode)}`).join(', ')
+        : 'Off';
+    pill.setAttribute('aria-label', `Auto-watch status: ${summary.label} (${watchedAria}). Click to open Auto settings.`);
+
+    if (my.watchTooltipVisible) {
+        renderWatchTooltipContent();
+        positionWatchTooltip();
+    }
+}
+
 function renderButton() {
     const button = getButton();
     if (!button) {
@@ -1872,6 +2369,7 @@ function finalMessage(scan: ScanProgress): string {
 }
 
 function renderAll() {
+    renderWatchIndicator();
     renderButton();
     renderStrip();
     renderPanel();
@@ -1898,28 +2396,38 @@ function syncElapsedTimer() {
 function scheduleNextPoll(delayOverride?: number) {
     window.clearTimeout(my.pollTimer);
     my.pollTimer = undefined;
+    my.pollNextDelayMs = null;
 
     if (document.hidden) {
         if (isBusy()) {
-            my.pollTimer = window.setTimeout(poll, delayOverride ?? POLL_HIDDEN_BUSY);
-        } else if (isAutoActiveAnyRegion()) {
-            my.pollTimer = window.setTimeout(poll, delayOverride ?? POLL_HIDDEN_AUTO);
+            my.pollNextDelayMs = delayOverride ?? POLL_HIDDEN_BUSY;
+            my.pollTimer = window.setTimeout(poll, my.pollNextDelayMs);
+        } else if (isAutoActiveAnyRegion() || my.pollConsecutiveErrors > 0) {
+            my.pollNextDelayMs = delayOverride ?? POLL_HIDDEN_AUTO;
+            my.pollTimer = window.setTimeout(poll, my.pollNextDelayMs);
         }
+        renderWatchIndicator();
         return;
     }
 
     if (delayOverride !== undefined) {
-        my.pollTimer = window.setTimeout(poll, delayOverride);
+        my.pollNextDelayMs = delayOverride;
+        my.pollTimer = window.setTimeout(poll, my.pollNextDelayMs);
+        renderWatchIndicator();
         return;
     }
 
     if (isBusy()) {
-        my.pollTimer = window.setTimeout(poll, POLL_ACTIVE);
+        my.pollNextDelayMs = POLL_ACTIVE;
+        my.pollTimer = window.setTimeout(poll, my.pollNextDelayMs);
     } else if (isPanelOpen()) {
-        my.pollTimer = window.setTimeout(poll, POLL_IDLE_OPEN);
+        my.pollNextDelayMs = POLL_IDLE_OPEN;
+        my.pollTimer = window.setTimeout(poll, my.pollNextDelayMs);
     } else if (isAutoActiveAnyRegion()) {
-        my.pollTimer = window.setTimeout(poll, POLL_IDLE_AUTO);
+        my.pollNextDelayMs = POLL_IDLE_AUTO;
+        my.pollTimer = window.setTimeout(poll, my.pollNextDelayMs);
     }
+    renderWatchIndicator();
 }
 
 function buildPanel() {
@@ -2243,6 +2751,7 @@ function buildPanel() {
     tabManualBtn.addEventListener('click', () => {
         my.tab = 'manual';
         renderPanel();
+        renderWatchIndicator();
     });
     const tabAutoDot = ce('span', {className: 'scan-tab-dot'});
     tabAutoDot.style.display = 'none';
@@ -2251,6 +2760,7 @@ function buildPanel() {
     tabAutoBtn.addEventListener('click', () => {
         my.tab = 'auto';
         renderPanel();
+        renderWatchIndicator();
     });
     const tabsBar = ce('div', {className: 'scan-tabs'}, tabManualBtn);
     tabsBar.appendChild(tabAutoBtn);
@@ -2516,12 +3026,15 @@ function buildPanel() {
             } else if (perm === 'denied') {
                 my.autoNotifyTestFeedback = 'Permission blocked in the browser.';
                 renderPanel();
+                renderWatchIndicator();
             } else {
                 my.autoNotifyTestFeedback = 'Permission still pending.';
                 renderPanel();
+                renderWatchIndicator();
             }
         } catch {
             renderPanel();
+            renderWatchIndicator();
         }
     });
     const autoNotifyPermRow = ce('div', {className: 'scan-auto-perm-row'});
@@ -2657,6 +3170,7 @@ function buildPanel() {
         my.probingRegions.add(regionCode);
         my.error = '';
         renderPanel();
+        renderWatchIndicator();
         try {
             await ScanState.probe(regionCode);
         } catch (e) {
@@ -2719,19 +3233,25 @@ function buildPanel() {
     syncCategoryList();
 }
 
-function togglePanel(open?: boolean) {
+function togglePanel(open?: boolean, targetTab?: PanelTab) {
     const panel = getPanel();
     if (!panel) {
         return;
     }
     const show = open ?? panel.style.display === 'none';
     if (show) {
+        hideWatchTooltip();
+        if (targetTab) {
+            my.tab = targetTab;
+        }
         buildPanel();
         panel.style.display = '';
         renderPanel();
+        renderWatchIndicator();
         poll();
     } else {
         panel.style.display = 'none';
+        renderWatchIndicator();
         scheduleNextPoll();
     }
 }
@@ -2772,13 +3292,18 @@ async function poll() {
     }
     window.clearTimeout(my.pollTimer);
     my.pollTimer = undefined;
+    my.pollNextDelayMs = null;
     my.pollInFlight = true;
+    renderWatchIndicator();
 
     try {
         const status = await ScanState.getStatus(activeRegion());
         const wasRunning = my.wasRunning;
         const wasClearing = my.wasClearing;
         my.status = status;
+        my.pollConsecutiveErrors = 0;
+        my.pollError = '';
+        my.lastPollOkAt = Date.now();
         my.wasRunning = status.running;
         my.wasClearing = !!status.clearing;
         if (my.clearStarting && !status.clearing) {
@@ -2801,12 +3326,14 @@ async function poll() {
         my.wasRunning = false;
         my.wasClearing = false;
         my.clearStarting = false;
+        my.pollConsecutiveErrors++;
+        my.pollError = 'Could not contact the local scan server.';
         resetEta();
         const strip = getStrip();
         if (strip) {
             strip.style.display = 'none';
         }
-        my.error = 'Could not contact the local scan server.';
+        my.error = my.pollError;
         renderPanel();
         syncElapsedTimer();
         my.pollInFlight = false;
@@ -2817,10 +3344,10 @@ async function poll() {
     if (my.error === 'Could not contact the local scan server.') {
         my.error = '';
     }
+    my.pollInFlight = false;
     renderAll();
     syncElapsedTimer();
 
-    my.pollInFlight = false;
     if (my.pollQueued) {
         my.pollQueued = false;
         if (!document.hidden || isBusy() || isAutoActiveAnyRegion()) {
@@ -2832,7 +3359,7 @@ async function poll() {
 }
 
 /**
- * Sets up the Scan button, panel and status strip.
+ * Sets up the Scan button, panel, auto-watch indicator and status strip.
  */
 export function init() {
     const button = getButton();
@@ -2849,6 +3376,35 @@ export function init() {
         event.stopPropagation();
         togglePanel();
     });
+
+    const watchPill = getWatchPill();
+    if (watchPill) {
+        watchPill.addEventListener('click', event => {
+            event.stopPropagation();
+            hideWatchTooltip();
+            if (isPanelOpen() && my.tab === 'auto') {
+                togglePanel(false);
+            } else {
+                togglePanel(true, 'auto');
+            }
+        });
+        watchPill.addEventListener('mouseenter', () => showWatchTooltip());
+        watchPill.addEventListener('mouseleave', () => hideWatchTooltip());
+        watchPill.addEventListener('focus', () => showWatchTooltip());
+        watchPill.addEventListener('blur', () => hideWatchTooltip());
+    }
+
+    if (typeof navigator !== 'undefined' && navigator.permissions && typeof navigator.permissions.query === 'function') {
+        navigator.permissions.query({name: 'notifications' as PermissionName}).then(permStatus => {
+            permStatus.addEventListener('change', () => {
+                renderPanel();
+                renderWatchIndicator();
+            });
+        }).catch(() => {
+            // Browser does not allow querying notifications permission.
+        });
+    }
+
     getPanel()?.addEventListener('click', event => event.stopPropagation());
     getStrip()?.addEventListener('click', () => togglePanel(true));
     document.addEventListener('click', () => togglePanel(false));
@@ -2856,17 +3412,20 @@ export function init() {
     document.addEventListener('undermine:open-scan', () => togglePanel(true));
     document.addEventListener('keydown', event => {
         if (event.key === 'Escape') {
+            hideWatchTooltip();
             togglePanel(false);
         }
     });
     document.addEventListener('visibilitychange', () => {
         if (document.hidden) {
+            hideWatchTooltip();
             syncElapsedTimer();
             scheduleNextPoll();
         } else {
             syncElapsedTimer();
             renderPanel();
-            if (isBusy() || isPanelOpen() || isAutoActiveAnyRegion()) {
+            renderWatchIndicator();
+            if (isBusy() || isPanelOpen() || isAutoActiveAnyRegion() || my.pollConsecutiveErrors > 0) {
                 poll();
             } else {
                 scheduleNextPoll();
@@ -2875,6 +3434,7 @@ export function init() {
     });
     qs('.main .search-bar select.realm-select')?.addEventListener('change', () => {
         renderPanel();
+        renderWatchIndicator();
         Settings.flushAsync().then(() => poll()).catch(() => {});
     });
     Realms.registerProductCallback(product => {
@@ -2894,5 +3454,6 @@ export function init() {
         poll();
     });
 
+    renderWatchIndicator();
     poll();
 }
