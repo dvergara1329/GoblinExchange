@@ -75,6 +75,7 @@ type ModuleVars = {
     rows: SortRow[],
     dealsSections: DealsSection[]|undefined,
     dealsMeta: DealsSearchMeta|undefined,
+    dealsFlat: boolean,
 }
 const my: ModuleVars = {
     clickForDetailsText: '',
@@ -84,6 +85,7 @@ const my: ModuleVars = {
     rows: [],
     dealsSections: undefined,
     dealsMeta: undefined,
+    dealsFlat: false,
 };
 
 let restoringFilters = false;
@@ -709,6 +711,12 @@ const Search = {
         my.lastSearch = {favoritesOnly, dealsOnly};
         my.dealsSections = undefined;
         my.dealsMeta = undefined;
+        my.dealsFlat = false;
+
+        // Grouped collapsible sections only make sense from the main menu. Inside a left-menu category,
+        // Deals searches that category and shows a flat list, like the original behaviour.
+        const dealsCategoryScoped = dealsOnly && Categories.getClassId() !== undefined;
+        my.dealsFlat = dealsCategoryScoped;
 
         let itemsList: Types.PricedItem[];
         if (dealsOnly) {
@@ -716,7 +724,7 @@ const Search = {
             const dealsCfg = readDealsFiltersFromUI(product);
             const favoritesSet = new Set(Search.getFavorites());
             const overrides: Items.SearchOverrides = {
-                ignoreCategory: true,
+                ignoreCategory: !dealsCategoryScoped,
                 ignoreText: true,
                 ignoreEra: true,
                 useVariants: true,
@@ -745,7 +753,7 @@ const Search = {
             if (searchSeq !== activeSearchSeq) return;
         }
 
-        await showItemList(itemsList, hasSearchText || favoritesOnly, dealsOnly, searchSeq);
+        await showItemList(itemsList, hasSearchText || favoritesOnly, dealsOnly, searchSeq, dealsOnly && !dealsCategoryScoped);
     },
 
     /**
@@ -975,7 +983,7 @@ function columnSort(headerTd: HTMLTableCellElement) {
         return;
     }
 
-    if (headerTd.dataset.colName !== 'vendor-profit') {
+    if (headerTd.dataset.colName !== 'vendor-profit' && !my.dealsFlat) {
         setPreferredSort(columnPos, dir);
     }
     sortRowsArray(my.rows, columnPos, dir, hasDetail);
@@ -1503,7 +1511,13 @@ function setPreferredSort(columnPos: SortableColumn, dir: SortDirection) {
 /**
  * Given a pricing-hydrated list of items, show it in the UI.
  */
-async function showItemList(itemsList: Types.PricedItem[], includeNeverSeen: boolean, showingDeals: boolean, searchSeq?: number) {
+async function showItemList(
+    itemsList: Types.PricedItem[],
+    includeNeverSeen: boolean,
+    showingDeals: boolean,
+    searchSeq?: number,
+    groupDeals: boolean = showingDeals,
+) {
     const paid = isPaid();
     const detailColumn = showingDeals ? undefined : Categories.getDetailColumn();
     const arbitrage = Search.isArbitrageMode();
@@ -1606,7 +1620,7 @@ async function showItemList(itemsList: Types.PricedItem[], includeNeverSeen: boo
     let shownHasMissingCommodity = false;
     const tbody = ce('tbody');
     table.appendChild(tbody);
-    const dealsFavoritesSet = showingDeals ? new Set(Search.getFavorites()) : undefined;
+    const dealsFavoritesSet = showingDeals && groupDeals ? new Set(Search.getFavorites()) : undefined;
     const dealsFavoriteRows: SortRow[] = [];
     const dealsRowsByClass = new Map<number, SortRow[]>();
 
@@ -1728,7 +1742,7 @@ async function showItemList(itemsList: Types.PricedItem[], includeNeverSeen: boo
         const sortRow = buildSortRow();
         my.rows.push(sortRow);
 
-        if (showingDeals) {
+        if (showingDeals && groupDeals) {
             const cls = item['class'];
             let bucket = dealsRowsByClass.get(cls);
             if (!bucket) {
@@ -1745,7 +1759,7 @@ async function showItemList(itemsList: Types.PricedItem[], includeNeverSeen: boo
         }
     }
 
-    if (showingDeals && my.rows.length > 0) {
+    if (showingDeals && groupDeals && my.rows.length > 0) {
         const sections: DealsSection[] = [];
         if (dealsFavoriteRows.length > 0) {
             sections.push({
@@ -1792,7 +1806,7 @@ async function showItemList(itemsList: Types.PricedItem[], includeNeverSeen: boo
                 const staleHint = my.dealsMeta?.staleFloorGold != null
                     ? ` (el índice actual conserva el piso anterior de ${my.dealsMeta.staleFloorGold}g hasta terminar el escaneo en curso)`
                     : '';
-                td.appendChild(ct(`Ningún deal coincide con los filtros actuales del panel Deals (${totalIndexed.toLocaleString()} ítems indexados en la región)${staleHint}. `));
+                td.appendChild(ct(`Ningún deal coincide con los filtros actuales del panel Deals${groupDeals ? '' : ' en esta categoría'} (${totalIndexed.toLocaleString()} ítems indexados en la región)${staleHint}. `));
                 td.appendChild(createOpenDealsButton());
                 td.appendChild(ct(' '));
                 td.appendChild(createOpenScanButton());
@@ -1859,6 +1873,11 @@ async function showItemList(itemsList: Types.PricedItem[], includeNeverSeen: boo
                     my.rows.length.toLocaleString() + ' results found. Showing the first ' + MAX_RESULTS_SHOWN.toLocaleString() + '.',
                 ))));
             }
+        }
+        if (showingDeals && !groupDeals && my.rows.length > MAX_RESULTS_SHOWN) {
+            tbody.appendChild(ce('tr', {className: 'message'}, ce('td', {colSpan: colSpan}, ct(
+                my.rows.length.toLocaleString() + ' deals found. Showing the first ' + MAX_RESULTS_SHOWN.toLocaleString() + '.',
+            ))));
         }
 
         {
