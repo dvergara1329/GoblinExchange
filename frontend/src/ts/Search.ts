@@ -764,6 +764,26 @@ function formatMoneyCompact(coppers: Types.Money): string {
     return parts.join(' ');
 }
 
+function tierPriceElement(coppers: Types.Money): HTMLSpanElement {
+    const rounded = Math.round(Math.abs(coppers));
+    const gold = Math.floor(rounded / COPPER_GOLD);
+    const silver = Math.floor(rounded / COPPER_SILVER) % COPPER_SILVER;
+    const copper = rounded % COPPER_SILVER;
+
+    const wrap = ce('span', {className: 'tier-price'}) as HTMLSpanElement;
+    wrap.setAttribute('aria-label', formatMoneyCompact(rounded));
+    if (gold > 0) {
+        wrap.appendChild(ce('span', {className: 'gold'}, ct(gold.toLocaleString())));
+    }
+    if (silver > 0 || (gold > 0 && copper > 0)) {
+        wrap.appendChild(ce('span', {className: 'silver'}, ct(`${silver}`)));
+    }
+    if (copper > 0 || (gold === 0 && silver === 0)) {
+        wrap.appendChild(ce('span', {className: 'copper'}, ct(`${copper}`)));
+    }
+    return wrap;
+}
+
 const MAX_DISPLAY_TIERS = 6;
 let tiersTooltipEl: HTMLDivElement | null = null;
 let tiersHoverSeq = 0;
@@ -829,16 +849,24 @@ function positionTiersTooltip(anchor: HTMLElement) {
     tiersTooltipEl.style.top = `${Math.round(top)}px`;
 }
 
-function buildTiersSummaryLine(itemName: string, tiers: Types.ItemPriceTier[], hasMore: boolean): string {
+function buildTiersSummaryElement(itemName: string, tiers: Types.ItemPriceTier[], hasMore: boolean): HTMLDivElement {
+    const summary = ce('div', {className: 'tiers-summary'}) as HTMLDivElement;
     const shown = tiers.slice(0, 3);
-    const parts = shown.map(([price, qty], idx) => {
-        const priceText = formatMoneyCompact(price);
-        return idx === 0
-            ? `${qty.toLocaleString()} ${itemName} a ${priceText}`
-            : `${qty.toLocaleString()} a ${priceText}`;
-    });
-    const suffix = (tiers.length > shown.length || hasMore) ? ', …' : '';
-    return parts.join(', ') + suffix;
+    for (let idx = 0; idx < shown.length; idx++) {
+        const [price, qty] = shown[idx];
+        if (idx > 0) {
+            summary.appendChild(ct(', '));
+        }
+        const prefix = idx === 0
+            ? `${qty.toLocaleString()} ${itemName} a `
+            : `${qty.toLocaleString()} a `;
+        summary.appendChild(ct(prefix));
+        summary.appendChild(tierPriceElement(price));
+    }
+    if (tiers.length > shown.length || hasMore) {
+        summary.appendChild(ct(', …'));
+    }
+    return summary;
 }
 
 function renderTiersBlock(
@@ -862,9 +890,7 @@ function renderTiersBlock(
     const tiers = data.tiers.slice(0, MAX_DISPLAY_TIERS);
     if (tiers.length > 0) {
         const hasMorePrices = data.totalPriceCount > tiers.length;
-        block.appendChild(
-            ce('div', {className: 'tiers-summary'}, ct(buildTiersSummaryLine(itemDisplayName, tiers, hasMorePrices))),
-        );
+        block.appendChild(buildTiersSummaryElement(itemDisplayName, tiers, hasMorePrices));
 
         const table = ce('table', {className: 'tiers-table'});
         const thead = ce('thead');
@@ -883,7 +909,7 @@ function renderTiersBlock(
             const tr = ce('tr', {className: i === 0 ? 'tier-row is-min' : 'tier-row'});
             tr.appendChild(ce('td', {className: 'col-qty'}, ct(qty.toLocaleString())));
             const priceTd = ce('td', {className: 'col-price'});
-            priceTd.appendChild(priceElement(price));
+            priceTd.appendChild(tierPriceElement(price));
             tr.appendChild(priceTd);
             tr.appendChild(ce('td', {className: 'col-cum'}, ct(cumulative.toLocaleString())));
             tbody.appendChild(tr);
@@ -904,7 +930,7 @@ function renderTiersBlock(
         const minP = data.minPrice || fallbackPrice;
         const note = ce('div', {className: 'tiers-fallback'});
         note.appendChild(ct('Desde '));
-        note.appendChild(priceElement(minP));
+        note.appendChild(tierPriceElement(minP));
         note.appendChild(ct(` · ${totalQty.toLocaleString()} disponibles`));
         block.appendChild(note);
         block.appendChild(ce('div', {className: 'tiers-hint'}, ct('Re-escanea el reino para ver todos los escalones de precio.')));
