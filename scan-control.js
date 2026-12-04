@@ -11,7 +11,15 @@ const CleanData = require('./backend/src/cleanData');
 const CommodityRealm = require('./backend/src/commodityRealm');
 const Constants = require('./backend/src/constants');
 const RealmState = require('./backend/src/realmState');
-const {computeNextCheckTimestamp} = require('./backend/src/scheduleMath');
+const {
+    MIN_PROBE_INTERVAL_SEC,
+    MAX_PROBE_INTERVAL_SEC,
+    DEFAULT_PROBE_INTERVAL_SEC,
+    DEFAULT_LEAD_MINUTES,
+    DEFAULT_MAX_WINDOW_MIN,
+    isValidExpectedMinute,
+    computeNextCheckTimestamp,
+} = require('./backend/src/scheduleMath');
 
 const gunzipAsync = promisify(zlib.gunzip);
 const api = new BNet();
@@ -29,7 +37,28 @@ const CPU_COUNT = getCpuCount();
 const DEFAULT_CONCURRENCY = getDefaultConcurrency();
 const PROBE_CONCURRENCY = 3;
 const ALLOWED_INTERVAL_MINS = [5, 10, 15, 30, 60];
-const DEFAULT_AUTO_SCAN = {mode: 'notify', intervalMin: 15, sentinels: 'current'};
+const ACTIVE_FOREVER_RULESETS = Constants.FOREVER_RULESETS
+    .filter(r => !r.upcoming)
+    .map(r => r.slug);
+const FOREVER_HOUSE_RULESET_BY_ID = (() => {
+    const map = {};
+    for (const r of Constants.FOREVER_RULESETS) {
+        for (const h of r.houses || []) {
+            map[api.encodeForeverHouseId(h.houseId)] = r.slug;
+        }
+    }
+    return map;
+})();
+const DEFAULT_AUTO_SCAN = {
+    mode: 'notify',
+    intervalMin: 15,
+    sentinels: 'current',
+    rulesets: [...ACTIVE_FOREVER_RULESETS],
+    expectedMinute: null,
+    leadMinutes: DEFAULT_LEAD_MINUTES,
+    probeIntervalSec: DEFAULT_PROBE_INTERVAL_SEC,
+    maxWindowMin: DEFAULT_MAX_WINDOW_MIN,
+};
 
 const autoMinutes = Math.max(0, parseInt(process.env.AUTO_SCAN_MINUTES || '0', 10) || 0);
 
@@ -39,6 +68,14 @@ function getMinProbeIntervalMs() {
         return raw;
     }
     return 60 * 1000;
+}
+
+function getExpectedMinProbeIntervalMs() {
+    const raw = parseInt(process.env.AUTO_PROBE_MIN_DELAY_MS || '', 10);
+    if (Number.isFinite(raw) && raw >= 50) {
+        return raw;
+    }
+    return MIN_PROBE_INTERVAL_SEC * 1000;
 }
 
 function getStartupProbeDelayMs() {
@@ -65,6 +102,11 @@ function createAutoRegionState(region) {
         mode: DEFAULT_AUTO_SCAN.mode,
         intervalMin: DEFAULT_AUTO_SCAN.intervalMin,
         sentinels: DEFAULT_AUTO_SCAN.sentinels,
+        rulesets: [...ACTIVE_FOREVER_RULESETS],
+        expectedMinute: null,
+        leadMinutes: DEFAULT_LEAD_MINUTES,
+        probeIntervalSec: DEFAULT_PROBE_INTERVAL_SEC,
+        maxWindowMin: DEFAULT_MAX_WINDOW_MIN,
         nextAt: null,
         lastProbeAt: null,
         lastProbeOutcome: null,
@@ -121,7 +163,7 @@ async function getRegionRealmMeta(region) {
     try {
         stat = await fsp.stat(REALMS_FILE);
     } catch (e) {
-        return {ids: [], activeIds: [], byRealmId: {}};
+        return {ids: [], activeIds: [], byRealmId: {}, rulesetByConnectedId: {}};
     }
     if (stat.mtimeMs !== realmListCache.mtime) {
         try {
@@ -130,6 +172,7 @@ async function getRegionRealmMeta(region) {
             for (const reg of SUPPORTED_REGIONS) {
                 const seen = new Map();
                 const byRealmId = {};
+                const rulesetByConnectedId = {};
                 for (const realm of Object.values(list)) {
                     if (!realm || realm.region !== reg) {
                         continue;
@@ -138,21 +181,26 @@ async function getRegionRealmMeta(region) {
                         connectedId: realm.connectedId,
                         upcoming: !!realm.upcoming,
                     };
+                    if (realm.ruleset) {
+                        rulesetByConnectedId[realm.connectedId] = String(realm.ruleset);
+                    } else if (FOREVER_HOUSE_RULESET_BY_ID[realm.connectedId]) {
+                        rulesetByConnectedId[realm.connectedId] = FOREVER_HOUSE_RULESET_BY_ID[realm.connectedId];
+                    }
                     if (!seen.has(realm.connectedId)) {
                         seen.set(realm.connectedId, !!realm.upcoming);
                     }
                 }
                 const ids = [...seen.keys()];
                 const activeIds = ids.filter(id => !seen.get(id));
-                byRegion[reg] = {ids, activeIds, byRealmId};
+                byRegion[reg] = {ids, activeIds, byRealmId, rulesetByConnectedId};
             }
             realmListCache = {mtime: stat.mtimeMs, byRegion};
         } catch (e) {
-            return {ids: [], activeIds: [], byRealmId: {}};
+            return {ids: [], activeIds: [], byRealmId: {}, rulesetByConnectedId: {}};
         }
     }
 
-    return realmListCache.byRegion[region] || {ids: [], activeIds: [], byRealmId: {}};
+    return realmListCache.byRegion[region] || {ids: [], activeIds: [], byRealmId: {}, rulesetByConnectedId: {}};
 }
 
 async function getConnectedRealmIds(region = api.REGION_US) {
@@ -275,6 +323,11 @@ function formatAutoStatus(region) {
         mode: effectiveMode,
         intervalMin: effectiveIntervalMin,
         sentinels: effectiveSentinels,
+        rulesets: [...st.rulesets],
+        expectedMinute: st.expectedMinute,
+        leadMinutes: st.leadMinutes,
+        probeIntervalSec: st.probeIntervalSec,
+        maxWindowMin: st.maxWindowMin,
         minutes: isEnvOverride ? autoMinutes : (effectiveMode !== 'off' ? effectiveIntervalMin : 0),
         envOverrideMinutes: isEnvOverride ? autoMinutes : 0,
         nextAt: st.nextAt,
@@ -733,8 +786,11 @@ async function readSettingsFromDisk() {
     return {};
 }
 
-function sanitizeAutoScanConfig(raw) {
-    const out = {...DEFAULT_AUTO_SCAN};
+function sanitizeAutoScanConfig(raw, product = Constants.PRODUCT_MAINLINE) {
+    const out = {
+        ...DEFAULT_AUTO_SCAN,
+        rulesets: [...ACTIVE_FOREVER_RULESETS],
+    };
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
         return out;
     }
@@ -747,6 +803,54 @@ function sanitizeAutoScanConfig(raw) {
     }
     if (raw.sentinels === 'current' || raw.sentinels === 'all') {
         out.sentinels = raw.sentinels;
+    } else if (raw.sentinels === 'rulesets' && product === Constants.PRODUCT_FOREVER) {
+        out.sentinels = 'rulesets';
+    }
+    if (Array.isArray(raw.rulesets)) {
+        const seen = new Set();
+        const cleaned = [];
+        for (const slug of raw.rulesets) {
+            const s = String(slug || '').trim().toLowerCase();
+            if (ACTIVE_FOREVER_RULESETS.includes(s) && !seen.has(s)) {
+                seen.add(s);
+                cleaned.push(s);
+            }
+        }
+        out.rulesets = cleaned;
+    }
+    if (raw.expectedMinute === null || raw.expectedMinute === '' || raw.expectedMinute === undefined) {
+        out.expectedMinute = null;
+    } else {
+        const parsedMin = typeof raw.expectedMinute === 'number'
+            ? raw.expectedMinute
+            : parseInt(String(raw.expectedMinute), 10);
+        if (isValidExpectedMinute(parsedMin)) {
+            out.expectedMinute = parsedMin;
+        }
+    }
+    if (raw.leadMinutes !== undefined && raw.leadMinutes !== null && raw.leadMinutes !== '') {
+        const parsedLead = typeof raw.leadMinutes === 'number'
+            ? raw.leadMinutes
+            : parseInt(String(raw.leadMinutes), 10);
+        if (Number.isInteger(parsedLead)) {
+            out.leadMinutes = Math.max(0, Math.min(30, parsedLead));
+        }
+    }
+    if (raw.probeIntervalSec !== undefined && raw.probeIntervalSec !== null && raw.probeIntervalSec !== '') {
+        const parsedSec = typeof raw.probeIntervalSec === 'number'
+            ? raw.probeIntervalSec
+            : parseInt(String(raw.probeIntervalSec), 10);
+        if (Number.isInteger(parsedSec)) {
+            out.probeIntervalSec = Math.max(MIN_PROBE_INTERVAL_SEC, Math.min(MAX_PROBE_INTERVAL_SEC, parsedSec));
+        }
+    }
+    if (raw.maxWindowMin !== undefined && raw.maxWindowMin !== null && raw.maxWindowMin !== '') {
+        const parsedWin = typeof raw.maxWindowMin === 'number'
+            ? raw.maxWindowMin
+            : parseInt(String(raw.maxWindowMin), 10);
+        if (Number.isInteger(parsedWin)) {
+            out.maxWindowMin = Math.max(1, Math.min(30, parsedWin));
+        }
     }
     return out;
 }
@@ -767,9 +871,9 @@ function clearRegionTimer(st) {
     }
 }
 
-async function resolveSentinels(region, sentinelsMode, settings) {
+async function resolveSentinels(region, sentinelsMode, settings, rulesets = ACTIVE_FOREVER_RULESETS) {
     const product = api.getProduct(region);
-    const {activeIds, byRealmId} = await getRegionRealmMeta(region);
+    const {activeIds, byRealmId, rulesetByConnectedId} = await getRegionRealmMeta(region);
     if (!activeIds.length) {
         return {ids: [], states: {}};
     }
@@ -822,6 +926,27 @@ async function resolveSentinels(region, sentinelsMode, settings) {
             return {ids: [newestId], states: {[newestId]: newestState}};
         }
         return {ids: [], states: {}};
+    }
+
+    if (sentinelsMode === 'rulesets' && api.isForeverRegion(region)) {
+        const allowed = new Set((Array.isArray(rulesets) ? rulesets : []).filter(s => ACTIVE_FOREVER_RULESETS.includes(s)));
+        if (allowed.size === 0) {
+            return {ids: [], states: {}};
+        }
+        const states = {};
+        const ids = [];
+        for (const id of activeIds) {
+            const rs = rulesetByConnectedId[id] || FOREVER_HOUSE_RULESET_BY_ID[id];
+            if (!rs || !allowed.has(rs)) {
+                continue;
+            }
+            const state = await loadShortState(id);
+            if (state) {
+                ids.push(id);
+                states[id] = state;
+            }
+        }
+        return {ids, states};
     }
 
     // sentinelsMode === 'all': watch all active houses that have a saved snapshot.
@@ -877,7 +1002,8 @@ async function probeHouse(region, houseId, snapshotMs) {
 
 function computeRegionNextProbeAt(st, scannedIds, states, now) {
     const capMs = st.intervalMin * 60 * 1000;
-    const minDelayMs = getMinProbeIntervalMs();
+    const hasExpectedMin = isValidExpectedMinute(st.expectedMinute);
+    const minDelayMs = hasExpectedMin ? getExpectedMinProbeIntervalMs() : getMinProbeIntervalMs();
 
     // If notify mode already flagged all currently watched houses, back off to intervalMin
     // instead of re-downloading 200 headers every minute until the user scans.
@@ -897,7 +1023,27 @@ function computeRegionNextProbeAt(st, scannedIds, states, now) {
         }
         const effectiveLastCheck = Math.max(state.lastCheck || 0, st.lastProbeByHouse[id] || 0);
         let houseNext;
-        if (effectiveLastCheck > 0) {
+        if (hasExpectedMin) {
+            houseNext = computeNextCheckTimestamp(
+                {
+                    snapshot: state.snapshot,
+                    lastCheck: effectiveLastCheck || state.snapshot,
+                    snapshots: state.snapshots || [],
+                },
+                {
+                    now,
+                    expectedMinute: st.expectedMinute,
+                    leadMinutes: st.leadMinutes,
+                    probeIntervalMs: st.probeIntervalSec * 1000,
+                    minProbeIntervalMs: minDelayMs,
+                    maxWindowMin: st.maxWindowMin,
+                    backupIntervalMs: capMs,
+                },
+            );
+            if (st.lastProbeByHouse[id]) {
+                houseNext = Math.max(houseNext, st.lastProbeByHouse[id] + minDelayMs);
+            }
+        } else if (effectiveLastCheck > 0) {
             const adaptiveNext = computeNextCheckTimestamp({
                 snapshot: state.snapshot,
                 lastCheck: effectiveLastCheck,
@@ -953,7 +1099,7 @@ async function scheduleRegion(region) {
         return;
     }
 
-    const {ids, states} = await resolveSentinels(region, st.sentinels, cachedSettings);
+    const {ids, states} = await resolveSentinels(region, st.sentinels, cachedSettings, st.rulesets);
     st.sentinelIds = ids;
     const scannedIds = ids.filter(id => !!states[id]);
 
@@ -1038,7 +1184,7 @@ async function probeRegion(region, {manual = false} = {}) {
         return formatAutoStatus(region);
     }
 
-    const {ids, states} = await resolveSentinels(region, st.sentinels, cachedSettings);
+    const {ids, states} = await resolveSentinels(region, st.sentinels, cachedSettings, st.rulesets);
     st.sentinelIds = ids;
     const scannedIds = ids.filter(id => !!states[id]);
     if (!scannedIds.length) {
@@ -1223,15 +1369,30 @@ async function applySettingsToAutoState(settings, {forceReschedule = false} = {}
         const product = api.getProduct(region);
         const st = autoStateByRegion[region];
         const prodSettings = cachedSettings?.products?.[product];
-        const cfg = sanitizeAutoScanConfig(prodSettings?.autoScan);
+        const cfg = sanitizeAutoScanConfig(prodSettings?.autoScan, product);
         const realmId = prodSettings?.realmId ?? '';
-        const nextConfigKey = `${cfg.mode}|${cfg.intervalMin}|${cfg.sentinels}|${realmId}`;
+        const nextConfigKey = [
+            cfg.mode,
+            cfg.intervalMin,
+            cfg.sentinels,
+            cfg.rulesets.join(','),
+            cfg.expectedMinute === null ? '' : cfg.expectedMinute,
+            cfg.leadMinutes,
+            cfg.probeIntervalSec,
+            cfg.maxWindowMin,
+            realmId,
+        ].join('|');
         const configChanged = st.configKey !== nextConfigKey;
         const prevMode = st.mode;
 
         st.mode = cfg.mode;
         st.intervalMin = cfg.intervalMin;
         st.sentinels = cfg.sentinels;
+        st.rulesets = [...cfg.rulesets];
+        st.expectedMinute = cfg.expectedMinute;
+        st.leadMinutes = cfg.leadMinutes;
+        st.probeIntervalSec = cfg.probeIntervalSec;
+        st.maxWindowMin = cfg.maxWindowMin;
         st.configKey = nextConfigKey;
 
         if (st.mode === 'off') {
@@ -1246,6 +1407,14 @@ async function applySettingsToAutoState(settings, {forceReschedule = false} = {}
             }
             if (st.mode !== 'scan') {
                 st.deferredAutoScan = false;
+            }
+            if (api.isForeverRegion(region) && st.sentinels === 'rulesets' && st.pendingUpdate) {
+                const allowed = new Set(st.rulesets);
+                const kept = st.pendingUpdate.houses.filter(id => allowed.has(FOREVER_HOUSE_RULESET_BY_ID[id]));
+                st.pendingUpdate = kept.length > 0 ? {...st.pendingUpdate, houses: kept} : null;
+                if (!st.pendingUpdate) {
+                    st.deferredAutoScan = false;
+                }
             }
             if (forceReschedule || configChanged || (!st.timer && !st.probing)) {
                 regionsToSchedule.push(region);

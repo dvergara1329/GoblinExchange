@@ -2,20 +2,45 @@ import * as Types from "./Types";
 
 export type ScanModeSetting = 'all' | 'current' | 'unscanned' | 'stale' | 'manual';
 export type AutoScanMode = 'off' | 'notify' | 'scan';
-export type AutoScanSentinels = 'current' | 'all';
+export type AutoScanSentinels = 'current' | 'all' | 'rulesets';
+export type ForeverRulesetSlug = 'pve' | 'pvp' | 'rp' | 'rppvp';
 
 export const AUTO_SCAN_INTERVALS = [5, 10, 15, 30, 60] as const;
+export const AUTO_SCAN_MIN_PROBE_SEC = 15;
+export const AUTO_SCAN_MAX_PROBE_SEC = 3600;
+export const AUTO_SCAN_DEFAULT_PROBE_SEC = 60;
+export const AUTO_SCAN_DEFAULT_LEAD_MIN = 2;
+export const AUTO_SCAN_DEFAULT_MAX_WINDOW_MIN = 10;
+
+export const FOREVER_RULESET_DEFS: ReadonlyArray<{slug: ForeverRulesetSlug | 'hardcore'; label: string; upcoming?: boolean}> = [
+    {slug: 'pve', label: 'PvE'},
+    {slug: 'pvp', label: 'PvP'},
+    {slug: 'rp', label: 'RP'},
+    {slug: 'rppvp', label: 'RP PvP'},
+    {slug: 'hardcore', label: 'Hardcore', upcoming: true},
+];
+export const ACTIVE_FOREVER_RULESET_SLUGS: readonly ForeverRulesetSlug[] = ['pve', 'pvp', 'rp', 'rppvp'];
 
 export type AutoScanSettings = {
     mode?: AutoScanMode;
     intervalMin?: number;
     sentinels?: AutoScanSentinels;
+    rulesets?: ForeverRulesetSlug[];
+    expectedMinute?: number | null;
+    leadMinutes?: number;
+    probeIntervalSec?: number;
+    maxWindowMin?: number;
 };
 
 export type ResolvedAutoScanSettings = {
     mode: AutoScanMode;
     intervalMin: number;
     sentinels: AutoScanSentinels;
+    rulesets: ForeverRulesetSlug[];
+    expectedMinute: number | null;
+    leadMinutes: number;
+    probeIntervalSec: number;
+    maxWindowMin: number;
 };
 
 export function getDefaultAutoScanSettings(): ResolvedAutoScanSettings {
@@ -23,20 +48,76 @@ export function getDefaultAutoScanSettings(): ResolvedAutoScanSettings {
         mode: 'notify',
         intervalMin: 15,
         sentinels: 'current',
+        rulesets: [...ACTIVE_FOREVER_RULESET_SLUGS],
+        expectedMinute: null,
+        leadMinutes: AUTO_SCAN_DEFAULT_LEAD_MIN,
+        probeIntervalSec: AUTO_SCAN_DEFAULT_PROBE_SEC,
+        maxWindowMin: AUTO_SCAN_DEFAULT_MAX_WINDOW_MIN,
     };
 }
 
-export function resolveAutoScanSettings(raw?: AutoScanSettings): ResolvedAutoScanSettings {
+function sanitizeRulesetList(raw: unknown): ForeverRulesetSlug[] | undefined {
+    if (!Array.isArray(raw)) {
+        return undefined;
+    }
+    const seen = new Set<ForeverRulesetSlug>();
+    const out: ForeverRulesetSlug[] = [];
+    for (const item of raw) {
+        const s = String(item ?? '').trim().toLowerCase() as ForeverRulesetSlug;
+        if ((ACTIVE_FOREVER_RULESET_SLUGS as readonly string[]).includes(s) && !seen.has(s)) {
+            seen.add(s);
+            out.push(s);
+        }
+    }
+    return out;
+}
+
+export function resolveAutoScanSettings(
+    raw?: AutoScanSettings,
+    product?: Types.Product,
+): ResolvedAutoScanSettings {
     const def = getDefaultAutoScanSettings();
     if (!raw) {
         return def;
     }
+    const isForeverProd = product === Types.Product.Forever;
+    const sentinels: AutoScanSentinels =
+        raw.sentinels === 'current' || raw.sentinels === 'all'
+            ? raw.sentinels
+            : (raw.sentinels === 'rulesets' && (isForeverProd || product === undefined) ? 'rulesets' : def.sentinels);
+
+    let expectedMinute: number | null = def.expectedMinute;
+    if (raw.expectedMinute === null) {
+        expectedMinute = null;
+    } else if (typeof raw.expectedMinute === 'number' && Number.isInteger(raw.expectedMinute) && raw.expectedMinute >= 0 && raw.expectedMinute <= 59) {
+        expectedMinute = raw.expectedMinute;
+    }
+
+    const leadMinutes = typeof raw.leadMinutes === 'number' && Number.isInteger(raw.leadMinutes)
+        ? Math.max(0, Math.min(30, raw.leadMinutes))
+        : def.leadMinutes;
+
+    const probeIntervalSec = typeof raw.probeIntervalSec === 'number' && Number.isInteger(raw.probeIntervalSec)
+        ? Math.max(AUTO_SCAN_MIN_PROBE_SEC, Math.min(AUTO_SCAN_MAX_PROBE_SEC, raw.probeIntervalSec))
+        : def.probeIntervalSec;
+
+    const maxWindowMin = typeof raw.maxWindowMin === 'number' && Number.isInteger(raw.maxWindowMin)
+        ? Math.max(1, Math.min(30, raw.maxWindowMin))
+        : def.maxWindowMin;
+
+    const rulesets = sanitizeRulesetList(raw.rulesets) ?? def.rulesets;
+
     return {
         mode: (raw.mode === 'off' || raw.mode === 'notify' || raw.mode === 'scan') ? raw.mode : def.mode,
         intervalMin: (typeof raw.intervalMin === 'number' && (AUTO_SCAN_INTERVALS as readonly number[]).includes(raw.intervalMin))
             ? raw.intervalMin
             : def.intervalMin,
-        sentinels: (raw.sentinels === 'current' || raw.sentinels === 'all') ? raw.sentinels : def.sentinels,
+        sentinels,
+        rulesets,
+        expectedMinute,
+        leadMinutes,
+        probeIntervalSec,
+        maxWindowMin,
     };
 }
 
@@ -200,8 +281,48 @@ function sanitizeAutoScanSettings(raw: unknown): AutoScanSettings | undefined {
     if ((AUTO_SCAN_INTERVALS as readonly number[]).includes(interval)) {
         out.intervalMin = interval;
     }
-    if (raw.sentinels === 'current' || raw.sentinels === 'all') {
+    if (raw.sentinels === 'current' || raw.sentinels === 'all' || raw.sentinels === 'rulesets') {
         out.sentinels = raw.sentinels;
+    }
+    const rulesets = sanitizeRulesetList(raw.rulesets);
+    if (rulesets !== undefined) {
+        out.rulesets = rulesets;
+    }
+    if ('expectedMinute' in raw) {
+        if (raw.expectedMinute === null || raw.expectedMinute === '') {
+            out.expectedMinute = null;
+        } else {
+            const parsed = typeof raw.expectedMinute === 'number'
+                ? raw.expectedMinute
+                : parseInt(String(raw.expectedMinute), 10);
+            if (Number.isInteger(parsed) && parsed >= 0 && parsed <= 59) {
+                out.expectedMinute = parsed;
+            }
+        }
+    }
+    if (raw.leadMinutes !== undefined && raw.leadMinutes !== null && raw.leadMinutes !== '') {
+        const parsed = typeof raw.leadMinutes === 'number'
+            ? raw.leadMinutes
+            : parseInt(String(raw.leadMinutes), 10);
+        if (Number.isInteger(parsed)) {
+            out.leadMinutes = Math.max(0, Math.min(30, parsed));
+        }
+    }
+    if (raw.probeIntervalSec !== undefined && raw.probeIntervalSec !== null && raw.probeIntervalSec !== '') {
+        const parsed = typeof raw.probeIntervalSec === 'number'
+            ? raw.probeIntervalSec
+            : parseInt(String(raw.probeIntervalSec), 10);
+        if (Number.isInteger(parsed)) {
+            out.probeIntervalSec = Math.max(AUTO_SCAN_MIN_PROBE_SEC, Math.min(AUTO_SCAN_MAX_PROBE_SEC, parsed));
+        }
+    }
+    if (raw.maxWindowMin !== undefined && raw.maxWindowMin !== null && raw.maxWindowMin !== '') {
+        const parsed = typeof raw.maxWindowMin === 'number'
+            ? raw.maxWindowMin
+            : parseInt(String(raw.maxWindowMin), 10);
+        if (Number.isInteger(parsed)) {
+            out.maxWindowMin = Math.max(1, Math.min(30, parsed));
+        }
     }
     return Object.keys(out).length > 0 ? out : undefined;
 }

@@ -12,9 +12,16 @@ import Realms from "./Realms";
 import ScanState, {AutoScanPendingUpdate, AutoScanStatus, ClearProgress, FINISHED_PHASES, ScanCoverage, ScanProgress, ScanStatus} from "./ScanState";
 import Search from "./Search";
 import Settings, {
+    ACTIVE_FOREVER_RULESET_SLUGS,
+    AUTO_SCAN_DEFAULT_LEAD_MIN,
+    AUTO_SCAN_DEFAULT_MAX_WINDOW_MIN,
     AUTO_SCAN_INTERVALS,
+    AUTO_SCAN_MAX_PROBE_SEC,
+    AUTO_SCAN_MIN_PROBE_SEC,
     AutoScanMode,
     AutoScanSentinels,
+    FOREVER_RULESET_DEFS,
+    ForeverRulesetSlug,
     getDefaultAutoScanSettings,
     ResolvedAutoScanSettings,
     resolveAutoScanSettings,
@@ -221,9 +228,19 @@ type ModuleVars = {
         note: HTMLElement,
         autoModeInputs: Map<AutoScanMode, HTMLInputElement>,
         autoInterval: HTMLSelectElement,
+        autoExpectedMinute: HTMLInputElement,
+        autoLeadMinutes: HTMLInputElement,
+        autoMaxWindowMin: HTMLInputElement,
+        autoProbeMin: HTMLInputElement,
+        autoProbeSec: HTMLInputElement,
+        autoWindowHint: HTMLElement,
+        autoValidationMsg: HTMLElement,
         autoSentinelInputs: Map<AutoScanSentinels, HTMLInputElement>,
         autoSentinelCurrentText: HTMLElement,
         autoSentinelAllText: HTMLElement,
+        autoRulesetsOptionWrap: HTMLElement,
+        autoRulesetChecks: Map<ForeverRulesetSlug, HTMLInputElement>,
+        autoRulesetsHint: HTMLElement,
         autoNotifyCheck: HTMLInputElement,
         autoNotifyHint: HTMLElement,
         autoEnvOverride: HTMLElement,
@@ -430,17 +447,23 @@ function loadScanSettings(product: Types.Product) {
     }
     my.mode = ps.scanMode ?? 'all';
     my.selected = new Set(ps.scanManualRealms ?? []);
-    my.autoScan = resolveAutoScanSettings(ps.autoScan);
+    my.autoScan = resolveAutoScanSettings(ps.autoScan, product);
     my.autoNotify = !!s.autoScanNotify;
 }
 
 async function persistAutoScan(patch: Partial<ResolvedAutoScanSettings>) {
-    my.autoScan = resolveAutoScanSettings({...my.autoScan, ...patch});
-    Settings.updateProduct(activeProduct(), {
+    const product = activeProduct();
+    my.autoScan = resolveAutoScanSettings({...my.autoScan, ...patch}, product);
+    Settings.updateProduct(product, {
         autoScan: {
             mode: my.autoScan.mode,
             intervalMin: my.autoScan.intervalMin,
             sentinels: my.autoScan.sentinels,
+            rulesets: [...my.autoScan.rulesets],
+            expectedMinute: my.autoScan.expectedMinute,
+            leadMinutes: my.autoScan.leadMinutes,
+            probeIntervalSec: my.autoScan.probeIntervalSec,
+            maxWindowMin: my.autoScan.maxWindowMin,
         },
     });
     renderPanel();
@@ -614,6 +637,12 @@ const localTimeFormatter = new Intl.DateTimeFormat(undefined, {
     minute: '2-digit',
 });
 
+const localExactTimeFormatter = new Intl.DateTimeFormat(undefined, {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+});
+
 function formatLocalDateTime(timestamp: number): string {
     return localDateTimeFormatter.format(new Date(timestamp));
 }
@@ -624,6 +653,26 @@ function formatLocalShort(timestamp: number): string {
 
 function formatLocalTime(timestamp: number): string {
     return localTimeFormatter.format(new Date(timestamp));
+}
+
+function formatLocalExactTime(timestamp: number): string {
+    return localExactTimeFormatter.format(new Date(timestamp));
+}
+
+function padTwo(n: number): string {
+    return String(((n % 60) + 60) % 60).padStart(2, '0');
+}
+
+function formatProbeStepLabel(totalSec: number): string {
+    const mins = Math.floor(totalSec / 60);
+    const secs = totalSec % 60;
+    if (mins > 0 && secs > 0) {
+        return `${mins}m ${secs}s`;
+    }
+    if (mins > 0) {
+        return `${mins} min`;
+    }
+    return `${secs}s`;
 }
 
 function ago(timestamp: number): string {
@@ -1236,7 +1285,47 @@ function renderAutoTab(
     refs.autoSentinelInputs.forEach((input, sentinel) => {
         input.checked = my.autoScan.sentinels === sentinel;
         input.disabled = controlsDisabled || isOff;
+        if (sentinel === 'rulesets') {
+            const label = input.parentElement;
+            if (label) {
+                label.style.display = forever ? '' : 'none';
+            }
+        }
     });
+
+    const rulesetsActive = forever && my.autoScan.sentinels === 'rulesets';
+    refs.autoRulesetsOptionWrap.style.display = forever ? '' : 'none';
+    refs.autoRulesetChecks.forEach((check, slug) => {
+        check.checked = my.autoScan.rulesets.includes(slug);
+        check.disabled = controlsDisabled || isOff || !rulesetsActive;
+    });
+    refs.autoRulesetsHint.textContent = !rulesetsActive
+        ? 'Elige "Solo los rulesets elegidos" para activar la seleccion.'
+        : (my.autoScan.rulesets.length === 0 ? 'Ningun ruleset elegido: no se vigilara ningun mercado.' : '');
+
+    const setNumber = (input: HTMLInputElement, value: string) => {
+        if (document.activeElement !== input) {
+            input.value = value;
+        }
+        input.disabled = controlsDisabled || isOff;
+    };
+    setNumber(refs.autoExpectedMinute, my.autoScan.expectedMinute === null ? '' : String(my.autoScan.expectedMinute));
+    setNumber(refs.autoLeadMinutes, String(my.autoScan.leadMinutes));
+    setNumber(refs.autoMaxWindowMin, String(my.autoScan.maxWindowMin));
+    setNumber(refs.autoProbeMin, String(Math.floor(my.autoScan.probeIntervalSec / 60)));
+    setNumber(refs.autoProbeSec, String(my.autoScan.probeIntervalSec % 60));
+    refs.autoLeadMinutes.disabled = refs.autoLeadMinutes.disabled || my.autoScan.expectedMinute === null;
+    refs.autoMaxWindowMin.disabled = refs.autoMaxWindowMin.disabled || my.autoScan.expectedMinute === null;
+    refs.autoProbeMin.disabled = refs.autoProbeMin.disabled || my.autoScan.expectedMinute === null;
+    refs.autoProbeSec.disabled = refs.autoProbeSec.disabled || my.autoScan.expectedMinute === null;
+    if (my.autoScan.expectedMinute === null) {
+        refs.autoWindowHint.textContent = 'Sin minuto esperado: se usa el comportamiento aprendido (intervalo adaptativo con el maximo como respaldo).';
+    } else {
+        const m = my.autoScan.expectedMinute;
+        const from = padTwo(m - my.autoScan.leadMinutes);
+        const to = padTwo(m + my.autoScan.maxWindowMin);
+        refs.autoWindowHint.textContent = `Sondeara cada ${formatProbeStepLabel(my.autoScan.probeIntervalSec)} entre los minutos :${from} y :${to} de cada hora (esperado :${padTwo(m)}), hasta detectar el cambio.`;
+    }
 
     const notifSupported = typeof window !== 'undefined' && 'Notification' in window;
     refs.autoNotifyCheck.checked = my.autoNotify && notifSupported && Notification.permission !== 'denied';
@@ -1280,7 +1369,7 @@ function renderAutoTab(
             : 'nunca';
         let nextText = '—';
         if (auto?.nextAt) {
-            nextText = formatLocalTime(auto.nextAt);
+            nextText = formatLocalExactTime(auto.nextAt);
         } else if (auto && auto.credentialsConfigured === false) {
             nextText = 'faltan credenciales';
         } else if (auto?.lastProbeOutcome === 'no-data' || (cov && cov.scanned === 0)) {
@@ -1996,8 +2085,127 @@ function buildPanel() {
             persistAutoScan({intervalMin: parsed as ResolvedAutoScanSettings['intervalMin']});
         }
     });
-    const autoIntervalRow = ce('label', {className: 'scan-auto-row'}, ce('span', {}, ct('Intervalo de comprobacion')));
+    const autoIntervalRow = ce('label', {className: 'scan-auto-row'}, ce('span', {}, ct('Intervalo maximo (respaldo)')));
     autoIntervalRow.appendChild(autoInterval);
+
+    const makeNumberInput = (min: number, max: number, className: string, title: string) => ce('input', {
+        type: 'number',
+        min: String(min),
+        max: String(max),
+        step: '1',
+        inputMode: 'numeric',
+        className: `scan-auto-number ${className}`,
+        title,
+    }) as HTMLInputElement;
+
+    const autoExpectedMinute = makeNumberInput(0, 59, 'scan-auto-expected-minute', 'Minuto de la hora (0-59) en que Blizzard suele publicar. Vacio = comportamiento aprendido.');
+    autoExpectedMinute.placeholder = 'auto';
+    const autoLeadMinutes = makeNumberInput(0, 30, 'scan-auto-lead', 'Minutos de ventaja: empezar a sondear X minutos antes del minuto esperado.');
+    const autoMaxWindowMin = makeNumberInput(1, 30, 'scan-auto-window', 'Ventana maxima en minutos despues del minuto esperado.');
+    const autoProbeMin = makeNumberInput(0, 60, 'scan-auto-probe-min', 'Intervalo de sondeo (minutos).');
+    const autoProbeSec = makeNumberInput(0, 59, 'scan-auto-probe-sec', 'Intervalo de sondeo (segundos).');
+    const autoValidationMsg = ce('div', {className: 'scan-auto-validation'});
+    autoValidationMsg.style.display = 'none';
+    const autoWindowHint = ce('div', {className: 'scan-auto-window-hint'});
+
+    const showValidation = (msg: string) => {
+        autoValidationMsg.textContent = msg;
+        autoValidationMsg.style.display = msg ? '' : 'none';
+    };
+
+    autoExpectedMinute.addEventListener('change', () => {
+        const raw = autoExpectedMinute.value.trim();
+        if (raw === '') {
+            showValidation('');
+            persistAutoScan({expectedMinute: null});
+            return;
+        }
+        const parsed = Number(raw);
+        if (!Number.isInteger(parsed) || parsed < 0 || parsed > 59) {
+            showValidation('El minuto esperado debe estar entre 0 y 59.');
+            autoExpectedMinute.value = my.autoScan.expectedMinute === null ? '' : String(my.autoScan.expectedMinute);
+            return;
+        }
+        showValidation('');
+        persistAutoScan({expectedMinute: parsed});
+    });
+    autoLeadMinutes.addEventListener('change', () => {
+        const parsed = Number(autoLeadMinutes.value);
+        if (autoLeadMinutes.value.trim() === '' || !Number.isInteger(parsed) || parsed < 0 || parsed > 30) {
+            showValidation('Los minutos de ventaja deben estar entre 0 y 30.');
+            autoLeadMinutes.value = String(my.autoScan.leadMinutes);
+            return;
+        }
+        showValidation('');
+        persistAutoScan({leadMinutes: parsed});
+    });
+    autoMaxWindowMin.addEventListener('change', () => {
+        const parsed = Number(autoMaxWindowMin.value);
+        if (autoMaxWindowMin.value.trim() === '' || !Number.isInteger(parsed) || parsed < 1 || parsed > 30) {
+            showValidation('La ventana maxima debe estar entre 1 y 30 minutos.');
+            autoMaxWindowMin.value = String(my.autoScan.maxWindowMin);
+            return;
+        }
+        showValidation('');
+        persistAutoScan({maxWindowMin: parsed});
+    });
+    const onProbeIntervalChange = () => {
+        const mins = autoProbeMin.value.trim() === '' ? 0 : Number(autoProbeMin.value);
+        const secs = autoProbeSec.value.trim() === '' ? 0 : Number(autoProbeSec.value);
+        if (!Number.isInteger(mins) || !Number.isInteger(secs) || mins < 0 || secs < 0 || secs > 59) {
+            showValidation('Intervalo de sondeo invalido (segundos 0-59).');
+            return;
+        }
+        const total = mins * 60 + secs;
+        if (total < AUTO_SCAN_MIN_PROBE_SEC) {
+            showValidation(`El intervalo de sondeo minimo es ${AUTO_SCAN_MIN_PROBE_SEC}s para no abusar de la API.`);
+            autoProbeMin.value = String(Math.floor(my.autoScan.probeIntervalSec / 60));
+            autoProbeSec.value = String(my.autoScan.probeIntervalSec % 60);
+            return;
+        }
+        if (total > AUTO_SCAN_MAX_PROBE_SEC) {
+            showValidation(`El intervalo de sondeo maximo es ${AUTO_SCAN_MAX_PROBE_SEC / 60} min.`);
+            autoProbeMin.value = String(Math.floor(my.autoScan.probeIntervalSec / 60));
+            autoProbeSec.value = String(my.autoScan.probeIntervalSec % 60);
+            return;
+        }
+        showValidation('');
+        if (total !== my.autoScan.probeIntervalSec) {
+            persistAutoScan({probeIntervalSec: total});
+        }
+    };
+    const probeInputs = ce('span', {className: 'scan-auto-probe-inputs'}, autoProbeMin);
+    probeInputs.appendChild(ct(' min '));
+    probeInputs.appendChild(autoProbeSec);
+    probeInputs.appendChild(ct(' s'));
+    // Minutes and seconds are one value: validate once focus leaves the pair (or on Enter).
+    probeInputs.addEventListener('focusout', e => {
+        if (!probeInputs.contains(e.relatedTarget as Node | null)) {
+            onProbeIntervalChange();
+        }
+    });
+    [autoProbeMin, autoProbeSec].forEach(input => input.addEventListener('keydown', e => {
+        if ((e as KeyboardEvent).key === 'Enter') {
+            onProbeIntervalChange();
+        }
+    }));
+
+    const autoTimingBox = ce('div', {className: 'scan-auto-group scan-auto-timing'});
+    autoTimingBox.appendChild(ce('div', {className: 'scan-options-title'}, ct('Ventana de sondeo')));
+    const expectedRow = ce('label', {className: 'scan-auto-row'}, ce('span', {}, ct('Minuto esperado de actualizacion (0-59)')));
+    expectedRow.appendChild(autoExpectedMinute);
+    const leadRow = ce('label', {className: 'scan-auto-row'}, ce('span', {}, ct('Minutos de ventaja (sondear antes)')));
+    leadRow.appendChild(autoLeadMinutes);
+    const windowRow = ce('label', {className: 'scan-auto-row'}, ce('span', {}, ct('Ventana maxima despues (min)')));
+    windowRow.appendChild(autoMaxWindowMin);
+    const probeRow = ce('div', {className: 'scan-auto-row'}, ce('span', {}, ct('Sondear cada')));
+    probeRow.appendChild(probeInputs);
+    autoTimingBox.appendChild(expectedRow);
+    autoTimingBox.appendChild(leadRow);
+    autoTimingBox.appendChild(windowRow);
+    autoTimingBox.appendChild(probeRow);
+    autoTimingBox.appendChild(autoWindowHint);
+    autoTimingBox.appendChild(autoValidationMsg);
 
     const autoSentinelBox = ce('div', {className: 'scan-auto-group'});
     autoSentinelBox.appendChild(ce('div', {className: 'scan-options-title'}, ct('Casa centinela')));
@@ -2024,7 +2232,47 @@ function buildPanel() {
 
     autoSentinelList.appendChild(sentinelCurrentLabel);
     autoSentinelList.appendChild(sentinelAllLabel);
+
+    const sentinelRulesetsInput = ce('input', {type: 'radio', name: 'scan-auto-sentinels', value: 'rulesets'});
+    sentinelRulesetsInput.addEventListener('change', () => {
+        persistAutoScan({sentinels: 'rulesets'});
+    });
+    const sentinelRulesetsLabel = ce('label', {}, sentinelRulesetsInput);
+    sentinelRulesetsLabel.appendChild(ct('Solo los rulesets elegidos'));
+    autoSentinelInputs.set('rulesets', sentinelRulesetsInput);
+    autoSentinelList.appendChild(sentinelRulesetsLabel);
     autoSentinelBox.appendChild(autoSentinelList);
+
+    const autoRulesetsOptionWrap = ce('div', {className: 'scan-auto-rulesets'});
+    const autoRulesetChecks = new Map<ForeverRulesetSlug, HTMLInputElement>();
+    FOREVER_RULESET_DEFS.forEach(def => {
+        const check = ce('input', {type: 'checkbox', value: def.slug, name: 'scan-auto-ruleset'}) as HTMLInputElement;
+        const label = ce('label', {className: 'scan-auto-ruleset'}, check);
+        label.appendChild(ct(def.upcoming ? `${def.label} (proximamente)` : def.label));
+        if (def.upcoming) {
+            check.disabled = true;
+            check.checked = false;
+            label.classList.add('disabled');
+            label.title = 'Aun no disponible (Blizzard todavia no publica casas de subastas de Hardcore).';
+        } else {
+            const slug = def.slug as ForeverRulesetSlug;
+            autoRulesetChecks.set(slug, check);
+            check.addEventListener('change', () => {
+                const next = new Set(my.autoScan.rulesets);
+                if (check.checked) {
+                    next.add(slug);
+                } else {
+                    next.delete(slug);
+                }
+                const ordered = ACTIVE_FOREVER_RULESET_SLUGS.filter(s => next.has(s));
+                persistAutoScan({rulesets: [...ordered]});
+            });
+        }
+        autoRulesetsOptionWrap.appendChild(label);
+    });
+    const autoRulesetsHint = ce('small', {className: 'scan-auto-rulesets-hint'});
+    autoRulesetsOptionWrap.appendChild(autoRulesetsHint);
+    autoSentinelBox.appendChild(autoRulesetsOptionWrap);
 
     const autoNotifyCheck = ce('input', {type: 'checkbox'});
     const autoNotifyHint = ce('small', {className: 'scan-auto-notify-hint'});
@@ -2097,6 +2345,7 @@ function buildPanel() {
     tabAuto.appendChild(autoEnvOverride);
     tabAuto.appendChild(autoPendingBox);
     tabAuto.appendChild(autoModeBox);
+    tabAuto.appendChild(autoTimingBox);
     tabAuto.appendChild(autoIntervalRow);
     tabAuto.appendChild(autoSentinelBox);
     tabAuto.appendChild(autoNotifyLabel);
@@ -2123,7 +2372,10 @@ function buildPanel() {
         clean, cleanWarning, summary, start, clear, cancel, bar, barFill,
         spinner, progressRow, progressText, progressMeta, resultText, errorText,
         history, commodities, filter, selectCurrent, threads, threadsLabel, barRow, note,
-        autoModeInputs, autoInterval, autoSentinelInputs, autoSentinelCurrentText, autoSentinelAllText,
+        autoModeInputs, autoInterval, autoExpectedMinute, autoLeadMinutes, autoMaxWindowMin, autoProbeMin, autoProbeSec,
+        autoWindowHint, autoValidationMsg,
+        autoSentinelInputs, autoSentinelCurrentText, autoSentinelAllText,
+        autoRulesetsOptionWrap, autoRulesetChecks, autoRulesetsHint,
         autoNotifyCheck, autoNotifyHint, autoEnvOverride, autoStatusLine, autoErrorLine,
         autoPendingBox, autoPendingText, autoScanNowBtn, autoProbeBtn,
     };

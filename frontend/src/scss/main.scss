@@ -711,6 +711,63 @@ body {
           }
         }
 
+        .scan-auto-number {
+          background-color: $background20;
+          border: $thin solid $background40;
+          border-radius: $borderRadius * 0.4;
+          color: $text10;
+          font: inherit;
+          padding: 3px 6px;
+          text-align: right;
+          width: 4.5em;
+
+          &:disabled {
+            opacity: 0.5;
+          }
+        }
+
+        .scan-auto-probe-inputs {
+          align-items: center;
+          display: inline-flex;
+          gap: 0.25em;
+        }
+
+        .scan-auto-window-hint {
+          color: $text30;
+          font-size: 85%;
+          margin-bottom: $marginStep * 0.4;
+        }
+
+        .scan-auto-validation {
+          color: #e07a5f;
+          font-size: 88%;
+          margin-top: $marginStep * 0.3;
+        }
+
+        .scan-auto-rulesets {
+          display: flex;
+          flex-wrap: wrap;
+          gap: $marginStep * 0.4 $marginStep;
+          margin-top: $marginStep * 0.5;
+
+          .scan-auto-ruleset {
+            align-items: center;
+            color: $text20;
+            display: inline-flex;
+            font-size: 92%;
+            gap: 0.3em;
+
+            &.disabled {
+              opacity: 0.5;
+            }
+          }
+
+          .scan-auto-rulesets-hint {
+            color: $text30;
+            flex-basis: 100%;
+          }
+        }
+
         .scan-auto-notify {
           align-items: center;
           border-top: 1px solid $background30;

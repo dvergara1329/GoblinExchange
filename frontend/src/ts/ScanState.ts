@@ -84,7 +84,12 @@ export type AutoScanPendingUpdate = {
 export type AutoScanStatus = {
     mode: 'off'|'notify'|'scan';
     intervalMin: number;
-    sentinels: 'current'|'all';
+    sentinels: 'current'|'all'|'rulesets';
+    rulesets?: string[];
+    expectedMinute?: number|null;
+    leadMinutes?: number;
+    probeIntervalSec?: number;
+    maxWindowMin?: number;
     minutes: number;
     envOverrideMinutes?: number;
     nextAt: number|null;
