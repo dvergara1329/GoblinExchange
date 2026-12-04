@@ -22,9 +22,17 @@
         </select>
         <a class="small-button favorite" data-default-tooltip="Mark items as favorites by clicking the star on their search result rows, and this button will search only those favorites."></a>
         <div class="deals-wrap">
-            <a class="small-button deals" data-simple-tooltip="Deals Search"></a>
+            <a class="small-button deals" data-simple-tooltip="Modo Deals: inactivo (clic para configurar)"></a>
             <div class="deals-panel" style="display: none">
-                <h3>Deals Search</h3>
+                <div class="deals-mode-row">
+                    <label class="deals-mode-toggle">
+                        <input type="checkbox" name="deals-mode">
+                        <span class="deals-mode-switch" aria-hidden="true"></span>
+                        <span class="deals-mode-label">Modo Deals</span>
+                    </label>
+                    <span class="deals-mode-state">Inactivo</span>
+                </div>
+                <div class="deals-mode-hint">Activo: categorías, texto y filtros buscan solo Deals automáticamente.</div>
                 <div class="deals-field">
                     <span class="q">Nivel</span>
                     <div class="deals-range">
@@ -67,7 +75,6 @@
                 <label class="deals-checkbox" data-simple-tooltip="Incluye tus favoritos que sean deals aunque no cumplan los filtros de nivel, calidad o mediana."><input type="checkbox" name="deals-include-favorites"> Incluir favoritos</label>
                 <div class="deals-actions">
                     <button type="button" class="deals-reset">Restablecer</button>
-                    <div class="button-border"><button type="button" class="deals-search">Buscar Deals</button></div>
                 </div>
             </div>
         </div>

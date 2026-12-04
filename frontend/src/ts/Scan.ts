@@ -35,9 +35,12 @@ const STALE_AFTER = MS_HOUR;
 const POLL_ACTIVE = 1750;
 const POLL_IDLE_OPEN = 10 * MS_SEC;
 const POLL_IDLE_AUTO = 15 * MS_SEC;
+const POLL_HIDDEN_BUSY = 5 * MS_SEC;
+const POLL_HIDDEN_AUTO = 15 * MS_SEC;
 const POLL_ERROR_RETRY = 10 * MS_SEC;
 const ELAPSED_TICK_MS = 1000;
 const ETA_EMA_ALPHA = 0.28;
+const LAST_NOTIFIED_STORAGE_KEY = 'goblin-last-notified-update';
 
 type ScanCategoryDef = {
     classId: number;
@@ -158,10 +161,11 @@ type ModuleVars = {
     tab: PanelTab;
     mode: Mode;
     autoScan: ResolvedAutoScanSettings;
-    autoNotify: boolean;
     probingRegions: Set<string>;
-    lastNotifiedUpdateAt: Record<string, number>;
+    hasInitialPoll: boolean;
+    lastNotifiedUpdateKey: Record<string, string>;
     lastNotifiedAutoScanAt: number;
+    autoNotifyTestFeedback: string;
     selected: Set<number>;
     commodities: boolean;
     history: boolean;
@@ -241,8 +245,15 @@ type ModuleVars = {
         autoRulesetsOptionWrap: HTMLElement,
         autoRulesetChecks: Map<ForeverRulesetSlug, HTMLInputElement>,
         autoRulesetsHint: HTMLElement,
+        autoNotifyPermBadge: HTMLElement,
+        autoNotifyPermBtn: HTMLButtonElement,
+        autoNotifyPermHelp: HTMLElement,
         autoNotifyCheck: HTMLInputElement,
-        autoNotifyHint: HTMLElement,
+        autoNotifySoundCheck: HTMLInputElement,
+        autoNotifyVolume: HTMLInputElement,
+        autoNotifyVolumeValue: HTMLElement,
+        autoNotifyTestBtn: HTMLButtonElement,
+        autoNotifyFeedback: HTMLElement,
         autoEnvOverride: HTMLElement,
         autoStatusLine: HTMLElement,
         autoErrorLine: HTMLElement,
@@ -262,10 +273,11 @@ const my: ModuleVars = {
     tab: 'manual',
     mode: 'all',
     autoScan: getDefaultAutoScanSettings(),
-    autoNotify: false,
     probingRegions: new Set(),
-    lastNotifiedUpdateAt: {},
+    hasInitialPoll: false,
+    lastNotifiedUpdateKey: loadNotifiedUpdates(),
     lastNotifiedAutoScanAt: 0,
+    autoNotifyTestFeedback: '',
     selected: new Set(),
     commodities: false,
     history: false,
@@ -346,7 +358,157 @@ function formatClearDuration(ms: number): string {
     return formatDuration(safe);
 }
 
-function realmLabelById(id: number|null|undefined): string {
+let audioCtx: AudioContext|null = null;
+
+function getAudioContext(): AudioContext|null {
+    if (typeof window === 'undefined') {
+        return null;
+    }
+    const Ctor = window.AudioContext || (window as unknown as {webkitAudioContext?: typeof AudioContext}).webkitAudioContext;
+    if (!Ctor) {
+        return null;
+    }
+    if (!audioCtx) {
+        try {
+            audioCtx = new Ctor();
+        } catch {
+            return null;
+        }
+    }
+
+    return audioCtx;
+}
+
+function unlockAudioContext() {
+    const ctx = getAudioContext();
+    if (ctx && ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
+    }
+}
+
+function playNotificationBeep(volumePercent: number): boolean {
+    const clamped = Math.max(0, Math.min(100, Number.isFinite(volumePercent) ? volumePercent : 0));
+    if (clamped <= 0) {
+        return false;
+    }
+    const ctx = getAudioContext();
+    if (!ctx) {
+        return false;
+    }
+    try {
+        if (ctx.state === 'suspended') {
+            ctx.resume().catch(() => {});
+        }
+        const now = ctx.currentTime;
+        const peakGain = (clamped / 100) * 0.35;
+        const playTone = (freq: number, startOffset: number, duration: number) => {
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(freq, now + startOffset);
+            gain.gain.setValueAtTime(0.0001, now + startOffset);
+            gain.gain.linearRampToValueAtTime(peakGain, now + startOffset + 0.012);
+            gain.gain.exponentialRampToValueAtTime(0.0001, now + startOffset + duration);
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start(now + startOffset);
+            osc.stop(now + startOffset + duration + 0.02);
+        };
+        playTone(880, 0, 0.12);
+        playTone(1174.66, 0.13, 0.19);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+function loadNotifiedUpdates(): Record<string, string> {
+    if (typeof localStorage === 'undefined') {
+        return {};
+    }
+    try {
+        const raw = localStorage.getItem(LAST_NOTIFIED_STORAGE_KEY);
+        if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                const out: Record<string, string> = {};
+                for (const [k, v] of Object.entries(parsed)) {
+                    if (typeof v === 'string' && v) {
+                        out[k] = v;
+                    }
+                }
+                return out;
+            }
+        }
+    } catch {
+        // Ignore storage restrictions.
+    }
+
+    return {};
+}
+
+function saveNotifiedUpdates(map: Record<string, string>) {
+    if (typeof localStorage === 'undefined') {
+        return;
+    }
+    try {
+        localStorage.setItem(LAST_NOTIFIED_STORAGE_KEY, JSON.stringify(map));
+    } catch {
+        // Ignore storage restrictions.
+    }
+}
+
+function getPendingUpdateKey(pending: AutoScanPendingUpdate): string {
+    const houses = [...pending.houses].sort((a, b) => a - b).join(',');
+    return pending.snapshot
+        ? `${pending.region}|snap:${pending.snapshot}|h:${houses}`
+        : `${pending.region}|at:${pending.at}|h:${houses}`;
+}
+
+type NotifPermState = 'granted'|'denied'|'default'|'unsupported';
+
+function getNotificationPermissionState(): NotifPermState {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+        return 'unsupported';
+    }
+    const perm = Notification.permission;
+    if (perm === 'granted' || perm === 'denied') {
+        return perm;
+    }
+
+    return 'default';
+}
+
+function fireNativeNotification(title: string, body: string, tag?: string): boolean {
+    if (getNotificationPermissionState() !== 'granted') {
+        return false;
+    }
+    try {
+        const notif = new Notification(title, {
+            body,
+            icon: 'images/favicon/favicon-32x32.png',
+            tag,
+            silent: false,
+        });
+        notif.onclick = () => {
+            try {
+                window.focus();
+            } catch {
+                // Ignore focus restrictions.
+            }
+            try {
+                notif.close();
+            } catch {
+                // Ignore close errors.
+            }
+        };
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+function realmLabelById(id: number|null|undefined, regionOverride?: string): string {
     if (!id) {
         return '';
     }
@@ -361,9 +523,13 @@ function realmLabelById(id: number|null|undefined): string {
         }
         return realm.name;
     }
-    const cr = connectedRealms().find(item => item.id === id);
+    const targetRegion: Types.Region = regionOverride === 'usf'
+        ? 'usf'
+        : (regionOverride === 'us' ? 'us' : activeRegion());
+    const list = Realms.getRegionConnectedRealms(targetRegion);
+    const cr = list.find(item => item.id === id);
     if (!cr) {
-        return `${unitSingular()} #${id}`;
+        return `${targetRegion === 'usf' ? 'mercado' : 'reino'} #${id}`;
     }
 
     return Realms.getConnectedRealmNames(cr).name;
@@ -448,7 +614,6 @@ function loadScanSettings(product: Types.Product) {
     my.mode = ps.scanMode ?? 'all';
     my.selected = new Set(ps.scanManualRealms ?? []);
     my.autoScan = resolveAutoScanSettings(ps.autoScan, product);
-    my.autoNotify = !!s.autoScanNotify;
 }
 
 async function persistAutoScan(patch: Partial<ResolvedAutoScanSettings>) {
@@ -464,6 +629,9 @@ async function persistAutoScan(patch: Partial<ResolvedAutoScanSettings>) {
             leadMinutes: my.autoScan.leadMinutes,
             probeIntervalSec: my.autoScan.probeIntervalSec,
             maxWindowMin: my.autoScan.maxWindowMin,
+            notifyBrowser: my.autoScan.notifyBrowser,
+            notifySound: my.autoScan.notifySound,
+            notifyVolume: my.autoScan.notifyVolume,
         },
     });
     renderPanel();
@@ -712,10 +880,12 @@ function getPendingUpdate(): AutoScanPendingUpdate|null {
     return pending;
 }
 
-function describePendingHouses(pending: AutoScanPendingUpdate): string {
-    const names = pending.houses.slice(0, 2).map(id => realmLabelById(id)).filter(Boolean);
+function describePendingHouses(pending: AutoScanPendingUpdate, regionOverride?: string): string {
+    const region = regionOverride ?? pending.region;
+    const names = pending.houses.slice(0, 2).map(id => realmLabelById(id, region)).filter(Boolean);
     if (names.length === 0) {
-        return `${pending.houses.length} ${pending.houses.length === 1 ? unitSingular() : unitPlural()}`;
+        const isF = region === 'usf';
+        return `${pending.houses.length} ${pending.houses.length === 1 ? (isF ? 'mercado' : 'reino') : (isF ? 'mercados' : 'reinos')}`;
     }
     if (pending.houses.length > 2) {
         return `${names.join(', ')} +${pending.houses.length - 2}`;
@@ -758,41 +928,60 @@ async function startPendingScan() {
 }
 
 function maybeNotifyBrowser(status: ScanStatus, wasRunning: boolean) {
-    if (!my.autoNotify || typeof window === 'undefined' || !('Notification' in window)) {
-        return;
-    }
-    if (Notification.permission !== 'granted') {
-        return;
-    }
+    const regions: Array<{region: 'us'|'usf'; product: Types.Product; label: string}> = [
+        {region: 'us', product: Types.Product.Mainline, label: 'Retail'},
+        {region: 'usf', product: Types.Product.Forever, label: 'WoW Forever'},
+    ];
 
-    const region = activeRegion();
-    const auto = status.autoByRegion?.[region] ?? (status.region === region ? status.auto : undefined);
-    const pending = auto?.pendingUpdate;
-    if (pending && pending.houses.length > 0 && my.lastNotifiedUpdateAt[region] !== pending.at) {
-        my.lastNotifiedUpdateAt[region] = pending.at;
-        const label = describePendingHouses(pending);
-        try {
-            new Notification('Goblin Exchange — Datos nuevos', {
-                body: `Blizzard publico datos nuevos en ${label}.`,
-            });
-        } catch {
-            // Ignore browser Notification restrictions.
-        }
-    }
-
-    if (status.scan && status.scan.triggeredBy === 'auto' && wasRunning && !status.running) {
-        const finishedAt = status.scan.finishedAt ?? Date.now();
-        if (my.lastNotifiedAutoScanAt !== finishedAt) {
-            my.lastNotifiedAutoScanAt = finishedAt;
-            try {
-                new Notification('Goblin Exchange — Escaneo automatico', {
-                    body: finalMessage(status.scan),
-                });
-            } catch {
-                // Ignore browser Notification restrictions.
+    for (const {region, product, label: productLabel} of regions) {
+        const auto = status.autoByRegion?.[region] ?? (status.region === region ? status.auto : undefined);
+        const pending = auto?.pendingUpdate;
+        if (pending && pending.houses.length > 0) {
+            const key = getPendingUpdateKey(pending);
+            if (my.lastNotifiedUpdateKey[region] !== key) {
+                my.lastNotifiedUpdateKey[region] = key;
+                saveNotifiedUpdates(my.lastNotifiedUpdateKey);
+                const cfg = resolveAutoScanSettings(Settings.getProduct(product).autoScan, product);
+                const houseLabel = describePendingHouses(pending, region);
+                if (cfg.notifyBrowser) {
+                    fireNativeNotification(
+                        `Goblin Exchange (${productLabel}) — Datos nuevos`,
+                        `Blizzard publicó datos nuevos en ${houseLabel}.`,
+                        `goblin-update-${region}`,
+                    );
+                }
+                if (cfg.notifySound && cfg.notifyVolume > 0) {
+                    playNotificationBeep(cfg.notifyVolume);
+                }
             }
         }
     }
+
+    if (status.scan && status.scan.triggeredBy === 'auto' && !status.running) {
+        const finishedAt = status.scan.finishedAt ?? 0;
+        if (!my.hasInitialPoll && !wasRunning) {
+            if (finishedAt) {
+                my.lastNotifiedAutoScanAt = finishedAt;
+            }
+        } else if (finishedAt && my.lastNotifiedAutoScanAt !== finishedAt) {
+            my.lastNotifiedAutoScanAt = finishedAt;
+            const scanProduct = status.scan.region === 'usf' ? Types.Product.Forever : Types.Product.Mainline;
+            const productLabel = scanProduct === Types.Product.Forever ? 'WoW Forever' : 'Retail';
+            const cfg = resolveAutoScanSettings(Settings.getProduct(scanProduct).autoScan, scanProduct);
+            if (cfg.notifyBrowser) {
+                fireNativeNotification(
+                    `Goblin Exchange (${productLabel}) — Escaneo automático`,
+                    finalMessage(status.scan),
+                    `goblin-autoscan-${status.scan.region || 'us'}`,
+                );
+            }
+            if (cfg.notifySound && cfg.notifyVolume > 0) {
+                playNotificationBeep(cfg.notifyVolume);
+            }
+        }
+    }
+
+    my.hasInitialPoll = true;
 }
 
 function isProductBackendAvailable(): boolean {
@@ -1327,18 +1516,38 @@ function renderAutoTab(
         refs.autoWindowHint.textContent = `Sondeara cada ${formatProbeStepLabel(my.autoScan.probeIntervalSec)} entre los minutos :${from} y :${to} de cada hora (esperado :${padTwo(m)}), hasta detectar el cambio.`;
     }
 
-    const notifSupported = typeof window !== 'undefined' && 'Notification' in window;
-    refs.autoNotifyCheck.checked = my.autoNotify && notifSupported && Notification.permission !== 'denied';
-    refs.autoNotifyCheck.disabled = !notifSupported || Notification.permission === 'denied';
-    if (!notifSupported) {
-        refs.autoNotifyHint.textContent = 'No soportado en este navegador.';
-    } else if (Notification.permission === 'denied') {
-        refs.autoNotifyHint.textContent = 'Bloqueadas en el navegador.';
-    } else if (my.autoNotify && Notification.permission === 'granted') {
-        refs.autoNotifyHint.textContent = 'Activas.';
-    } else {
-        refs.autoNotifyHint.textContent = '';
+    const permState = getNotificationPermissionState();
+    refs.autoNotifyPermBadge.dataset.state = permState;
+    switch (permState) {
+        case 'granted':
+            refs.autoNotifyPermBadge.textContent = 'Permitido';
+            break;
+        case 'denied':
+            refs.autoNotifyPermBadge.textContent = 'Bloqueado';
+            break;
+        case 'default':
+            refs.autoNotifyPermBadge.textContent = 'Pendiente';
+            break;
+        default:
+            refs.autoNotifyPermBadge.textContent = 'No soportado';
+            break;
     }
+    refs.autoNotifyPermBtn.style.display = permState === 'default' ? '' : 'none';
+    refs.autoNotifyPermHelp.style.display = (permState === 'denied' || permState === 'unsupported') ? '' : 'none';
+    refs.autoNotifyPermHelp.textContent = permState === 'denied'
+        ? 'Notificaciones bloqueadas en el navegador. Habilítalas desde el icono de candado/ajustes del sitio en la barra de direcciones.'
+        : (permState === 'unsupported' ? 'Este navegador no soporta la API de notificaciones nativas; puedes usar el sonido de respaldo.' : '');
+
+    refs.autoNotifyCheck.checked = my.autoScan.notifyBrowser && permState !== 'denied' && permState !== 'unsupported';
+    refs.autoNotifyCheck.disabled = permState === 'denied' || permState === 'unsupported';
+    refs.autoNotifySoundCheck.checked = my.autoScan.notifySound;
+    if (document.activeElement !== refs.autoNotifyVolume) {
+        refs.autoNotifyVolume.value = String(my.autoScan.notifyVolume);
+    }
+    refs.autoNotifyVolume.disabled = !my.autoScan.notifySound;
+    refs.autoNotifyVolumeValue.textContent = `${my.autoScan.notifyVolume}%`;
+    refs.autoNotifyFeedback.style.display = my.autoNotifyTestFeedback ? '' : 'none';
+    refs.autoNotifyFeedback.textContent = my.autoNotifyTestFeedback;
 
     if (auto?.envOverrideMinutes && auto.envOverrideMinutes > 0) {
         refs.autoEnvOverride.style.display = '';
@@ -1686,6 +1895,11 @@ function scheduleNextPoll(delayOverride?: number) {
     my.pollTimer = undefined;
 
     if (document.hidden) {
+        if (isBusy()) {
+            my.pollTimer = window.setTimeout(poll, delayOverride ?? POLL_HIDDEN_BUSY);
+        } else if (isAutoActiveAnyRegion()) {
+            my.pollTimer = window.setTimeout(poll, delayOverride ?? POLL_HIDDEN_AUTO);
+        }
         return;
     }
 
@@ -2274,40 +2488,154 @@ function buildPanel() {
     autoRulesetsOptionWrap.appendChild(autoRulesetsHint);
     autoSentinelBox.appendChild(autoRulesetsOptionWrap);
 
-    const autoNotifyCheck = ce('input', {type: 'checkbox'});
-    const autoNotifyHint = ce('small', {className: 'scan-auto-notify-hint'});
+    const autoNotifyBox = ce('div', {className: 'scan-auto-group scan-auto-notify-box'});
+    autoNotifyBox.appendChild(ce('div', {className: 'scan-options-title'}, ct('Avisos y sonido')));
+
+    const autoNotifyPermBadge = ce('span', {className: 'scan-auto-perm-badge'}, ct('Pendiente'));
+    const autoNotifyPermBtn = ce('button', {
+        type: 'button',
+        className: 'scan-auto-perm-btn',
+    }, ct('Permitir notificaciones'));
+    autoNotifyPermBtn.addEventListener('click', async () => {
+        unlockAudioContext();
+        my.autoNotifyTestFeedback = '';
+        if (typeof window === 'undefined' || !('Notification' in window)) {
+            renderPanel();
+            return;
+        }
+        try {
+            const perm = await Notification.requestPermission();
+            if (perm === 'granted') {
+                my.autoNotifyTestFeedback = 'Permiso concedido. Las notificaciones nativas están listas.';
+                await persistAutoScan({notifyBrowser: true});
+            } else if (perm === 'denied') {
+                my.autoNotifyTestFeedback = 'Permiso bloqueado en el navegador.';
+                renderPanel();
+            } else {
+                my.autoNotifyTestFeedback = 'Permiso aún pendiente.';
+                renderPanel();
+            }
+        } catch {
+            renderPanel();
+        }
+    });
+    const autoNotifyPermRow = ce('div', {className: 'scan-auto-perm-row'});
+    autoNotifyPermRow.appendChild(ce('span', {className: 'scan-auto-perm-label'}, ct('Permiso de Windows / navegador:')));
+    autoNotifyPermRow.appendChild(autoNotifyPermBadge);
+    autoNotifyPermRow.appendChild(autoNotifyPermBtn);
+    const autoNotifyPermHelp = ce('small', {className: 'scan-auto-perm-help'});
+    autoNotifyPermHelp.style.display = 'none';
+
+    const autoNotifyCheck = ce('input', {type: 'checkbox', name: 'scan-auto-notify-browser'}) as HTMLInputElement;
     autoNotifyCheck.addEventListener('change', async () => {
-        if (autoNotifyCheck.checked && typeof window !== 'undefined' && 'Notification' in window) {
-            if (Notification.permission === 'default') {
-                try {
-                    const perm = await Notification.requestPermission();
-                    if (perm !== 'granted') {
-                        autoNotifyCheck.checked = false;
-                        my.autoNotify = false;
-                        Settings.update({autoScanNotify: false});
-                        renderPanel();
-                        return;
-                    }
-                } catch {
+        unlockAudioContext();
+        my.autoNotifyTestFeedback = '';
+        if (autoNotifyCheck.checked && getNotificationPermissionState() === 'default') {
+            try {
+                const perm = await Notification.requestPermission();
+                if (perm !== 'granted') {
                     autoNotifyCheck.checked = false;
-                    my.autoNotify = false;
-                    renderPanel();
+                    await persistAutoScan({notifyBrowser: false});
                     return;
                 }
-            } else if (Notification.permission === 'denied') {
+            } catch {
                 autoNotifyCheck.checked = false;
-                my.autoNotify = false;
-                renderPanel();
+                await persistAutoScan({notifyBrowser: false});
                 return;
             }
         }
-        my.autoNotify = autoNotifyCheck.checked;
-        Settings.update({autoScanNotify: my.autoNotify});
-        renderPanel();
+        await persistAutoScan({notifyBrowser: autoNotifyCheck.checked});
     });
     const autoNotifyLabel = ce('label', {className: 'scan-auto-notify'}, autoNotifyCheck);
-    autoNotifyLabel.appendChild(ct('Notificacion del navegador al detectar cambios'));
-    autoNotifyLabel.appendChild(autoNotifyHint);
+    autoNotifyLabel.appendChild(ct('Notificación nativa con sonido (funciona en segundo plano)'));
+
+    const autoNotifySoundCheck = ce('input', {type: 'checkbox', name: 'scan-auto-notify-sound'}) as HTMLInputElement;
+    autoNotifySoundCheck.addEventListener('change', () => {
+        unlockAudioContext();
+        my.autoNotifyTestFeedback = '';
+        persistAutoScan({notifySound: autoNotifySoundCheck.checked});
+    });
+    const autoNotifySoundLabel = ce('label', {className: 'scan-auto-notify'}, autoNotifySoundCheck);
+    autoNotifySoundLabel.appendChild(ct('Sonido de respaldo (beep corto en navegador)'));
+
+    const autoNotifyVolume = ce('input', {
+        type: 'range',
+        name: 'scan-auto-notify-volume',
+        min: '0',
+        max: '100',
+        step: '5',
+        className: 'scan-auto-notify-volume',
+    }) as HTMLInputElement;
+    const autoNotifyVolumeValue = ce('span', {className: 'scan-auto-notify-volume-val'}, ct('70%'));
+    autoNotifyVolume.addEventListener('input', () => {
+        const val = parseInt(autoNotifyVolume.value, 10);
+        if (Number.isFinite(val)) {
+            autoNotifyVolumeValue.textContent = `${val}%`;
+        }
+    });
+    autoNotifyVolume.addEventListener('change', () => {
+        unlockAudioContext();
+        const val = parseInt(autoNotifyVolume.value, 10);
+        if (Number.isFinite(val)) {
+            persistAutoScan({notifyVolume: val});
+        }
+    });
+    const autoNotifyVolumeRow = ce('label', {className: 'scan-auto-volume-row'}, ce('span', {}, ct('Volumen del beep')));
+    autoNotifyVolumeRow.appendChild(autoNotifyVolume);
+    autoNotifyVolumeRow.appendChild(autoNotifyVolumeValue);
+
+    const autoNotifyTestBtn = ce('button', {
+        type: 'button',
+        className: 'scan-auto-test-notify',
+    }, ct('Probar notificación'));
+    autoNotifyTestBtn.addEventListener('click', () => {
+        unlockAudioContext();
+        const perm = getNotificationPermissionState();
+        const productLabel = isForever() ? 'WoW Forever' : 'Retail';
+        let sentNative = false;
+        if (my.autoScan.notifyBrowser && perm === 'granted') {
+            sentNative = fireNativeNotification(
+                `Goblin Exchange (${productLabel}) — Prueba`,
+                'Aviso de prueba: recibirás notificaciones nativas cuando Blizzard publique datos nuevos.',
+                `goblin-test-${Date.now()}`,
+            );
+        }
+        const playedSound = my.autoScan.notifySound && my.autoScan.notifyVolume > 0
+            ? playNotificationBeep(my.autoScan.notifyVolume)
+            : false;
+
+        if (sentNative && playedSound) {
+            my.autoNotifyTestFeedback = 'Notificación nativa y sonido de prueba enviados.';
+        } else if (sentNative) {
+            my.autoNotifyTestFeedback = 'Notificación nativa de prueba enviada.';
+        } else if (playedSound) {
+            if (my.autoScan.notifyBrowser && perm === 'default') {
+                my.autoNotifyTestFeedback = 'Sonido reproducido. Pulsa "Permitir notificaciones" para activar también el aviso nativo.';
+            } else if (my.autoScan.notifyBrowser && perm === 'denied') {
+                my.autoNotifyTestFeedback = 'Sonido reproducido (notificaciones nativas bloqueadas en el navegador).';
+            } else {
+                my.autoNotifyTestFeedback = 'Sonido de prueba reproducido.';
+            }
+        } else if (my.autoScan.notifyBrowser && perm === 'default') {
+            my.autoNotifyTestFeedback = 'Permiso pendiente: pulsa "Permitir notificaciones" primero o activa el sonido de respaldo.';
+        } else if (my.autoScan.notifyBrowser && perm === 'denied') {
+            my.autoNotifyTestFeedback = 'Las notificaciones están bloqueadas en el navegador.';
+        } else {
+            my.autoNotifyTestFeedback = 'Activa la notificación nativa o el sonido de respaldo (volumen > 0) para probar.';
+        }
+        renderPanel();
+    });
+    const autoNotifyFeedback = ce('div', {className: 'scan-auto-notify-feedback'});
+    autoNotifyFeedback.style.display = 'none';
+    const autoNotifyActions = ce('div', {className: 'scan-auto-notify-actions'}, autoNotifyTestBtn);
+
+    autoNotifyBox.appendChild(autoNotifyPermRow);
+    autoNotifyBox.appendChild(autoNotifyPermHelp);
+    autoNotifyBox.appendChild(autoNotifyLabel);
+    autoNotifyBox.appendChild(autoNotifySoundLabel);
+    autoNotifyBox.appendChild(autoNotifyVolumeRow);
+    autoNotifyBox.appendChild(autoNotifyActions);
+    autoNotifyBox.appendChild(autoNotifyFeedback);
 
     const autoStatusLine = ce('div', {className: 'scan-auto-status'});
     const autoErrorLine = ce('div', {className: 'scan-error scan-auto-error'});
@@ -2348,7 +2676,7 @@ function buildPanel() {
     tabAuto.appendChild(autoTimingBox);
     tabAuto.appendChild(autoIntervalRow);
     tabAuto.appendChild(autoSentinelBox);
-    tabAuto.appendChild(autoNotifyLabel);
+    tabAuto.appendChild(autoNotifyBox);
     tabAuto.appendChild(autoStatusLine);
     tabAuto.appendChild(autoErrorLine);
     tabAuto.appendChild(autoActions);
@@ -2376,7 +2704,10 @@ function buildPanel() {
         autoWindowHint, autoValidationMsg,
         autoSentinelInputs, autoSentinelCurrentText, autoSentinelAllText,
         autoRulesetsOptionWrap, autoRulesetChecks, autoRulesetsHint,
-        autoNotifyCheck, autoNotifyHint, autoEnvOverride, autoStatusLine, autoErrorLine,
+        autoNotifyPermBadge, autoNotifyPermBtn, autoNotifyPermHelp,
+        autoNotifyCheck, autoNotifySoundCheck, autoNotifyVolume, autoNotifyVolumeValue,
+        autoNotifyTestBtn, autoNotifyFeedback,
+        autoEnvOverride, autoStatusLine, autoErrorLine,
         autoPendingBox, autoPendingText, autoScanNowBtn, autoProbeBtn,
     };
     rebuildRealmList();
@@ -2487,7 +2818,7 @@ async function poll() {
     my.pollInFlight = false;
     if (my.pollQueued) {
         my.pollQueued = false;
-        if (!document.hidden) {
+        if (!document.hidden || isBusy() || isAutoActiveAnyRegion()) {
             poll();
             return;
         }
@@ -2504,6 +2835,11 @@ export function init() {
         return;
     }
     loadScanSettings(activeProduct());
+    const unlockOnce = () => {
+        unlockAudioContext();
+    };
+    document.addEventListener('pointerdown', unlockOnce, {once: true, passive: true});
+    document.addEventListener('keydown', unlockOnce, {once: true, passive: true});
     button.addEventListener('click', event => {
         event.stopPropagation();
         togglePanel();
@@ -2520,11 +2856,11 @@ export function init() {
     });
     document.addEventListener('visibilitychange', () => {
         if (document.hidden) {
-            window.clearTimeout(my.pollTimer);
-            my.pollTimer = undefined;
             syncElapsedTimer();
+            scheduleNextPoll();
         } else {
             syncElapsedTimer();
+            renderPanel();
             if (isBusy() || isPanelOpen() || isAutoActiveAnyRegion()) {
                 poll();
             } else {
@@ -2542,6 +2878,7 @@ export function init() {
         my.resultMessage = '';
         my.error = '';
         my.filter = '';
+        my.autoNotifyTestFeedback = '';
         loadScanSettings(product);
         if (my.refs) {
             my.refs.filter.value = '';

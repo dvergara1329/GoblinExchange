@@ -1269,11 +1269,16 @@ async function probeRegion(region, {manual = false} = {}) {
                     st.deferredAutoScan = true;
                 }
             } else {
+                const prev = st.pendingUpdate;
+                const samePending = !!prev
+                    && prev.houses.length === detectedHouses.length
+                    && prev.houses.every((id, idx) => id === detectedHouses[idx])
+                    && (prev.snapshot || null) === (newestSnapshot || null);
                 st.pendingUpdate = {
                     product,
                     region,
                     houses: detectedHouses,
-                    at: now,
+                    at: samePending ? prev.at : now,
                     snapshot: newestSnapshot || null,
                 };
                 st.deferredAutoScan = shouldAutoScan;

@@ -66,6 +66,17 @@ const my: ModuleVars = {
 };
 
 let restoringCategory = false;
+const categoryChangeCallbacks: Array<() => void> = [];
+
+function notifyCategoryChanged() {
+    if (restoringCategory || Settings.isApplyingHash()) {
+        return;
+    }
+    if (my.classId === ItemClass.WowToken) {
+        return;
+    }
+    categoryChangeCallbacks.forEach(cb => cb());
+}
 
 function persistSelectedCategory() {
     if (restoringCategory || Settings.isApplyingHash()) {
@@ -320,6 +331,10 @@ const Categories = {
         }
     },
 
+    registerChangeCallback(callback: () => void) {
+        categoryChangeCallbacks.push(callback);
+    },
+
     /**
      * Resets all category selections, then selects the category leaf matching the given hash code.
      */
@@ -407,6 +422,7 @@ function clickCategory(catDiv: HTMLDivElement) {
     }
 
     persistSelectedCategory();
+    notifyCategoryChanged();
 }
 
 /**
@@ -464,6 +480,7 @@ function clickSubCategory(subCatDiv: HTMLDivElement) {
     }
 
     persistSelectedCategory();
+    notifyCategoryChanged();
 }
 
 /**
@@ -498,10 +515,12 @@ function clickSubSubCategory(subsubCatDiv: HTMLDivElement) {
         if (subCatDiv) {
             delete subCatDiv.dataset.selected;
             clickSubCategory(subCatDiv);
+            return;
         }
     }
 
     persistSelectedCategory();
+    notifyCategoryChanged();
 }
 
 /**

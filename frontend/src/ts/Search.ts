@@ -91,6 +91,65 @@ const my: ModuleVars = {
 let restoringFilters = false;
 let dealsPanelOpen = false;
 let activeSearchSeq = 0;
+let autoDealsTimer: number | undefined;
+
+function cancelAutoDealsSearch() {
+    if (autoDealsTimer !== undefined) {
+        window.clearTimeout(autoDealsTimer);
+        autoDealsTimer = undefined;
+    }
+}
+
+function getDealsModeInput(): HTMLInputElement | null {
+    return qs('.main .search-bar .deals-panel input[name="deals-mode"]') as HTMLInputElement | null;
+}
+
+function syncDealsModeVisual(active: boolean) {
+    const toggle = getDealsModeInput();
+    if (toggle && toggle.checked !== active) {
+        toggle.checked = active;
+    }
+    const btn = qs('.main .search-bar .deals') as HTMLElement | null;
+    if (btn) {
+        if (active) {
+            btn.dataset.active = '1';
+            btn.dataset.simpleTooltip = 'Modo Deals: ACTIVO (clic para configurar)';
+        } else {
+            delete btn.dataset.active;
+            btn.dataset.simpleTooltip = 'Modo Deals: inactivo (clic para configurar)';
+        }
+    }
+    const bar = qs('.main .search-bar') as HTMLElement | null;
+    if (bar) {
+        if (active) {
+            bar.dataset.dealsMode = '1';
+        } else {
+            delete bar.dataset.dealsMode;
+        }
+    }
+    const stateLabel = qs('.main .search-bar .deals-panel .deals-mode-state') as HTMLElement | null;
+    if (stateLabel) {
+        stateLabel.textContent = active ? 'Activo' : 'Inactivo';
+        stateLabel.dataset.active = active ? '1' : '0';
+    }
+}
+
+function triggerAutoDealsSearch(delayMs = 0) {
+    if (!Search.isDealsMode() || restoringFilters || Settings.isApplyingHash() || !Realms.getCurrentRealm()) {
+        return;
+    }
+    cancelAutoDealsSearch();
+    if (delayMs <= 0) {
+        void Search.perform(false, true);
+        return;
+    }
+    autoDealsTimer = window.setTimeout(() => {
+        autoDealsTimer = undefined;
+        if (Search.isDealsMode() && !restoringFilters && !Settings.isApplyingHash() && Realms.getCurrentRealm()) {
+            void Search.perform(false, true);
+        }
+    }, delayMs);
+}
 
 function syncVendorProfitFilterState() {
     const arbitrage = getArbitrageModeControl()?.checked ?? false;
@@ -301,6 +360,7 @@ function applyDealsFiltersFromSettings(product: Types.Product) {
     if (includeFavorites) {
         includeFavorites.checked = cfg.includeFavorites;
     }
+    syncDealsModeVisual(!!Settings.getProduct(product).dealsMode);
 }
 
 function readDealsFiltersFromUI(product: Types.Product): ResolvedDealsFilterSettings {
@@ -339,6 +399,11 @@ function setDealsPanelOpen(open: boolean) {
     panel.style.display = open ? '' : 'none';
     if (open) {
         btn.dataset.open = '1';
+        try {
+            window.WH?.Tooltips?.hide?.();
+        } catch {
+            // Ignore if Wowhead tooltips are unavailable.
+        }
         document.dispatchEvent(new CustomEvent('undermine:close-scan'));
     } else {
         delete btn.dataset.open;
@@ -387,7 +452,7 @@ const Search = {
         updateFavoritesButton(Search.getFavorites().length > 0);
         SEARCH_FAVORITES_BUTTON.addEventListener('click', () => {
             if (SEARCH_FAVORITES_BUTTON.dataset.enabled) {
-                Search.perform(true, false);
+                Search.perform(true, Search.isDealsMode());
             }
         });
 
@@ -427,6 +492,7 @@ const Search = {
         const canPersist = () => !restoringFilters && !Settings.isApplyingHash();
 
         {
+            const dealsModeToggle = getDealsModeInput();
             const dealsLevelMin = qs('.main .search-bar .deals-panel input[name="deals-level-min"]') as HTMLInputElement | null;
             const dealsLevelMax = qs('.main .search-bar .deals-panel input[name="deals-level-max"]') as HTMLInputElement | null;
             const dealsMedianMin = qs('.main .search-bar .deals-panel input[name="deals-median-min"]') as HTMLInputElement | null;
@@ -435,15 +501,43 @@ const Search = {
             const dealsRarityTo = qs('.main .search-bar .deals-panel select[name="deals-rarity-to"]') as HTMLSelectElement | null;
             const dealsIncludeFav = qs('.main .search-bar .deals-panel input[name="deals-include-favorites"]') as HTMLInputElement | null;
             const dealsResetBtn = qs('.main .search-bar .deals-panel button.deals-reset') as HTMLButtonElement | null;
-            const dealsSearchBtn = qs('.main .search-bar .deals-panel button.deals-search') as HTMLButtonElement | null;
+
+            dealsModeToggle?.addEventListener('change', () => {
+                const active = dealsModeToggle.checked;
+                syncDealsModeVisual(active);
+                if (canPersist()) {
+                    Settings.updateProduct(Realms.getCurrentProduct(), {dealsMode: active});
+                }
+                cancelAutoDealsSearch();
+                if (!Realms.getCurrentRealm() || Settings.isApplyingHash()) {
+                    return;
+                }
+                if (active) {
+                    void Search.perform(false, true);
+                } else if (my.hash) {
+                    void Search.perform(my.lastSearch?.favoritesOnly ?? false, false);
+                }
+            });
 
             let dealsTimer: number | undefined;
-            const persistDeals = () => {
+            const persistDeals = (rerunIfActive = false) => {
                 window.clearTimeout(dealsTimer);
                 dealsTimer = undefined;
                 if (canPersist()) {
                     const prod = Realms.getCurrentProduct();
-                    Settings.updateProduct(prod, {deals: readDealsFiltersFromUI(prod)});
+                    const prev = getResolvedDealsSettings(prod);
+                    const cfg = readDealsFiltersFromUI(prod);
+                    const changed = prev.levelMin !== cfg.levelMin
+                        || prev.levelMax !== cfg.levelMax
+                        || prev.medianMin !== cfg.medianMin
+                        || prev.medianMax !== cfg.medianMax
+                        || prev.rarityFrom !== cfg.rarityFrom
+                        || prev.rarityTo !== cfg.rarityTo
+                        || prev.includeFavorites !== cfg.includeFavorites;
+                    Settings.updateProduct(prod, {deals: cfg});
+                    if (rerunIfActive && changed) {
+                        triggerAutoDealsSearch(0);
+                    }
                 }
             };
             const scheduleDeals = () => {
@@ -451,21 +545,20 @@ const Search = {
                     return;
                 }
                 window.clearTimeout(dealsTimer);
-                dealsTimer = window.setTimeout(persistDeals, 300);
-            };
-            const triggerDealsSearch = () => {
-                persistDeals();
-                setDealsPanelOpen(false);
-                Search.perform(false, true);
+                dealsTimer = window.setTimeout(() => persistDeals(true), 300);
             };
 
             for (const input of [dealsLevelMin, dealsLevelMax, dealsMedianMin, dealsMedianMax]) {
                 input?.addEventListener('input', scheduleDeals);
-                input?.addEventListener('change', persistDeals);
+                input?.addEventListener('change', () => persistDeals(true));
                 input?.addEventListener('keydown', event => {
                     if (event.key === 'Enter') {
                         event.preventDefault();
-                        triggerDealsSearch();
+                        persistDeals(false);
+                        if (Search.isDealsMode() && Realms.getCurrentRealm()) {
+                            setDealsPanelOpen(false);
+                            void Search.perform(false, true);
+                        }
                     }
                 });
             }
@@ -476,7 +569,8 @@ const Search = {
                     syncRaritySelectClass(dealsRarityTo);
                 }
                 syncRaritySelectClass(dealsRarityFrom);
-                persistDeals();
+                persistDeals(false);
+                triggerAutoDealsSearch(120);
             });
             dealsRarityTo?.addEventListener('change', () => {
                 if (dealsRarityFrom) {
@@ -484,9 +578,13 @@ const Search = {
                     syncRaritySelectClass(dealsRarityFrom);
                 }
                 syncRaritySelectClass(dealsRarityTo);
-                persistDeals();
+                persistDeals(false);
+                triggerAutoDealsSearch(120);
             });
-            dealsIncludeFav?.addEventListener('change', persistDeals);
+            dealsIncludeFav?.addEventListener('change', () => {
+                persistDeals(false);
+                triggerAutoDealsSearch(120);
+            });
 
             dealsResetBtn?.addEventListener('click', () => {
                 const prod = Realms.getCurrentProduct();
@@ -498,8 +596,8 @@ const Search = {
                 } finally {
                     restoringFilters = false;
                 }
+                triggerAutoDealsSearch(0);
             });
-            dealsSearchBtn?.addEventListener('click', triggerDealsSearch);
         }
 
         {
@@ -508,6 +606,7 @@ const Search = {
                 syncArbitrageDisabledState(checkbox.checked);
                 if (canPersist()) {
                     Settings.update({arbitrageMode: checkbox.checked});
+                    triggerAutoDealsSearch(120);
                 }
             });
         }
@@ -517,6 +616,7 @@ const Search = {
             regionMedian?.addEventListener('change', () => {
                 if (canPersist()) {
                     Settings.update({showRegionMedian: regionMedian.checked});
+                    triggerAutoDealsSearch(120);
                 }
             });
         }
@@ -526,6 +626,7 @@ const Search = {
             transmog?.addEventListener('change', () => {
                 if (canPersist()) {
                     Settings.update({transmogMode: transmog.checked});
+                    triggerAutoDealsSearch(120);
                 }
             });
             const vendorFlip = qs('.main .search-bar .filter [name="vendor-flip"]') as HTMLInputElement | null;
@@ -533,17 +634,24 @@ const Search = {
                 syncVendorProfitFilterState();
                 if (canPersist()) {
                     Settings.update({vendorFlip: vendorFlip.checked});
+                    triggerAutoDealsSearch(120);
                 }
             });
             const vendorProfitMin = qs('.main .search-bar .filter input[name="vendor-profit-min"]') as HTMLInputElement | null;
             let vendorProfitTimer: number | undefined;
-            const persistVendorProfitMin = () => {
+            const persistVendorProfitMin = (rerunIfActive = false) => {
                 window.clearTimeout(vendorProfitTimer);
                 vendorProfitTimer = undefined;
                 if (canPersist() && vendorProfitMin) {
-                    Settings.updateProduct(Realms.getCurrentProduct(), {
-                        vendorProfitMin: vendorProfitMin.value.trim(),
+                    const prod = Realms.getCurrentProduct();
+                    const prevVal = Settings.getProduct(prod).vendorProfitMin ?? '';
+                    const val = vendorProfitMin.value.trim();
+                    Settings.updateProduct(prod, {
+                        vendorProfitMin: val,
                     });
+                    if (rerunIfActive && val !== prevVal) {
+                        triggerAutoDealsSearch(0);
+                    }
                 }
             };
             const scheduleVendorProfitMin = () => {
@@ -551,21 +659,22 @@ const Search = {
                     return;
                 }
                 window.clearTimeout(vendorProfitTimer);
-                vendorProfitTimer = window.setTimeout(persistVendorProfitMin, 300);
+                vendorProfitTimer = window.setTimeout(() => persistVendorProfitMin(true), 300);
             };
             vendorProfitMin?.addEventListener('input', scheduleVendorProfitMin);
-            vendorProfitMin?.addEventListener('change', persistVendorProfitMin);
+            vendorProfitMin?.addEventListener('change', () => persistVendorProfitMin(true));
             vendorProfitMin?.addEventListener('keydown', event => {
                 if (event.key === 'Enter') {
                     event.preventDefault();
-                    persistVendorProfitMin();
-                    Search.perform(false, false);
+                    persistVendorProfitMin(false);
+                    Search.perform(false, Search.isDealsMode());
                 }
             });
             const outOfStock = qs('.main .search-bar .filter [name="out-of-stock"]') as HTMLInputElement | null;
             outOfStock?.addEventListener('change', () => {
                 if (canPersist()) {
                     Settings.update({outOfStock: outOfStock.checked});
+                    triggerAutoDealsSearch(120);
                 }
             });
         }
@@ -581,6 +690,7 @@ const Search = {
                         rarityFrom: Number.isFinite(fromNum) ? fromNum : 0,
                         rarityTo: Number.isFinite(toNum) ? toNum : 5,
                     });
+                    triggerAutoDealsSearch(120);
                 }
             };
             rarityFrom?.addEventListener('change', persistRarity);
@@ -592,6 +702,7 @@ const Search = {
             expansionSelect?.addEventListener('change', () => {
                 if (canPersist() && Realms.getCurrentProduct() !== Types.Product.Forever) {
                     Settings.updateProduct(Realms.getCurrentProduct(), {era: expansionSelect.value});
+                    triggerAutoDealsSearch(120);
                 }
             });
         }
@@ -600,14 +711,22 @@ const Search = {
             const levelMin = qs('.main .search-bar .filter input[name="level-min"]') as HTMLInputElement | null;
             const levelMax = qs('.main .search-bar .filter input[name="level-max"]') as HTMLInputElement | null;
             let levelTimer: number | undefined;
-            const persistLevels = () => {
+            const persistLevels = (rerunIfActive = false) => {
                 window.clearTimeout(levelTimer);
                 levelTimer = undefined;
                 if (canPersist()) {
-                    Settings.updateProduct(Realms.getCurrentProduct(), {
-                        levelMin: levelMin?.value.trim() ?? '',
-                        levelMax: levelMax?.value.trim() ?? '',
+                    const prod = Realms.getCurrentProduct();
+                    const ps = Settings.getProduct(prod);
+                    const lmin = levelMin?.value.trim() ?? '';
+                    const lmax = levelMax?.value.trim() ?? '';
+                    const changed = (ps.levelMin ?? '') !== lmin || (ps.levelMax ?? '') !== lmax;
+                    Settings.updateProduct(prod, {
+                        levelMin: lmin,
+                        levelMax: lmax,
                     });
+                    if (rerunIfActive && changed) {
+                        triggerAutoDealsSearch(0);
+                    }
                 }
             };
             const scheduleLevels = () => {
@@ -615,12 +734,12 @@ const Search = {
                     return;
                 }
                 window.clearTimeout(levelTimer);
-                levelTimer = window.setTimeout(persistLevels, 300);
+                levelTimer = window.setTimeout(() => persistLevels(true), 300);
             };
             levelMin?.addEventListener('input', scheduleLevels);
-            levelMin?.addEventListener('change', persistLevels);
+            levelMin?.addEventListener('change', () => persistLevels(true));
             levelMax?.addEventListener('input', scheduleLevels);
-            levelMax?.addEventListener('change', persistLevels);
+            levelMax?.addEventListener('change', () => persistLevels(true));
         }
 
         /**
@@ -639,24 +758,46 @@ const Search = {
         };
         document.addEventListener('keyup', copyNameToClipboard);
 
-        qs('.main .search-bar button.search')?.addEventListener('click', Search.perform.bind(null, false, false));
+        qs('.main .search-bar button.search')?.addEventListener('click', () => {
+            Search.perform(false, Search.isDealsMode());
+        });
         const searchBox = qs('.main .search-bar input[type="text"]') as HTMLInputElement;
+        searchBox.addEventListener('input', () => {
+            triggerAutoDealsSearch(300);
+        });
         searchBox.addEventListener('keyup', event => {
             if (event.key === 'Enter') {
-                Search.perform(false, false);
+                Search.perform(false, Search.isDealsMode());
             }
         });
-        qs('.main .search-bar .text-reset')?.addEventListener('click', event => {
+        qs('.main .search-bar .text-reset')?.addEventListener('click', () => {
             searchBox.value = '';
             searchBox.focus();
             searchBox.dispatchEvent(new FocusEvent('focus'));
+            triggerAutoDealsSearch(0);
+        });
+
+        Categories.registerChangeCallback(() => {
+            triggerAutoDealsSearch(0);
+        });
+
+        qs('.main .search-bar select.realm-select')?.addEventListener('change', () => {
+            triggerAutoDealsSearch(0);
         });
 
         Suggestions.init();
         Realms.registerProductCallback(product => {
+            cancelAutoDealsSearch();
             updateFavoritesButton(Search.getFavorites().length > 0);
             applyProductFiltersFromSettings(product);
         });
+    },
+
+    /**
+     * Returns whether persistent Deals Mode is active for the current product.
+     */
+    isDealsMode(): boolean {
+        return !!Settings.getProduct(Realms.getCurrentProduct()).dealsMode;
     },
 
     /**
@@ -664,7 +805,7 @@ const Search = {
      */
     async refresh() {
         if (my.hash && my.lastSearch && Realms.getCurrentRealm()) {
-            await Search.perform(my.lastSearch.favoritesOnly, my.lastSearch.dealsOnly);
+            await Search.perform(my.lastSearch.favoritesOnly, Search.isDealsMode() || my.lastSearch.dealsOnly);
         }
     },
 
@@ -677,6 +818,8 @@ const Search = {
      * Perform a search for items, reading the parameters from the UI.
      */
     async perform(favoritesOnly: boolean, dealsOnly: boolean) {
+        cancelAutoDealsSearch();
+
         if (Categories.getClassId() === Items.ItemClass.WowToken) {
             // Get out of WoW Token mode before performing any searches.
             qs('.main .categories .category[data-class-id="' + Items.ItemClass.WowToken + '"]')?.dispatchEvent(new MouseEvent('click'));
@@ -723,18 +866,40 @@ const Search = {
             const product = Realms.getCurrentProduct();
             const dealsCfg = readDealsFiltersFromUI(product);
             const favoritesSet = new Set(Search.getFavorites());
+
+            const filterRarityFromEl = qs('.main .search-bar .filter select.rarity[name="rarity-from"]') as HTMLSelectElement | null;
+            const filterRarityToEl = qs('.main .search-bar .filter select.rarity[name="rarity-to"]') as HTMLSelectElement | null;
+            const parsedRarityFrom = filterRarityFromEl ? parseInt(filterRarityFromEl.value, 10) : 0;
+            const parsedRarityTo = filterRarityToEl ? parseInt(filterRarityToEl.value, 10) : 5;
+            const filterRarityFrom = Number.isFinite(parsedRarityFrom) ? parsedRarityFrom : 0;
+            const filterRarityTo = Number.isFinite(parsedRarityTo) ? parsedRarityTo : 5;
+            const filterLevelMin = parseOptionalNonNegativeInt((qs('.main .search-bar .filter input[name="level-min"]') as HTMLInputElement | null)?.value);
+            const filterLevelMax = parseOptionalNonNegativeInt((qs('.main .search-bar .filter input[name="level-max"]') as HTMLInputElement | null)?.value);
+            const dealsLevelMin = parseOptionalNonNegativeInt(dealsCfg.levelMin);
+            const dealsLevelMax = parseOptionalNonNegativeInt(dealsCfg.levelMax);
+
+            const effectiveLevelMin = (filterLevelMin !== undefined && dealsLevelMin !== undefined)
+                ? Math.max(filterLevelMin, dealsLevelMin)
+                : (filterLevelMin ?? dealsLevelMin);
+            const effectiveLevelMax = (filterLevelMax !== undefined && dealsLevelMax !== undefined)
+                ? Math.min(filterLevelMax, dealsLevelMax)
+                : (filterLevelMax ?? dealsLevelMax);
+
             const overrides: Items.SearchOverrides = {
                 ignoreCategory: !dealsCategoryScoped,
-                ignoreText: true,
-                ignoreEra: true,
+                ignoreText: false,
+                ignoreEra: false,
                 useVariants: true,
-                rarityFrom: dealsCfg.rarityFrom,
-                rarityTo: dealsCfg.rarityTo,
-                levelMin: parseOptionalNonNegativeInt(dealsCfg.levelMin),
-                levelMax: parseOptionalNonNegativeInt(dealsCfg.levelMax),
+                rarityFrom: Math.max(filterRarityFrom, dealsCfg.rarityFrom),
+                rarityTo: Math.min(filterRarityTo, dealsCfg.rarityTo),
+                levelMin: effectiveLevelMin,
+                levelMax: effectiveLevelMax,
                 alwaysIncludeKeys: dealsCfg.includeFavorites && favoritesSet.size > 0 ? favoritesSet : undefined,
             };
-            const matchedItems = await Items.search(Items.SearchMode.Normal, overrides);
+            const matchedItems = await Items.search(
+                favoritesOnly ? Items.SearchMode.Favorites : Items.SearchMode.Normal,
+                overrides,
+            );
             if (searchSeq !== activeSearchSeq) return;
             itemsList = await Auctions.hydrateList(
                 matchedItems,
@@ -1522,7 +1687,7 @@ async function showItemList(
     const detailColumn = showingDeals ? undefined : Categories.getDetailColumn();
     const arbitrage = Search.isArbitrageMode();
     const showOutOfStock = !paid || !arbitrage && (qs('.main .search-bar .filter [name="out-of-stock"]') as HTMLInputElement).checked;
-    const vendorFlip = !showingDeals && paid && !arbitrage && (qs('.main .search-bar .filter [name="vendor-flip"]') as HTMLInputElement).checked;
+    const vendorFlip = paid && !arbitrage && (qs('.main .search-bar .filter [name="vendor-flip"]') as HTMLInputElement).checked;
     const vendorProfitMinRaw = (qs('.main .search-bar .filter input[name="vendor-profit-min"]') as HTMLInputElement | null)?.value;
     const vendorProfitMinCopper = vendorFlip ? (parseOptionalNonNegativeGoldToCopper(vendorProfitMinRaw) ?? 0) : 0;
     const showVendorProfit = vendorFlip;

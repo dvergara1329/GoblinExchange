@@ -11,6 +11,7 @@ export const AUTO_SCAN_MAX_PROBE_SEC = 3600;
 export const AUTO_SCAN_DEFAULT_PROBE_SEC = 60;
 export const AUTO_SCAN_DEFAULT_LEAD_MIN = 2;
 export const AUTO_SCAN_DEFAULT_MAX_WINDOW_MIN = 10;
+export const AUTO_SCAN_DEFAULT_NOTIFY_VOLUME = 70;
 
 export const FOREVER_RULESET_DEFS: ReadonlyArray<{slug: ForeverRulesetSlug | 'hardcore'; label: string; upcoming?: boolean}> = [
     {slug: 'pve', label: 'PvE'},
@@ -30,6 +31,9 @@ export type AutoScanSettings = {
     leadMinutes?: number;
     probeIntervalSec?: number;
     maxWindowMin?: number;
+    notifyBrowser?: boolean;
+    notifySound?: boolean;
+    notifyVolume?: number;
 };
 
 export type ResolvedAutoScanSettings = {
@@ -41,6 +45,9 @@ export type ResolvedAutoScanSettings = {
     leadMinutes: number;
     probeIntervalSec: number;
     maxWindowMin: number;
+    notifyBrowser: boolean;
+    notifySound: boolean;
+    notifyVolume: number;
 };
 
 export function getDefaultAutoScanSettings(): ResolvedAutoScanSettings {
@@ -53,6 +60,9 @@ export function getDefaultAutoScanSettings(): ResolvedAutoScanSettings {
         leadMinutes: AUTO_SCAN_DEFAULT_LEAD_MIN,
         probeIntervalSec: AUTO_SCAN_DEFAULT_PROBE_SEC,
         maxWindowMin: AUTO_SCAN_DEFAULT_MAX_WINDOW_MIN,
+        notifyBrowser: true,
+        notifySound: true,
+        notifyVolume: AUTO_SCAN_DEFAULT_NOTIFY_VOLUME,
     };
 }
 
@@ -106,6 +116,11 @@ export function resolveAutoScanSettings(
         : def.maxWindowMin;
 
     const rulesets = sanitizeRulesetList(raw.rulesets) ?? def.rulesets;
+    const notifyBrowser = typeof raw.notifyBrowser === 'boolean' ? raw.notifyBrowser : def.notifyBrowser;
+    const notifySound = typeof raw.notifySound === 'boolean' ? raw.notifySound : def.notifySound;
+    const notifyVolume = typeof raw.notifyVolume === 'number' && Number.isFinite(raw.notifyVolume)
+        ? Math.max(0, Math.min(100, Math.round(raw.notifyVolume)))
+        : def.notifyVolume;
 
     return {
         mode: (raw.mode === 'off' || raw.mode === 'notify' || raw.mode === 'scan') ? raw.mode : def.mode,
@@ -118,6 +133,9 @@ export function resolveAutoScanSettings(
         leadMinutes,
         probeIntervalSec,
         maxWindowMin,
+        notifyBrowser,
+        notifySound,
+        notifyVolume,
     };
 }
 
@@ -153,6 +171,7 @@ export type ProductSettings = {
     levelMax?: string;
     era?: string;
     vendorProfitMin?: string;
+    dealsMode?: boolean;
     deals?: DealsFilterSettings;
     dealsCollapsed?: string[];
     scanMode?: ScanModeSetting;
@@ -324,6 +343,20 @@ function sanitizeAutoScanSettings(raw: unknown): AutoScanSettings | undefined {
             out.maxWindowMin = Math.max(1, Math.min(30, parsed));
         }
     }
+    if (typeof raw.notifyBrowser === 'boolean') {
+        out.notifyBrowser = raw.notifyBrowser;
+    }
+    if (typeof raw.notifySound === 'boolean') {
+        out.notifySound = raw.notifySound;
+    }
+    if (raw.notifyVolume !== undefined && raw.notifyVolume !== null && raw.notifyVolume !== '') {
+        const parsed = typeof raw.notifyVolume === 'number'
+            ? raw.notifyVolume
+            : parseInt(String(raw.notifyVolume), 10);
+        if (Number.isFinite(parsed)) {
+            out.notifyVolume = Math.max(0, Math.min(100, Math.round(parsed)));
+        }
+    }
     return Object.keys(out).length > 0 ? out : undefined;
 }
 
@@ -352,6 +385,9 @@ function sanitizeProductSettings(raw: unknown): ProductSettings {
     }
     if (typeof raw.vendorProfitMin === 'string') {
         out.vendorProfitMin = raw.vendorProfitMin;
+    }
+    if (typeof raw.dealsMode === 'boolean') {
+        out.dealsMode = raw.dealsMode;
     }
     const deals = sanitizeDealsSettings(raw.deals);
     if (deals) {
