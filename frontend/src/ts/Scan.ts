@@ -1423,7 +1423,6 @@ type ProductWatchSnapshot = {
     product: Types.Product;
     region: Types.Region;
     name: string;
-    shortTag: string;
     isCurrentClient: boolean;
     mode: AutoScanMode;
     active: boolean;
@@ -1486,7 +1485,6 @@ function getProductWatchSnapshot(product: Types.Product): ProductWatchSnapshot {
         product,
         region,
         name: product === Types.Product.Forever ? 'WoW Forever' : 'Retail',
-        shortTag: product === Types.Product.Forever ? 'F' : 'R',
         isCurrentClient,
         mode,
         active,
@@ -1606,7 +1604,7 @@ function computeWatchSummary() {
     }
 
     let state: WatchIndicatorState = 'off';
-    let label = 'Watch off';
+    let label = 'Watch';
 
     if (warnings.length > 0) {
         state = 'warning';
@@ -1628,12 +1626,12 @@ function computeWatchSummary() {
             label = 'Auto-scan';
         } else {
             state = 'notify';
-            label = 'Notify only';
+            label = 'Notify';
         }
     }
 
     const watching = watched.length > 0 && my.pollConsecutiveErrors === 0;
-    const isMixedModes = watched.length === 2 && watched[0].mode !== watched[1].mode;
+    const badge = watching ? 'ON' : 'OFF';
 
     return {
         retail,
@@ -1644,8 +1642,8 @@ function computeWatchSummary() {
         warnings,
         state,
         label,
+        badge,
         watching,
-        isMixedModes,
     };
 }
 
@@ -1849,35 +1847,19 @@ function renderWatchIndicator() {
     pill.setAttribute('aria-expanded', isPanelOpen() && my.tab === 'auto' ? 'true' : 'false');
 
     const labelEl = pill.querySelector('.watch-label') as HTMLElement|null;
-    const productsEl = pill.querySelector('.watch-products') as HTMLElement|null;
+    const badgeEl = pill.querySelector('.watch-state-badge') as HTMLElement|null;
     if (labelEl) {
         labelEl.textContent = summary.label;
     }
-    if (productsEl) {
-        ee(productsEl);
-        if (summary.watched.length > 0) {
-            for (const snap of summary.watched) {
-                const chipText = summary.isMixedModes
-                    ? `${snap.shortTag}: ${snap.mode === 'scan' ? 'Auto' : 'Notify'}`
-                    : snap.name;
-                const chip = ce('span', {className: 'watch-prod-chip'}, ct(chipText));
-                chip.dataset.product = snap.product;
-                chip.dataset.mode = snap.mode;
-                if (snap.pendingUpdate) {
-                    chip.dataset.pending = '1';
-                }
-                if (snap.hasProbeError || snap.hasNotifDeniedWarning) {
-                    chip.dataset.warn = '1';
-                }
-                productsEl.appendChild(chip);
-            }
-        }
+    if (badgeEl) {
+        badgeEl.textContent = summary.badge;
+        badgeEl.dataset.on = summary.watching ? '1' : '0';
     }
 
     const watchedAria = summary.watched.length
         ? summary.watched.map(p => `${p.name} ${formatWatchModeLabel(p.mode)}`).join(', ')
         : 'Off';
-    pill.setAttribute('aria-label', `Auto-watch status: ${summary.label} (${watchedAria}). Click to open Auto settings.`);
+    pill.setAttribute('aria-label', `Auto-watch status: ${summary.label} ${summary.badge} (${watchedAria}). Click to open Auto settings.`);
 
     if (my.watchTooltipVisible) {
         renderWatchTooltipContent();

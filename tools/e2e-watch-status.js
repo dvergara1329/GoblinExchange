@@ -315,6 +315,58 @@ async function main() {
             await page.waitForTimeout(150);
         };
 
+        const assertPillFitsHeader = async (tag) => {
+            const metrics = await page.evaluate(() => {
+                const bar = document.querySelector('.search-bar');
+                const pillEl = document.querySelector('.watch-status-pill');
+                if (!bar || !pillEl) return { ok: false, reason: 'missing .search-bar or .watch-status-pill' };
+                const barRect = bar.getBoundingClientRect();
+                const pillRect = pillEl.getBoundingClientRect();
+                const chipCount = pillEl.querySelectorAll('.watch-prod-chip, .watch-products').length;
+                const pillText = (pillEl.textContent || '').trim();
+                const children = Array.from(pillEl.children).map(ch => {
+                    const r = ch.getBoundingClientRect();
+                    return {
+                        cls: ch.className,
+                        left: r.left,
+                        right: r.right,
+                        top: r.top,
+                        bottom: r.bottom,
+                        height: r.height,
+                    };
+                });
+                const childOverflow = children.filter(c =>
+                    c.left < pillRect.left - 1
+                    || c.right > pillRect.right + 1
+                    || c.top < pillRect.top - 1
+                    || c.bottom > pillRect.bottom + 1
+                );
+                const insideBar =
+                    pillRect.left >= barRect.left - 1
+                    && pillRect.right <= barRect.right + 1
+                    && pillRect.top >= barRect.top - 1
+                    && pillRect.bottom <= barRect.bottom + 1;
+                const noInternalOverflow = pillEl.scrollWidth <= pillEl.clientWidth + 1;
+                const singleLine = pillRect.height > 0 && pillRect.height <= 42;
+                const noProductText = !/(Retail|Forever|\bR:|\bF:)/i.test(pillText);
+                return {
+                    ok: insideBar && noInternalOverflow && singleLine && chipCount === 0 && childOverflow.length === 0 && noProductText,
+                    insideBar,
+                    noInternalOverflow,
+                    singleLine,
+                    chipCount,
+                    noProductText,
+                    pillText,
+                    scrollWidth: pillEl.scrollWidth,
+                    clientWidth: pillEl.clientWidth,
+                    barRect: { left: barRect.left, right: barRect.right, top: barRect.top, bottom: barRect.bottom, width: barRect.width },
+                    pillRect: { left: pillRect.left, right: pillRect.right, top: pillRect.top, bottom: pillRect.bottom, width: pillRect.width, height: pillRect.height },
+                    childOverflow,
+                };
+            });
+            check(`pill-bounds-${tag}`, metrics.ok, JSON.stringify(metrics));
+        };
+
         // --- TEST 1: Paused / Off state (Retail theme) ---
         console.log('\n--- 1. Paused / Off state (Retail theme) ---');
         await page.goto(`${BASE_URL}/`, { waitUntil: 'networkidle' });
@@ -324,7 +376,9 @@ async function main() {
         check('pill-visible-welcome', await pill.isVisible(), 'pill not visible on Welcome page');
         check('off-state-attr', (await pill.getAttribute('data-state')) === 'off', `got ${await pill.getAttribute('data-state')}`);
         check('off-not-watching', (await pill.getAttribute('data-watching')) === null, 'should not have data-watching when off');
-        check('off-label', (await pill.locator('.watch-label').innerText()).trim() === 'Watch off', `got ${await pill.innerText()}`);
+        check('off-label', (await pill.locator('.watch-label').innerText()).trim() === 'Watch', `got ${await pill.innerText()}`);
+        check('off-badge', (await pill.locator('.watch-state-badge').innerText()).trim() === 'OFF', `got ${await pill.innerText()}`);
+        await assertPillFitsHeader('off-welcome-retail');
 
         // Select Area 52 & search to confirm pill stays visible on search results
         const retailOptVal = await page.locator('select.realm-select option').evaluateAll(opts => {
@@ -337,6 +391,7 @@ async function main() {
         await page.locator('button.search').click();
         await page.waitForSelector('tr.result:not(.no-data-row)', { timeout: 10000 });
         check('pill-visible-search', await pill.isVisible(), 'pill not visible on Search results page');
+        await assertPillFitsHeader('off-search-retail');
 
         const offTip = await hoverWatchPill();
         check('off-tip-content',
@@ -393,9 +448,9 @@ async function main() {
         check('notify-state-attr', (await pill.getAttribute('data-state')) === 'notify', `got ${await pill.getAttribute('data-state')}`);
         check('notify-watching-pulse', (await pill.getAttribute('data-watching')) === '1', 'missing data-watching=1');
         check('notify-polling-live', (await pill.getAttribute('data-polling')) === 'live', `got ${await pill.getAttribute('data-polling')}`);
-        check('notify-label', (await pill.locator('.watch-label').innerText()).trim() === 'Notify only', `got ${await pill.innerText()}`);
-        const notifyChips = await pill.locator('.watch-prod-chip').allInnerTexts();
-        check('notify-retail-chip', notifyChips.length === 1 && notifyChips[0] === 'Retail', `chips: ${JSON.stringify(notifyChips)}`);
+        check('notify-label', (await pill.locator('.watch-label').innerText()).trim() === 'Notify', `got ${await pill.innerText()}`);
+        check('notify-badge', (await pill.locator('.watch-state-badge').innerText()).trim() === 'ON', `got ${await pill.innerText()}`);
+        await assertPillFitsHeader('notify-retail');
 
         const notifyTip = await hoverWatchPill();
         check('notify-tip-details',
@@ -458,8 +513,8 @@ async function main() {
         check('scan-state-attr', (await pill.getAttribute('data-state')) === 'scan', `got ${await pill.getAttribute('data-state')}`);
         check('scan-watching-pulse', (await pill.getAttribute('data-watching')) === '1', 'missing data-watching=1');
         check('scan-label', (await pill.locator('.watch-label').innerText()).trim() === 'Auto-scan', `got ${await pill.innerText()}`);
-        const scanChips = await pill.locator('.watch-prod-chip').allInnerTexts();
-        check('scan-forever-chip', scanChips.length === 1 && scanChips[0] === 'WoW Forever', `chips: ${JSON.stringify(scanChips)}`);
+        check('scan-badge', (await pill.locator('.watch-state-badge').innerText()).trim() === 'ON', `got ${await pill.innerText()}`);
+        await assertPillFitsHeader('autoscan-forever');
 
         const scanTip = await hoverWatchPill();
         check('scan-tip-details',
@@ -519,8 +574,8 @@ async function main() {
 
         check('mixed-state-attr', (await pill.getAttribute('data-state')) === 'mixed', `got ${await pill.getAttribute('data-state')}`);
         check('mixed-label', (await pill.locator('.watch-label').innerText()).trim() === 'Watching', `got ${await pill.innerText()}`);
-        const mixedChips = await pill.locator('.watch-prod-chip').allInnerTexts();
-        check('mixed-separate-chips', mixedChips.includes('R: Notify') && mixedChips.includes('F: Auto'), `chips: ${JSON.stringify(mixedChips)}`);
+        check('mixed-badge', (await pill.locator('.watch-state-badge').innerText()).trim() === 'ON', `got ${await pill.innerText()}`);
+        await assertPillFitsHeader('mixed-forever');
 
         const mixedTip = await hoverWatchPill();
         check('mixed-tip-both-products',
@@ -541,6 +596,8 @@ async function main() {
 
         check('warn-denied-state', (await pill.getAttribute('data-state')) === 'warning', `got ${await pill.getAttribute('data-state')}`);
         check('warn-denied-label', (await pill.locator('.watch-label').innerText()).trim() === 'Alerts blocked', `got ${await pill.innerText()}`);
+        check('warn-denied-badge', (await pill.locator('.watch-state-badge').innerText()).trim() === 'ON', `got ${await pill.innerText()}`);
+        await assertPillFitsHeader('warn-denied-forever');
         const deniedTip = await hoverWatchPill();
         check('warn-denied-tip',
             /Browser notifications are blocked \(permission denied\)/.test(deniedTip)
@@ -548,6 +605,24 @@ async function main() {
             `tip: ${deniedTip}`);
         await saveShot(page, 'watch-indicator-warning-notif-denied.png');
         await unhover();
+
+        // Verify narrow viewport widths stay inside header in both Forever and Retail themes
+        console.log('\n--- 5b. Narrow viewport bounding-box checks (Forever & Retail) ---');
+        for (const vw of [1024, 900, 768, 600, 480]) {
+            await page.setViewportSize({ width: vw, height: 920 });
+            await page.waitForTimeout(120);
+            await assertPillFitsHeader(`warn-denied-forever-${vw}px`);
+        }
+        await page.locator('select.product-select').selectOption('mainline');
+        await page.waitForTimeout(300);
+        for (const vw of [1024, 900, 768, 600, 480]) {
+            await page.setViewportSize({ width: vw, height: 920 });
+            await page.waitForTimeout(120);
+            await assertPillFitsHeader(`warn-denied-retail-${vw}px`);
+        }
+        await page.setViewportSize({ width: 1440, height: 920 });
+        await page.locator('select.product-select').selectOption('forever');
+        await page.waitForTimeout(300);
 
         // Restore granted permission for poll-error test
         await page.evaluate(() => {
@@ -562,6 +637,8 @@ async function main() {
 
         check('warn-poll-state', (await pill.getAttribute('data-state')) === 'warning', `got ${await pill.getAttribute('data-state')}`);
         check('warn-poll-label', (await pill.locator('.watch-label').innerText()).trim() === 'Poll error', `got ${await pill.innerText()}`);
+        check('warn-poll-badge', (await pill.locator('.watch-state-badge').innerText()).trim() === 'OFF', `got ${await pill.innerText()}`);
+        await assertPillFitsHeader('warn-poll-forever');
         const pollErrTip = await hoverWatchPill();
         check('warn-poll-tip',
             /Polling failed/.test(pollErrTip)
@@ -575,6 +652,7 @@ async function main() {
         allowExpectedHttpErrors = false;
         await triggerFreshPoll();
         check('poll-recovered', (await pill.getAttribute('data-state')) === 'off', `expected off after recovery, got ${await pill.getAttribute('data-state')}`);
+        await assertPillFitsHeader('recovered-off');
 
         // --- TEST 7: Clicking indicator opens Scan -> Auto tab + live mode toggle ---
         console.log('\n--- 7. Click opens Auto tab + live toggle + background-tab polling ---');
@@ -589,8 +667,8 @@ async function main() {
         await page.locator('.scan-tab-auto input[name="scan-auto-mode"][value="scan"]').check();
         await page.waitForTimeout(500);
         check('live-toggle-to-scan', (await pill.getAttribute('data-state')) === 'scan', `expected scan after live toggle, got ${await pill.getAttribute('data-state')}`);
-        const liveChips = await pill.locator('.watch-prod-chip').allInnerTexts();
-        check('live-toggle-chip', liveChips.includes('WoW Forever'), `chips: ${JSON.stringify(liveChips)}`);
+        check('live-toggle-badge', (await pill.locator('.watch-state-badge').innerText()).trim() === 'ON', `got ${await pill.innerText()}`);
+        await assertPillFitsHeader('live-toggle-scan');
 
         // Close panel by clicking the watch indicator again
         await pill.click();

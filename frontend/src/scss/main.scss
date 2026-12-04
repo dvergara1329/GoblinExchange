@@ -1117,6 +1117,7 @@ body {
       display: flex;
       flex: 0 0 auto;
       margin: $marginStep - 3px $marginStep * 0.45;
+      max-width: 100%;
       position: relative;
       z-index: 28;
 
@@ -1125,14 +1126,19 @@ body {
         background: rgba(18, 22, 30, 0.9);
         border: 1px solid rgba(145, 162, 188, 0.34);
         border-radius: 999px;
+        box-sizing: border-box;
         color: #b7c4d6;
         cursor: pointer;
         display: inline-flex;
+        flex-wrap: nowrap;
         font: $fontSizeFriz * 0.76 $fontFriz;
         font-weight: 600;
         gap: 0.42em;
         line-height: 1.25;
-        padding: 0.34em 0.72em;
+        max-width: none;
+        min-width: 0;
+        overflow: hidden;
+        padding: 0.34em 0.68em;
         transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease, color 140ms ease;
         white-space: nowrap;
 
@@ -1156,52 +1162,24 @@ body {
         }
 
         .watch-label {
+          flex: 0 0 auto;
           letter-spacing: 0.01em;
+          white-space: nowrap;
         }
 
-        .watch-products {
-          align-items: center;
-          display: inline-flex;
-          gap: 0.28em;
-
-          &:empty {
-            display: none;
-          }
-        }
-
-        .watch-prod-chip {
+        .watch-state-badge {
           background: rgba(255, 255, 255, 0.08);
           border: 1px solid rgba(255, 255, 255, 0.18);
           border-radius: 999px;
-          color: #dce7f5;
-          font-size: 80%;
+          color: #a9b8cc;
+          flex: 0 0 auto;
+          font-size: 76%;
           font-weight: 700;
-          letter-spacing: 0.015em;
+          letter-spacing: 0.04em;
           line-height: 1.2;
           padding: 1px 6px;
-
-          &[data-product="mainline"] {
-            background: rgba(132, 86, 214, 0.28);
-            border-color: rgba(196, 158, 255, 0.46);
-            color: #efe2ff;
-          }
-
-          &[data-product="forever"] {
-            background: rgba(24, 134, 178, 0.28);
-            border-color: rgba(114, 228, 255, 0.48);
-            color: #d8f8ff;
-          }
-
-          &[data-pending="1"] {
-            border-color: #f0c250;
-            box-shadow: 0 0 6px rgba(240, 194, 80, 0.45);
-          }
-
-          &[data-warn="1"] {
-            background: rgba(185, 68, 24, 0.36);
-            border-color: rgba(251, 146, 60, 0.78);
-            color: #ffe2be;
-          }
+          text-transform: uppercase;
+          white-space: nowrap;
         }
 
         &[data-state="off"] {
@@ -1213,6 +1191,12 @@ body {
             background-color: transparent;
             border: 1.5px solid #7e8ca0;
             box-sizing: border-box;
+          }
+
+          .watch-state-badge {
+            background: rgba(145, 162, 188, 0.12);
+            border-color: rgba(145, 162, 188, 0.28);
+            color: #9ba8bc;
           }
         }
 
@@ -1226,6 +1210,12 @@ body {
             background-color: #4cc9ff;
             box-shadow: 0 0 6px rgba(76, 201, 255, 0.85);
           }
+
+          .watch-state-badge {
+            background: rgba(56, 189, 248, 0.24);
+            border-color: rgba(92, 200, 255, 0.56);
+            color: #e2f6ff;
+          }
         }
 
         &[data-state="scan"] {
@@ -1237,6 +1227,12 @@ body {
           .watch-dot {
             background-color: #38e296;
             box-shadow: 0 0 6px rgba(56, 226, 150, 0.85);
+          }
+
+          .watch-state-badge {
+            background: rgba(52, 211, 153, 0.24);
+            border-color: rgba(68, 220, 148, 0.56);
+            color: #ddffef;
           }
         }
 
@@ -1250,6 +1246,12 @@ body {
             background-color: #42dfb4;
             box-shadow: 0 0 6px rgba(66, 223, 180, 0.85);
           }
+
+          .watch-state-badge {
+            background: rgba(66, 223, 180, 0.24);
+            border-color: rgba(84, 218, 196, 0.56);
+            color: #e0fff9;
+          }
         }
 
         &[data-state="warning"] {
@@ -1261,6 +1263,12 @@ body {
           .watch-dot {
             background-color: #fb923c;
             box-shadow: 0 0 7px rgba(251, 146, 60, 0.9);
+          }
+
+          .watch-state-badge {
+            background: rgba(249, 115, 22, 0.28);
+            border-color: rgba(251, 156, 56, 0.72);
+            color: #ffebd0;
           }
         }
 
@@ -1900,23 +1908,34 @@ body {
 
     .patron-text {font-size: 125%; position: relative; text-align: center; z-index: 5}
 
-    @media screen and (max-width:700px) {
+    @media screen and (max-width: 980px) {
+      align-items: center;
       flex-flow: row wrap;
 
-      > div.filter.filter div {
+      > div.text-container {
+        flex: 1 1 12em;
+        min-width: 10em;
+      }
+    }
+
+    @media screen and (max-width: 700px) {
+      flex-flow: row wrap;
+
+      > div.filter.filter div,
+      > a.filter > div {
         left: -100%;
         right: 0;
         width: unset;
       }
 
-      > div.text-container {}
       > select.product-select {order: 0}
       > select.realm-select {order: 1}
-      > div.filter.filter {order: 2}
-      > div.small-button {order: 3}
+      > a.filter, > div.filter.filter {order: 2}
+      > a.small-button, > div.small-button, > .deals-wrap, > .neutral-flip-wrap {order: 3}
       > .watch-status-wrap {order: 4}
-      > div.text-container {order: 5; min-width: 50%}
-      > button.search {order: 6}
+      > .scan-wrap {order: 5}
+      > div.text-container {order: 6; min-width: 50%}
+      > .button-border, > button.search {order: 7}
     }
   }
 
