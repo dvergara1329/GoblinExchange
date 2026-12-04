@@ -8,7 +8,7 @@ import {
     querySelectorAll as qsa,
     updateDeltaTimestamps
 } from "./utils";
-import {COPPER_GOLD, ITEM_PET_CAGE} from "./constants";
+import {COPPER_GOLD, COPPER_SILVER, ITEM_PET_CAGE} from "./constants";
 
 import {isPaid, showBenefitsText} from "./Account";
 import Auctions from "./Auctions";
@@ -38,7 +38,7 @@ enum Column {
     Detail = 3,
 }
 
-type SortableColumn = 1|2|3|4|5;
+type SortableColumn = 1|2|3|4|5|6;
 
 enum SortDirection {
     Ascending = 'asc',
@@ -90,6 +90,20 @@ let restoringFilters = false;
 let dealsPanelOpen = false;
 let activeSearchSeq = 0;
 
+function syncVendorProfitFilterState() {
+    const arbitrage = getArbitrageModeControl()?.checked ?? false;
+    const vendorFlip = (qs('.main .search-bar .filter [name="vendor-flip"]') as HTMLInputElement | null)?.checked ?? false;
+    const disabled = arbitrage || !vendorFlip;
+    const container = qs('.main .search-bar .filter .vendor-profit-filter') as HTMLElement | null;
+    if (container) {
+        container.classList.toggle('disabled', disabled);
+        const input = container.querySelector('input[name="vendor-profit-min"]') as HTMLInputElement | null;
+        if (input) {
+            input.disabled = disabled;
+        }
+    }
+}
+
 function syncArbitrageDisabledState(checked: boolean) {
     qsa('.main .search-bar .filter .arbitrage-mode-ignored').forEach(label => {
         label.classList.toggle('disabled', checked);
@@ -98,6 +112,7 @@ function syncArbitrageDisabledState(checked: boolean) {
             input.disabled = checked;
         }
     });
+    syncVendorProfitFilterState();
 }
 
 function selectOptionByValue(select: HTMLSelectElement | null, value: string): boolean {
@@ -133,6 +148,7 @@ function applyGlobalFiltersFromSettings() {
         if (vendorFlip) {
             vendorFlip.checked = !!s.vendorFlip;
         }
+        syncVendorProfitFilterState();
         const outOfStock = qs('.main .search-bar .filter [name="out-of-stock"]') as HTMLInputElement | null;
         if (outOfStock) {
             outOfStock.checked = s.outOfStock ?? true;
@@ -170,6 +186,11 @@ function applyProductFiltersFromSettings(product: Types.Product) {
                 expansionSelect.selectedIndex = 0;
             }
         }
+        const vendorProfitMin = qs('.main .search-bar .filter input[name="vendor-profit-min"]') as HTMLInputElement | null;
+        if (vendorProfitMin) {
+            vendorProfitMin.value = ps.vendorProfitMin ?? '';
+        }
+        syncVendorProfitFilterState();
         applyDealsFiltersFromSettings(product);
     } finally {
         restoringFilters = false;
@@ -183,6 +204,44 @@ function parseOptionalNonNegativeInt(raw: string | undefined): number | undefine
     }
     const parsed = parseInt(trimmed, 10);
     return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
+}
+
+function parseOptionalNonNegativeGoldToCopper(raw: string | undefined): number | undefined {
+    const trimmed = (raw ?? '').trim().replace(',', '.');
+    if (!trimmed || !/^\d+(?:\.\d+)?$/.test(trimmed)) {
+        return undefined;
+    }
+    const parsed = parseFloat(trimmed);
+    if (!Number.isFinite(parsed) || parsed < 0) {
+        return undefined;
+    }
+    return Math.round(parsed * COPPER_GOLD);
+}
+
+function formatMoneyPlain(coppers: Types.Money): string {
+    const rounded = Math.round(Math.abs(coppers));
+    const gold = Math.floor(rounded / COPPER_GOLD);
+    const silver = Math.floor(rounded / COPPER_SILVER) % COPPER_SILVER;
+    const copper = rounded % COPPER_SILVER;
+    const parts: string[] = [];
+    if (gold > 0) parts.push(`${gold.toLocaleString()}g`);
+    if (gold > 0 || silver > 0) parts.push(`${silver}s`);
+    parts.push(`${copper}c`);
+    return parts.join(' ');
+}
+
+function formatVendorProfitPercent(profit: Types.Money, price: Types.Money): string {
+    if (price <= 0 || profit <= 0) {
+        return '';
+    }
+    const pct = Math.round((profit / price) * 100);
+    if (pct === 0) {
+        return '(<1%)';
+    }
+    if (pct > 999) {
+        return '(>999%)';
+    }
+    return `(+${pct}%)`;
 }
 
 function syncRaritySelectClass(select: HTMLSelectElement | null) {
@@ -469,8 +528,36 @@ const Search = {
             });
             const vendorFlip = qs('.main .search-bar .filter [name="vendor-flip"]') as HTMLInputElement | null;
             vendorFlip?.addEventListener('change', () => {
+                syncVendorProfitFilterState();
                 if (canPersist()) {
                     Settings.update({vendorFlip: vendorFlip.checked});
+                }
+            });
+            const vendorProfitMin = qs('.main .search-bar .filter input[name="vendor-profit-min"]') as HTMLInputElement | null;
+            let vendorProfitTimer: number | undefined;
+            const persistVendorProfitMin = () => {
+                window.clearTimeout(vendorProfitTimer);
+                vendorProfitTimer = undefined;
+                if (canPersist() && vendorProfitMin) {
+                    Settings.updateProduct(Realms.getCurrentProduct(), {
+                        vendorProfitMin: vendorProfitMin.value.trim(),
+                    });
+                }
+            };
+            const scheduleVendorProfitMin = () => {
+                if (!canPersist()) {
+                    return;
+                }
+                window.clearTimeout(vendorProfitTimer);
+                vendorProfitTimer = window.setTimeout(persistVendorProfitMin, 300);
+            };
+            vendorProfitMin?.addEventListener('input', scheduleVendorProfitMin);
+            vendorProfitMin?.addEventListener('change', persistVendorProfitMin);
+            vendorProfitMin?.addEventListener('keydown', event => {
+                if (event.key === 'Enter') {
+                    event.preventDefault();
+                    persistVendorProfitMin();
+                    Search.perform(false, false);
                 }
             });
             const outOfStock = qs('.main .search-bar .filter [name="out-of-stock"]') as HTMLInputElement | null;
@@ -888,7 +975,9 @@ function columnSort(headerTd: HTMLTableCellElement) {
         return;
     }
 
-    setPreferredSort(columnPos, dir);
+    if (headerTd.dataset.colName !== 'vendor-profit') {
+        setPreferredSort(columnPos, dir);
+    }
     sortRowsArray(my.rows, columnPos, dir, hasDetail);
 
     const favorites = Search.getFavorites();
@@ -943,6 +1032,8 @@ function createRow(
     tbody: HTMLTableSectionElement,
     detailColumn: DetailColumn|undefined,
     vendorFlip: boolean,
+    showVendorProfit: boolean,
+    vendorProfit: Types.Money,
     showingDeals: boolean,
     hasRegionMedian :boolean,
     arbitrage: boolean,
@@ -984,7 +1075,11 @@ function createRow(
             td.appendChild(restricted ? createRestricted(priceElement(123456)) : priceElement(price));
 
             let vsp;
-            if (
+            if (!restricted && vendorFlip && vendorProfit > 0) {
+                const pctText = formatVendorProfitPercent(vendorProfit, price);
+                const profitSummary = `+${formatMoneyPlain(vendorProfit)}${pctText ? ` ${pctText}` : ''}`;
+                fixes.push(html => html + `<div class="q2">Vendor profit: ${profitSummary}</div>`);
+            } else if (
                 !restricted &&
                 !vendorFlip &&
                 item.quantity &&
@@ -1189,6 +1284,23 @@ function createRow(
         }
     }
 
+    //
+    // VENDOR PROFIT
+    //
+    if (showVendorProfit) {
+        tr.appendChild(td = document.createElement('td'));
+        td.className = 'vendor-profit';
+        if (restricted) {
+            td.appendChild(createRestricted(priceElement(123456, true)));
+        } else if (vendorProfit > 0) {
+            td.appendChild(priceElement(vendorProfit, true));
+            const pctText = formatVendorProfitPercent(vendorProfit, item.price);
+            if (pctText) {
+                td.appendChild(ce('span', {className: 'vendor-profit-pct'}, ct(pctText)));
+            }
+        }
+    }
+
     return tr;
 }
 
@@ -1343,7 +1455,7 @@ function getPreferredSort(): {columnPos: SortableColumn, dir: SortDirection} {
  * Returns whether the given number is a valid locale Column enum value.
  */
 function isSortableColumn(value: number): value is SortableColumn {
-    return [1, 2, 3, 4, 5].includes(value);
+    return [1, 2, 3, 4, 5, 6].includes(value);
 }
 
 /**
@@ -1397,6 +1509,10 @@ async function showItemList(itemsList: Types.PricedItem[], includeNeverSeen: boo
     const arbitrage = Search.isArbitrageMode();
     const showOutOfStock = !paid || !arbitrage && (qs('.main .search-bar .filter [name="out-of-stock"]') as HTMLInputElement).checked;
     const vendorFlip = !showingDeals && paid && !arbitrage && (qs('.main .search-bar .filter [name="vendor-flip"]') as HTMLInputElement).checked;
+    const vendorProfitMinRaw = (qs('.main .search-bar .filter input[name="vendor-profit-min"]') as HTMLInputElement | null)?.value;
+    const vendorProfitMinCopper = vendorFlip ? (parseOptionalNonNegativeGoldToCopper(vendorProfitMinRaw) ?? 0) : 0;
+    const showVendorProfit = vendorFlip;
+    syncVendorProfitFilterState();
     const bonusStat = showingDeals ? undefined : Categories.getBonusStat();
     const showingRedactedStatsList = !paid && bonusStat != null;
 
@@ -1471,6 +1587,20 @@ async function showItemList(itemsList: Types.PricedItem[], includeNeverSeen: boo
         td.addEventListener('click', columnSort.bind(null, td));
     }
 
+    delete searchResultTargetParent.dataset.withVendorProfit;
+    let vendorProfitColPos: SortableColumn | undefined;
+    if (showVendorProfit) {
+        searchResultTargetParent.dataset.withVendorProfit = '1';
+        vendorProfitColPos = (4 + detailColumnOffset + (hasRegionMedian ? 1 : 0)) as SortableColumn;
+        tr.appendChild(td = ce(
+            'td',
+            {dataset: {colPos: vendorProfitColPos, colName: 'vendor-profit'}},
+            ct('Vendor Profit'),
+        ));
+        colSpan++;
+        td.addEventListener('click', columnSort.bind(null, td));
+    }
+
     my.rows = [];
     my.dealsSections = undefined;
     let shownHasMissingCommodity = false;
@@ -1506,9 +1636,12 @@ async function showItemList(itemsList: Types.PricedItem[], includeNeverSeen: boo
                 }
             }
         }
+        const vendorPrice = vendorFlip ? Items.getVendorSellPrice(item) : 0;
+        const vendorProfit = (vendorFlip && !noData && (item.price || 0) > 0 && vendorPrice > item.price)
+            ? (vendorPrice - item.price)
+            : 0;
         if (vendorFlip) {
-            const vendorPrice = Items.getVendorSellPrice(item);
-            if (!vendorPrice || vendorPrice <= item.price) {
+            if (vendorProfit <= 0 || (vendorProfitMinCopper > 0 && vendorProfit < vendorProfitMinCopper)) {
                 continue;
             }
         }
@@ -1520,7 +1653,7 @@ async function showItemList(itemsList: Types.PricedItem[], includeNeverSeen: boo
 
         const buildSortRow = (): SortRow => {
             const row: SortRow = [
-                createRow.bind(null, item, tbody, detailColumn, vendorFlip, showingDeals, hasRegionMedian, arbitrage, restricted, wowheadDomain, hasRealmData, hasCommodityData, hasArbitrageData),
+                createRow.bind(null, item, tbody, detailColumn, vendorFlip, showVendorProfit, vendorProfit, showingDeals, hasRegionMedian, arbitrage, restricted, wowheadDomain, hasRealmData, hasCommodityData, hasArbitrageData),
                 0, // Price
                 '', // Name
             ];
@@ -1582,6 +1715,11 @@ async function showItemList(itemsList: Types.PricedItem[], includeNeverSeen: boo
             // REGION MEDIAN
             if (hasRegionMedian) {
                 row.push(restricted ? 0 : (item.regionMedian ?? 0));
+            }
+
+            // VENDOR PROFIT
+            if (showVendorProfit) {
+                row.push(restricted ? 0 : vendorProfit);
             }
 
             return row;
@@ -1665,7 +1803,9 @@ async function showItemList(itemsList: Types.PricedItem[], includeNeverSeen: boo
         } else if (itemsList.length > 0) {
             const noun = itemsList.length === 1 ? 'ítem del catálogo coincide' : 'ítems del catálogo coinciden';
             const hint = vendorFlip
-                ? 'ninguno está listado por debajo de su precio de venta a vendedor'
+                ? (vendorProfitMinCopper > 0
+                    ? `ninguno tiene un profit por vendor de al menos ${formatMoneyPlain(vendorProfitMinCopper)}`
+                    : 'ninguno está listado por debajo de su precio de venta a vendedor')
                 : (arbitrage
                     ? 'ninguno tiene datos activos en Modo Arbitraje'
                     : `ninguno tiene subastas activas en este escaneo de ${currentRealmName}`);
@@ -1724,7 +1864,9 @@ async function showItemList(itemsList: Types.PricedItem[], includeNeverSeen: boo
         {
             const prefSort = showingDeals
                 ? {columnPos: 3 as SortableColumn, dir: SortDirection.Ascending}
-                : getPreferredSort();
+                : (showVendorProfit && vendorProfitColPos
+                    ? {columnPos: vendorProfitColPos, dir: SortDirection.Descending}
+                    : getPreferredSort());
             const sortTd =
                 (thead.querySelector(`td[data-col-pos="${prefSort.columnPos}"]`) ||
                 thead.querySelector(`td[data-col-pos="${Column.Price}"]`)) as HTMLTableCellElement;

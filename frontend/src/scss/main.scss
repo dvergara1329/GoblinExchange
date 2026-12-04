@@ -409,6 +409,35 @@ body {
           }
 
           table.rarity td:first-child {text-align: right}
+
+          .vendor-profit-filter {
+            align-items: center;
+            display: flex;
+            gap: 0.4em;
+            line-height: 1.5;
+            margin: 0.15em 0 0.35em 1.35em;
+
+            input[type="number"] {
+              top: 0;
+              width: 4.5em;
+            }
+
+            .gold {
+              display: inline-block;
+              height: 1em;
+              padding-right: 1em;
+            }
+
+            &.disabled {
+              color: $textDisabled;
+              cursor: not-allowed;
+              opacity: 0.65;
+
+              input {
+                cursor: not-allowed;
+              }
+            }
+          }
         }
 
         label.disabled {cursor: not-allowed; color: $textDisabled}
@@ -1063,8 +1092,12 @@ body {
         height: 100%;
         max-width: 800px;
 
-        &[data-with-median] {
-          max-width: 1000px;
+        &[data-with-median], &[data-with-vendor-profit] {
+          max-width: 1020px;
+        }
+
+        &[data-with-median][data-with-vendor-profit] {
+          max-width: 1180px;
         }
       }
 
@@ -1109,6 +1142,12 @@ body {
             padding: math.div($marginStep, 2) 0 math.div($marginStep, 2) math.div($marginStep, 2);
             &:first-child {border-left: 0}
             &:last-child {border-right: 0}
+
+            &[data-col-name="vendor-profit"] {
+              padding-right: $marginStep;
+              text-align: right;
+              white-space: nowrap;
+            }
 
             &[data-sort]::after {
               background-image: url("/images/sort-arrow.png");
@@ -1258,6 +1297,26 @@ body {
               &.median {
                 font-size: 80%;
                 width: $priceWidth * 0.8;
+              }
+            }
+
+            &.vendor-profit {
+              text-align: right;
+              white-space: nowrap;
+              width: $priceWidth * 1.15;
+
+              .silver, .copper {
+                display: inline-block;
+                width: $silverWidth;
+              }
+
+              .vendor-profit-pct {
+                color: #5ee65e;
+                display: inline-block;
+                font-size: 80%;
+                margin-left: 0.45em;
+                min-width: 3.4em;
+                text-align: right;
               }
             }
 

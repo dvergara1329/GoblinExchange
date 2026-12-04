@@ -92,10 +92,11 @@ export function emptyElement(ele: Node) {
 /**
  * Returns an element for the given price.
  */
-export function priceElement(coppers: Money) {
+export function priceElement(coppers: Money, includeCopper = false) {
     const df = document.createElement('span');
     df.style.whiteSpace = 'nowrap';
-    coppers = Math.abs(coppers);
+    coppers = Math.round(Math.abs(coppers));
+    const copper = coppers % COPPER_SILVER;
     const silver = Math.floor(coppers / COPPER_SILVER) % COPPER_SILVER;
     const gold = Math.floor(coppers / COPPER_GOLD);
 
@@ -105,10 +106,18 @@ export function priceElement(coppers: Money) {
         goldSpan.appendChild(createText(gold.toLocaleString()));
         df.appendChild(goldSpan);
     }
-    let silverSpan = document.createElement('span');
-    silverSpan.className = 'silver';
-    silverSpan.appendChild(createText(`${silver}`));
-    df.appendChild(silverSpan);
+    if (!includeCopper || gold > 0 || silver > 0) {
+        let silverSpan = document.createElement('span');
+        silverSpan.className = 'silver';
+        silverSpan.appendChild(createText(`${silver}`));
+        df.appendChild(silverSpan);
+    }
+    if (includeCopper) {
+        let copperSpan = document.createElement('span');
+        copperSpan.className = 'copper';
+        copperSpan.appendChild(createText(`${copper}`));
+        df.appendChild(copperSpan);
+    }
 
     return df;
 }

@@ -33,6 +33,7 @@ export type ProductSettings = {
     levelMin?: string;
     levelMax?: string;
     era?: string;
+    vendorProfitMin?: string;
     deals?: DealsFilterSettings;
     dealsCollapsed?: string[];
     scanMode?: ScanModeSetting;
@@ -169,6 +170,9 @@ function sanitizeProductSettings(raw: unknown): ProductSettings {
     }
     if (typeof raw.era === 'string') {
         out.era = raw.era;
+    }
+    if (typeof raw.vendorProfitMin === 'string') {
+        out.vendorProfitMin = raw.vendorProfitMin;
     }
     const deals = sanitizeDealsSettings(raw.deals);
     if (deals) {

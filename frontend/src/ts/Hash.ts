@@ -88,6 +88,7 @@ const Hash = {
             const transmogMode = (qs('.main .search-bar .filter [name="transmog-mode"]') as HTMLInputElement).checked;
             const vendorFlip = (qs('.main .search-bar .filter [name="vendor-flip"]') as HTMLInputElement).checked;
             const outOfStock = (qs('.main .search-bar .filter [name="out-of-stock"]') as HTMLInputElement).checked;
+            const vendorProfitMinRaw = ((qs('.main .search-bar .filter input[name="vendor-profit-min"]') as HTMLInputElement | null)?.value ?? '').trim().replace(',', '.');
 
             if (transmogMode) {
                 result += '/opt=transmog-mode';
@@ -97,6 +98,9 @@ const Hash = {
             } else {
                 if (vendorFlip) {
                     result += '/opt=vendor-flip';
+                    if (/^\d+(?:\.\d+)?$/.test(vendorProfitMinRaw) && parseFloat(vendorProfitMinRaw) > 0) {
+                        result += `/vpmin=${vendorProfitMinRaw}`;
+                    }
                 }
                 if (!outOfStock) {
                     result += '/opt=in-stock';
@@ -204,6 +208,7 @@ async function performSearch(
     let expansion: number|undefined;
     let transmogMode: boolean = false;
     let vendorFlip: boolean = false;
+    let vendorProfitMin: string|undefined;
     let outOfStock: boolean = true;
     let arbitrage: boolean = false;
     let searchText: string = '';
@@ -247,6 +252,13 @@ async function performSearch(
                     expansion = intValue;
                 }
                 break;
+            case 'vpmin': {
+                const norm = value.trim().replace(',', '.');
+                if (/^\d+(?:\.\d+)?$/.test(norm)) {
+                    vendorProfitMin = norm;
+                }
+                break;
+            }
             case 'opt':
                 switch (value) {
                     case 'arbitrage':
@@ -289,6 +301,10 @@ async function performSearch(
         (qs('.main .search-bar input[name="level-max"]') as HTMLInputElement).value = `${lmax ?? ''}`;
         (qs('.main .search-bar .filter [name="transmog-mode"]') as HTMLInputElement).checked = transmogMode;
         (qs('.main .search-bar .filter [name="vendor-flip"]') as HTMLInputElement).checked = vendorFlip;
+        const vendorProfitMinInput = qs('.main .search-bar .filter input[name="vendor-profit-min"]') as HTMLInputElement | null;
+        if (vendorProfitMinInput && vendorFlip) {
+            vendorProfitMinInput.value = vendorProfitMin ?? '';
+        }
         (qs('.main .search-bar .filter [name="out-of-stock"]') as HTMLInputElement).checked = outOfStock;
         {
             const checkbox = qs('.main .search-bar .filter [name="arbitrage-mode"]') as HTMLInputElement;
