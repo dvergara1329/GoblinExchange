@@ -2249,7 +2249,7 @@ body {
             &.price {
               text-align: right;
               width: $priceWidth;
-              .silver {display: inline-block; width: $silverWidth}
+              .silver, .copper {display: inline-block; width: $silverWidth}
               .no-data-price {color: $text30; opacity: 0.7}
 
               // Nonsense to handle the row-wide link.
@@ -2642,7 +2642,7 @@ body {
               }
 
               .price {display: inline-block; text-align: right}
-              .silver {display: inline-block; width: $silverWidth}
+              .silver, .copper {display: inline-block; width: $silverWidth}
             }
 
             .base-stats .hidden-region-details td:nth-child(3) {display: none}
@@ -2901,7 +2901,7 @@ body {
                 }
               }
 
-              .silver {
+              .silver, .copper {
                 display: inline-block; width: $silverWidth;
               }
             }
@@ -2981,7 +2981,7 @@ body {
                 text-align: right;
                 width: 50%;
 
-                .silver {display: inline-block; width: $silverWidth}
+                .silver, .copper {display: inline-block; width: $silverWidth}
 
                 a {
                   align-items: center;

@@ -28,12 +28,16 @@ const COMMODITY_REALMS: Record<Types.Region, Types.ConnectedRealmID> = {
 
 const REALM_STATE_CACHE_DURATION = 10 * MS_SEC;
 
-const VERSION_DEALS_STATE = 1;
+const VERSION_DEALS_STATE = 2;
 const VERSION_GLOBAL_STATE = 2;
-const VERSION_ITEM_STATE = 5;
-const VERSION_REALM_STATE = 4;
-const VERSION_REGION_STATE = 3;
+const VERSION_ITEM_STATE = 6;
+const VERSION_REALM_STATE = 5;
+const VERSION_REGION_STATE = 4;
 const VERSION_TOKEN_STATE = 1;
+
+function readUint48LE(view: DataView, offset: number): number {
+    return view.getUint32(offset, true) + view.getUint16(offset + 4, true) * 0x100000000;
+}
 
 type CachedState = {
     // The last-modified header verbatim.
@@ -131,13 +135,17 @@ const Auctions = {
             return result;
         };
 
+        let exactCopper = false;
         let version = view.getUint8(read(1));
         switch (version) {
+            case 1:
+                // Legacy silver-precision deals format.
+                break;
             case VERSION_DEALS_STATE:
-                // no op
+                exactCopper = true;
                 break;
             default:
-                throw "Unknown data version for token state.";
+                throw "Unknown data version for deals state.";
         }
 
         for (let remaining = view.getUint32(read(4), true); remaining > 0; remaining--) {
@@ -146,8 +154,12 @@ const Auctions = {
             let itemSuffix = view.getUint16(read(2), true);
             let itemKeyString = stringifyKeyParts(itemId, itemLevel, itemSuffix);
 
-            let median = view.getUint32(read(4), true) * COPPER_SILVER;
-            let dealPrice = view.getUint32(read(4), true) * COPPER_SILVER;
+            let median = exactCopper
+                ? readUint48LE(view, read(6))
+                : view.getUint32(read(4), true) * COPPER_SILVER;
+            let dealPrice = exactCopper
+                ? readUint48LE(view, read(6))
+                : view.getUint32(read(4), true) * COPPER_SILVER;
             result.items[itemKeyString] = {
                 regionMedian: median,
                 dealPrice: dealPrice,
@@ -534,6 +546,7 @@ async function getItemState(realm: Types.Realm, item: Types.Item, useCached: boo
     let version = view.getUint8(read(1));
     let fullModifiers = true;
     let dailyHistory = true;
+    let exactCopper = false;
     switch (version) {
         case 3:
             fullModifiers = false;
@@ -541,19 +554,26 @@ async function getItemState(realm: Types.Realm, item: Types.Item, useCached: boo
         case 4:
             dailyHistory = false;
             // falls through
+        case 5:
+            // Legacy silver-precision format.
+            break;
         case VERSION_ITEM_STATE:
-            // no op
+            exactCopper = true;
             break;
         default:
             throw "Unknown data version for item state.";
     }
 
+    const readPrice = () => exactCopper
+        ? readUint48LE(view, read(6))
+        : view.getUint32(read(4), true) * COPPER_SILVER;
+
     result.snapshot = view.getUint32(read(4), true) * MS_SEC;
-    result.price = view.getUint32(read(4), true) * COPPER_SILVER;
+    result.price = readPrice();
     result.quantity = view.getUint32(read(4), true);
 
     for (let remaining = view.getUint16(read(2), true); remaining > 0; remaining--) {
-        let price = view.getUint32(read(4), true) * COPPER_SILVER;
+        let price = readPrice();
         let quantity = view.getUint32(read(4), true);
         result.auctions.push({price: price, quantity: quantity});
     }
@@ -561,7 +581,7 @@ async function getItemState(realm: Types.Realm, item: Types.Item, useCached: boo
 
     const {stats: bonusToStats, sockets: bonusToSockets} = await getBonusMaps(realm);
     for (let remaining = view.getUint16(read(2), true); remaining > 0; remaining--) {
-        let price = view.getUint32(read(4), true) * COPPER_SILVER;
+        let price = readPrice();
         let modifiers: Record<number, number> = {};
         if (fullModifiers) {
             for (let remainingModifiers = view.getUint8(read(1)); remainingModifiers > 0; remainingModifiers--) {
@@ -600,7 +620,7 @@ async function getItemState(realm: Types.Realm, item: Types.Item, useCached: boo
     let prevDelta: Types.SummaryLine|undefined;
     for (let remaining = view.getUint16(read(2), true); remaining > 0; remaining--) {
         let snapshot = view.getUint32(read(4), true) * MS_SEC;
-        let price = view.getUint32(read(4), true) * COPPER_SILVER;
+        let price = readPrice();
         let quantity = view.getUint32(read(4), true);
         deltas[snapshot] = {snapshot: snapshot, price: price, quantity: quantity};
         // Workaround for when data collection didn't carry over the price when quantity became zero.
@@ -639,7 +659,7 @@ async function getItemState(realm: Types.Realm, item: Types.Item, useCached: boo
     if (dailyHistory) {
         for (let remaining = view.getUint16(read(2), true); remaining > 0; remaining--) {
             let snapshot = view.getUint16(read(2), true) * MS_DAY;
-            let price = view.getUint32(read(4), true) * COPPER_SILVER;
+            let price = readPrice();
             let quantity = view.getUint32(read(4), true);
             let dayState = {snapshot: snapshot, price: price, quantity: quantity};
             if (result.daily.length > 0) {
@@ -738,12 +758,16 @@ async function getRealmState(realm: Types.Realm): Promise<Types.RealmState> {
 
     let version = view.getUint8(read(1));
     let hasBonusStatItems = true;
+    let exactCopper = false;
     switch (version) {
         case 3:
             hasBonusStatItems = false;
             break;
+        case 4:
+            // Legacy silver-precision format.
+            break;
         case VERSION_REALM_STATE:
-            // no op
+            exactCopper = true;
             break;
         default:
             throw "Unknown data version for realm state.";
@@ -783,7 +807,9 @@ async function getRealmState(realm: Types.Realm): Promise<Types.RealmState> {
         }
 
         let snapshot = view.getUint32(read(4), true) * MS_SEC;
-        let price = view.getUint32(read(4), true) * COPPER_SILVER;
+        let price = exactCopper
+            ? readUint48LE(view, read(6))
+            : view.getUint32(read(4), true) * COPPER_SILVER;
         let quantity = view.getUint32(read(4), true);
         result.summary[itemKeyString] = {
             snapshot: snapshot,
@@ -880,6 +906,7 @@ async function getRegionState(region: Types.Region): Promise<Types.RegionState> 
 
     let hasArbitrage = true;
     let fullItemIds = false;
+    let exactCopper = false;
 
     let version = view.getUint8(read(1));
     switch (version) {
@@ -891,8 +918,13 @@ async function getRegionState(region: Types.Region): Promise<Types.RegionState> 
             // Delta-encoded uint16 item IDs.
             break;
 
+        case 3:
+            fullItemIds = true;
+            break;
+
         case VERSION_REGION_STATE:
             fullItemIds = true;
+            exactCopper = true;
             break;
 
         default:
@@ -914,7 +946,9 @@ async function getRegionState(region: Types.Region): Promise<Types.RegionState> 
         let itemSuffix = view.getUint16(read(2), true);
         let itemKeyString = stringifyKeyParts(itemId, itemLevel, itemSuffix);
 
-        result.items[itemKeyString] = view.getUint32(read(4), true) * COPPER_SILVER;
+        result.items[itemKeyString] = exactCopper
+            ? readUint48LE(view, read(6))
+            : view.getUint32(read(4), true) * COPPER_SILVER;
         lastItemId = itemId;
     }
 
@@ -937,7 +971,9 @@ async function getRegionState(region: Types.Region): Promise<Types.RegionState> 
             }
 
             let realms = view.getUint8(read(1))
-            let min = view.getUint32(read(4), true) * COPPER_SILVER;
+            let min = exactCopper
+                ? readUint48LE(view, read(6))
+                : view.getUint32(read(4), true) * COPPER_SILVER;
             result.arbitrage[itemKeyString] = {min, realms};
             lastItemId = itemId;
         }

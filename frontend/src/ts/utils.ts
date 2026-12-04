@@ -99,6 +99,7 @@ export function priceElement(coppers: Money, includeCopper = false) {
     const copper = coppers % COPPER_SILVER;
     const silver = Math.floor(coppers / COPPER_SILVER) % COPPER_SILVER;
     const gold = Math.floor(coppers / COPPER_GOLD);
+    const showCopper = includeCopper || copper > 0 || (gold === 0 && silver === 0);
 
     if (gold > 0) {
         let goldSpan = document.createElement('span');
@@ -106,13 +107,13 @@ export function priceElement(coppers: Money, includeCopper = false) {
         goldSpan.appendChild(createText(gold.toLocaleString()));
         df.appendChild(goldSpan);
     }
-    if (!includeCopper || gold > 0 || silver > 0) {
+    if (!showCopper || gold > 0 || silver > 0) {
         let silverSpan = document.createElement('span');
         silverSpan.className = 'silver';
         silverSpan.appendChild(createText(`${silver}`));
         df.appendChild(silverSpan);
     }
-    if (includeCopper) {
+    if (showCopper) {
         let copperSpan = document.createElement('span');
         copperSpan.className = 'copper';
         copperSpan.appendChild(createText(`${copper}`));

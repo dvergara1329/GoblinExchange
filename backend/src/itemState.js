@@ -8,7 +8,9 @@ const ItemKeySerialize = require('./itemKeySerialize');
 const DATA_DIR = Constants.DATA_DIR;
 
 module.exports = new function () {
-    const VERSION = 5;
+    const VERSION = 6;
+
+    this.VERSION = VERSION;
 
     // ------ //
     // PUBLIC //
@@ -113,6 +115,7 @@ module.exports = new function () {
         const version = buf.readUInt8(advance(1));
         let fullModifiers = true;
         let dailyHistory = true;
+        let exactCopper = false;
         switch (version) {
             case 3:
                 fullModifiers = false;
@@ -120,46 +123,33 @@ module.exports = new function () {
             case 4:
                 dailyHistory = false;
                 // no break
+            case 5:
+                // Legacy silver-precision format.
+                break;
             case VERSION:
-                // No op.
+                exactCopper = true;
                 break;
             default:
                 throw "Unsupported version: " + version;
         }
 
-        const result = {};
+        const priceBytes = exactCopper ? 6 : 4;
+        const readPrice = () => exactCopper
+            ? Constants.readUInt48LE(buf, advance(6))
+            : buf.readUInt32LE(advance(4)) * Constants.COPPER_SILVER;
+
+        const result = {formatVersion: version};
         result.snapshot = buf.readUInt32LE(advance(4)) * Constants.MS_SEC;
-        result.price = buf.readUInt32LE(advance(4)) * Constants.COPPER_SILVER;
+        result.price = readPrice();
         result.quantity = buf.readUInt32LE(advance(4));
 
-        /* skip reading auctions, we don't need them
-        result.auctions = [];
-        for (let remaining = buf.readUInt16LE(advance(2)); remaining > 0; remaining--) {
-            result.auctions.push([
-                buf.readUInt32LE(advance(4)) * Constants.COPPER_SILVER,
-                buf.readUInt32LE(advance(4)),
-            ]);
-        }
-        */
+        /* skip reading auctions, we don't need them */
         let aucRecCount = buf.readUInt16LE(advance(2));
-        cursorPosition += aucRecCount * (4 + 4);
+        cursorPosition += aucRecCount * (priceBytes + 4);
 
-        /* skip reading specifics, we don't need them
-        result.specifics = [];
+        /* skip reading specifics, we don't need them */
         for (let remaining = buf.readUInt16LE(advance(2)); remaining > 0; remaining--) {
-            let specData = [
-                buf.readUInt32LE(advance(4)) * Constants.COPPER_SILVER,
-                buf.readUInt8(advance(1)),
-                []
-            ];
-            for (let remainingBonuses = buf.readUInt8(advance(1)); remainingBonuses > 0; remainingBonuses--) {
-                specData[2].push(buf.readUInt16LE(advance(2)))
-            }
-            result.specifics.push(specData);
-        }
-        */
-        for (let remaining = buf.readUInt16LE(advance(2)); remaining > 0; remaining--) {
-            cursorPosition += 4;
+            cursorPosition += priceBytes;
             if (fullModifiers) {
                 let modifierCount = buf.readUint8(advance(1));
                 cursorPosition += modifierCount * 6;
@@ -174,7 +164,7 @@ module.exports = new function () {
         for (let remaining = buf.readUInt16LE(advance(2)); remaining > 0; remaining--) {
             result.snapshots.push([
                 buf.readUInt32LE(advance(4)) * Constants.MS_SEC,
-                buf.readUInt32LE(advance(4)) * Constants.COPPER_SILVER,
+                readPrice(),
                 buf.readUInt32LE(advance(4)),
             ]);
         }
@@ -184,7 +174,7 @@ module.exports = new function () {
             for (let remaining = buf.readUInt16LE(advance(2)); remaining > 0; remaining--) {
                 result.daily.push([
                     buf.readUInt16LE(advance(2)) * Constants.MS_DAY,
-                    buf.readUInt32LE(advance(4)) * Constants.COPPER_SILVER,
+                    readPrice(),
                     buf.readUInt32LE(advance(4)),
                 ]);
             }
@@ -206,20 +196,20 @@ module.exports = new function () {
     this.put = async function (fileHandle, state) {
         // Start off with version number in front.
         let bufferSize = 1;
-        // 4 bytes each for snapshot timestamp, price, quantity
-        bufferSize += 4 * 3;
-        // 2 bytes for auction list length, then the auction list of 4 bytes each price/quantity
-        bufferSize += 2 + (4 + 4) * (state.auctions || []).length;
-        // 2 bytes for snapshot list length, then lists of snapshot+silvers+quantity
-        bufferSize += 2 + (4 + 4 + 4) * (state.snapshots || []).length;
-        // 2 bytes for daily list length, then lists of day+silvers+quantity
-        bufferSize += 2 + (2 + 4 + 4) * (state.daily || []).length;
+        // snapshot timestamp (4), price (6, u48 copper), quantity (4)
+        bufferSize += 4 + 6 + 4;
+        // 2 bytes for auction list length, then the auction list of 6 bytes price + 4 bytes quantity
+        bufferSize += 2 + (6 + 4) * (state.auctions || []).length;
+        // 2 bytes for snapshot list length, then lists of snapshot+price(u48)+quantity
+        bufferSize += 2 + (4 + 6 + 4) * (state.snapshots || []).length;
+        // 2 bytes for daily list length, then lists of day+price(u48)+quantity
+        bufferSize += 2 + (2 + 6 + 4) * (state.daily || []).length;
 
         // 2 bytes for specifics list length
         bufferSize += 2;
         (state.specifics || []).forEach(spec => {
-            // 4 bytes for price,
-            bufferSize += 4;
+            // 6 bytes for price (u48 copper),
+            bufferSize += 6;
             // 1 byte for modifier list length, 6 bytes per modifier
             bufferSize += 1 + 6 * spec[1].length;
             // 1 byte for bonus list length, then 2 bytes per bonus
@@ -239,21 +229,21 @@ module.exports = new function () {
         buf.writeUInt8(VERSION, advance(1));
 
         // Current stats
-        buf.writeUInt32LE((state.snapshot || 0) / Constants.MS_SEC, advance(4));
-        buf.writeUInt32LE((state.price || 0) / Constants.COPPER_SILVER, advance(4));
+        buf.writeUInt32LE(Math.floor((state.snapshot || 0) / Constants.MS_SEC), advance(4));
+        Constants.writeUInt48LE(buf, state.price || 0, advance(6));
         buf.writeUInt32LE(state.quantity || 0, advance(4));
 
         // Current auctions list
         buf.writeUInt16LE((state.auctions || []).length, advance(2));
         (state.auctions || []).forEach((auction) => {
-            buf.writeUInt32LE(auction[0] / Constants.COPPER_SILVER, advance(4));
+            Constants.writeUInt48LE(buf, auction[0], advance(6));
             buf.writeUInt32LE(auction[1], advance(4));
         });
 
         // Specifics list
         buf.writeUInt16LE((state.specifics || []).length, advance(2));
         (state.specifics || []).forEach(spec => {
-            buf.writeUInt32LE(spec[0] / Constants.COPPER_SILVER, advance(4));
+            Constants.writeUInt48LE(buf, spec[0], advance(6));
             buf.writeUInt8(spec[1].length, advance(1));
             spec[1].forEach(modifier => {
                 buf.writeUInt16LE(modifier[0], advance(2));
@@ -268,16 +258,16 @@ module.exports = new function () {
         // Snapshot list
         buf.writeUInt16LE((state.snapshots || []).length, advance(2));
         (state.snapshots || []).forEach((snapshot) => {
-            buf.writeUInt32LE(snapshot[0] / Constants.MS_SEC, advance(4));
-            buf.writeUInt32LE(snapshot[1] / Constants.COPPER_SILVER, advance(4));
+            buf.writeUInt32LE(Math.floor(snapshot[0] / Constants.MS_SEC), advance(4));
+            Constants.writeUInt48LE(buf, snapshot[1], advance(6));
             buf.writeUInt32LE(snapshot[2], advance(4));
         });
 
         // Daily list
         buf.writeUInt16LE((state.daily || []).length, advance(2));
         (state.daily || []).forEach((snapshot) => {
-            buf.writeUInt32LE(snapshot[0] / Constants.MS_DAY, advance(2));
-            buf.writeUInt32LE(snapshot[1] / Constants.COPPER_SILVER, advance(4));
+            buf.writeUInt16LE(Math.floor(snapshot[0] / Constants.MS_DAY), advance(2));
+            Constants.writeUInt48LE(buf, snapshot[1], advance(6));
             buf.writeUInt32LE(snapshot[2], advance(4));
         });
 

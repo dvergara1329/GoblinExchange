@@ -6,6 +6,7 @@ const zlib = require('zlib');
 const {promisify} = require('util');
 const {spawnSync} = require('child_process');
 const Scan = require('./scan-control');
+const Constants = require('./backend/src/constants');
 const RealmList = require('./backend/src/realmList');
 
 const gunzipAsync = promisify(zlib.gunzip);
@@ -117,9 +118,11 @@ async function getRealmSummaryIndex(realmId) {
         return null;
     }
     const version = buf.readUInt8(0);
-    if (version !== 3 && version !== 4) {
+    if (version !== 3 && version !== 4 && version !== 5) {
         return null;
     }
+    const exactCopper = version >= 5;
+    const recordSize = exactCopper ? 22 : 20;
     const realmSnapshotSec = buf.readUInt32LE(1);
     const snapshotsCount = buf.readUInt16LE(9);
     const summaryOffset = 1 + 4 + 4 + 2 + snapshotsCount * 4;
@@ -128,13 +131,16 @@ async function getRealmSummaryIndex(realmId) {
     }
     const summaryCount = buf.readUInt32LE(summaryOffset);
     const recordsStart = summaryOffset + 4;
-    if (recordsStart + summaryCount * 20 > buf.length) {
+    if (recordsStart + summaryCount * recordSize > buf.length) {
         return null;
     }
 
     const entry = {
         mtimeMs: stat.mtimeMs,
         mtimeUtc: stat.mtime.toUTCString(),
+        version,
+        exactCopper,
+        recordSize,
         realmSnapshotSec,
         buf,
         recordsStart,
@@ -163,8 +169,8 @@ function parseItemBinRel(rel) {
 }
 
 function findRealmSummaryRecord(index, itemId, itemLevel, itemSuffix) {
-    const {buf, recordsStart, summaryCount} = index;
-    for (let i = 0, pos = recordsStart; i < summaryCount; i++, pos += 20) {
+    const {buf, recordsStart, summaryCount, recordSize, exactCopper} = index;
+    for (let i = 0, pos = recordsStart; i < summaryCount; i++, pos += recordSize) {
         if (
             buf.readUInt32LE(pos) === itemId &&
             buf.readUInt16LE(pos + 4) === itemLevel &&
@@ -172,8 +178,10 @@ function findRealmSummaryRecord(index, itemId, itemLevel, itemSuffix) {
         ) {
             return {
                 snapshotSec: buf.readUInt32LE(pos + 8),
-                priceSilver: buf.readUInt32LE(pos + 12),
-                quantity: buf.readUInt32LE(pos + 16),
+                priceCopper: exactCopper
+                    ? Constants.readUInt48LE(buf, pos + 12)
+                    : buf.readUInt32LE(pos + 12) * Constants.COPPER_SILVER,
+                quantity: buf.readUInt32LE(pos + (exactCopper ? 18 : 16)),
             };
         }
     }
@@ -181,11 +189,11 @@ function findRealmSummaryRecord(index, itemId, itemLevel, itemSuffix) {
 }
 
 function sendSynthesizedItemState(req, res, index, record) {
-    const out = Buffer.alloc(21);
-    out.writeUInt8(5, 0);
+    const out = Buffer.alloc(23);
+    out.writeUInt8(6, 0);
     out.writeUInt32LE(record.snapshotSec, 1);
-    out.writeUInt32LE(record.priceSilver, 5);
-    out.writeUInt32LE(record.quantity, 9);
+    Constants.writeUInt48LE(out, record.priceCopper, 5);
+    out.writeUInt32LE(record.quantity, 11);
 
     const gz = zlib.gzipSync(out);
     res.writeHead(200, {
@@ -203,9 +211,9 @@ function sendSynthesizedItemState(req, res, index, record) {
 }
 
 /**
- * In fast scan mode, per-item .bin files are not written. Synthesize a minimal v5 ItemState
- * (current price, quantity, snapshot; empty listings/history) from <realmId>/state.bin so
- * Detail view's Base Stats and Current Regional Prices table keep working seamlessly.
+ * In fast scan mode, per-item .bin files are not written. Synthesize a minimal v6 ItemState
+ * (current price in exact copper, quantity, snapshot; empty listings/history) from
+ * <realmId>/state.bin so Detail view's Base Stats and Current Regional Prices table keep working seamlessly.
  */
 async function tryServeItemFallback(req, res, rel) {
     const parsed = parseItemBinRel(rel);
@@ -259,12 +267,20 @@ async function tryServeFresherItemFromState(req, res, filePath, stat, rel) {
         return false;
     }
 
+    const binVersion = buf.readUInt8(0);
+    const binExactCopper = binVersion >= 6;
+    if (binExactCopper && buf.length < 15) {
+        return false;
+    }
     const binSnapshotSec = buf.readUInt32LE(1);
-    const binPriceSilver = buf.readUInt32LE(5);
-    const binQuantity = buf.readUInt32LE(9);
+    const binPriceCopper = binExactCopper
+        ? Constants.readUInt48LE(buf, 5)
+        : buf.readUInt32LE(5) * Constants.COPPER_SILVER;
+    const binQuantity = buf.readUInt32LE(binExactCopper ? 11 : 9);
 
     const isStale =
-        (record.snapshotSec > binSnapshotSec && (record.priceSilver !== binPriceSilver || record.quantity !== binQuantity)) ||
+        (record.snapshotSec > binSnapshotSec && (record.priceCopper !== binPriceCopper || record.quantity !== binQuantity)) ||
+        (index.exactCopper && !binExactCopper && record.priceCopper !== binPriceCopper) ||
         (index.realmSnapshotSec > binSnapshotSec && record.quantity === 0 && binQuantity > 0);
     if (!isStale) {
         return false;

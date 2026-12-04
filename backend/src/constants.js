@@ -39,6 +39,17 @@ module.exports = new function () {
     this.COPPER_SILVER = 100;
     this.COPPER_GOLD = 100 * this.COPPER_SILVER;
 
+    this.UINT48_MAX = 0xFFFFFFFFFFFF;
+
+    this.readUInt48LE = (buf, offset) =>
+        buf.readUInt32LE(offset) + buf.readUInt16LE(offset + 4) * 0x100000000;
+
+    this.writeUInt48LE = (buf, value, offset) => {
+        const clamped = Math.min(0xFFFFFFFFFFFF, Math.max(0, Math.round(Number(value) || 0)));
+        buf.writeUInt32LE(clamped % 0x100000000, offset);
+        buf.writeUInt16LE(Math.floor(clamped / 0x100000000), offset + 4);
+    };
+
     this.MODIFIER_BATTLE_PET_QUALITY = 2; // This totally isn't what modifier 2 means, but I want to store quality and they don't have a mod for that.
     this.MODIFIER_BATTLE_PET_SPECIES = 3;
     this.MODIFIER_BATTLE_PET_BREED = 4;

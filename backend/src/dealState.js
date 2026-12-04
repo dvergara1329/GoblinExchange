@@ -9,7 +9,9 @@ const ShatariWriter = require('./shatariWriter');
 const DATA_DIR = Constants.DATA_DIR;
 
 module.exports = new function () {
-    const VERSION = 1;
+    const VERSION = 2;
+
+    this.VERSION = VERSION;
 
     // ------ //
     // PUBLIC //
@@ -52,16 +54,20 @@ module.exports = new function () {
             return res;
         };
 
+        let exactCopper = false;
         const version = buf.readUInt8(advance(1));
         switch (version) {
+            case 1:
+                // Legacy silver-precision format.
+                break;
             case VERSION:
-                // No op.
+                exactCopper = true;
                 break;
             default:
                 throw "Unsupported version: " + version;
         }
 
-        const result = {};
+        const result = {formatVersion: version};
 
         result.items = {};
         for (let remaining = buf.readUInt32LE(advance(4)); remaining > 0; remaining--) {
@@ -71,8 +77,12 @@ module.exports = new function () {
                 itemSuffix: buf.readUInt16LE(advance(2)),
             };
             let itemKeyString = ItemKeySerialize.stringify(itemKey);
-            let median = buf.readUInt32LE(advance(4)) * Constants.COPPER_SILVER;
-            let dealPrice = buf.readUInt32LE(advance(4)) * Constants.COPPER_SILVER;
+            let median = exactCopper
+                ? Constants.readUInt48LE(buf, advance(6))
+                : buf.readUInt32LE(advance(4)) * Constants.COPPER_SILVER;
+            let dealPrice = exactCopper
+                ? Constants.readUInt48LE(buf, advance(6))
+                : buf.readUInt32LE(advance(4)) * Constants.COPPER_SILVER;
             result.items[itemKeyString] = [median, dealPrice];
         }
 
@@ -94,8 +104,8 @@ module.exports = new function () {
 
         // Start off with version number in front.
         let bufferSize = 1;
-        // 4 bytes for items list length, then lists of id+level+suffix+median+deal
-        bufferSize += 4 + (4 + 2 + 2 + 4 + 4) * Object.keys(state.items || {}).length;
+        // 4 bytes for items list length, then lists of id+level+suffix+median(u48 copper)+deal(u48 copper)
+        bufferSize += 4 + (4 + 2 + 2 + 6 + 6) * Object.keys(state.items || {}).length;
 
         const buf = Buffer.allocUnsafe(bufferSize);
         let cursorPosition = 0;
@@ -121,8 +131,8 @@ module.exports = new function () {
             buf.writeUInt32LE(itemKey.itemId, advance(4));
             buf.writeUInt16LE(itemKey.itemLevel, advance(2));
             buf.writeUInt16LE(itemKey.itemSuffix, advance(2));
-            buf.writeUInt32LE(Math.min(0xFFFFFFFF, Math.max(0, Math.round(items[itemKeyString][0] / Constants.COPPER_SILVER))), advance(4));
-            buf.writeUInt32LE(Math.min(0xFFFFFFFF, Math.max(0, Math.round(items[itemKeyString][1] / Constants.COPPER_SILVER))), advance(4));
+            Constants.writeUInt48LE(buf, items[itemKeyString][0], advance(6));
+            Constants.writeUInt48LE(buf, items[itemKeyString][1], advance(6));
         }
 
         if (cursorPosition !== bufferSize) {

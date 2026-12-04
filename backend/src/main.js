@@ -112,6 +112,7 @@ async function main() {
             history.byRegion[targetRegion] ??= {};
             history.byRegion[targetRegion].dealsAt = dealsAt;
             history.byRegion[targetRegion].dealsMinMedianGold = DEALS_MIN_MEDIAN_GOLD;
+            history.byRegion[targetRegion].dealsFormatVersion = DealState.VERSION;
             if (targetRegion === 'us') {
                 history.dealsAt = dealsAt;
             }
@@ -950,6 +951,7 @@ async function runScan(args) {
             history.byRegion[targetRegion] ??= {};
             history.byRegion[targetRegion].dealsAt = dealsAt;
             history.byRegion[targetRegion].dealsMinMedianGold = DEALS_MIN_MEDIAN_GOLD;
+            history.byRegion[targetRegion].dealsFormatVersion = DealState.VERSION;
             if (targetRegion === 'us') {
                 history.dealsAt = dealsAt;
             }
@@ -1086,7 +1088,8 @@ async function processConnectedRealm(connectedRealmId, options = {}) {
     const shortRealmState = await RealmState.get(connectedRealmId, true);
 
     let headers = {};
-    if (allowNotModified && shortRealmState.snapshot) {
+    const legacyPriceFormat = !shortRealmState.formatVersion || shortRealmState.formatVersion < RealmState.VERSION;
+    if (allowNotModified && shortRealmState.snapshot && !legacyPriceFormat) {
         headers['if-modified-since'] = getHttpDate(new Date(shortRealmState.snapshot));
     }
 

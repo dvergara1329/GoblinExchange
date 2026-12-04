@@ -9,7 +9,9 @@ const ShatariWriter = require('./shatariWriter');
 const DATA_DIR = Constants.DATA_DIR;
 
 module.exports = new function () {
-    const VERSION = 3;
+    const VERSION = 4;
+
+    this.VERSION = VERSION;
 
     // ------ //
     // PUBLIC //
@@ -54,6 +56,7 @@ module.exports = new function () {
 
         let hasArbitrage = true;
         let fullItemIds = false;
+        let exactCopper = false;
 
         const version = buf.readUInt8(advance(1));
         switch (version) {
@@ -65,15 +68,20 @@ module.exports = new function () {
                 // Delta-encoded uint16 item IDs.
                 break;
 
+            case 3:
+                fullItemIds = true;
+                break;
+
             case VERSION:
                 fullItemIds = true;
+                exactCopper = true;
                 break;
 
             default:
                 throw "Unsupported version: " + version;
         }
 
-        const result = {};
+        const result = {formatVersion: version};
 
         result.items = {};
         {
@@ -85,7 +93,9 @@ module.exports = new function () {
                     itemSuffix: buf.readUInt16LE(advance(2)),
                 };
                 let itemKeyString = ItemKeySerialize.stringify(itemKey);
-                let median = buf.readUInt32LE(advance(4)) * Constants.COPPER_SILVER;
+                let median = exactCopper
+                    ? Constants.readUInt48LE(buf, advance(6))
+                    : buf.readUInt32LE(advance(4)) * Constants.COPPER_SILVER;
                 result.items[itemKeyString] = median;
                 prevItemId = itemKey.itemId;
             }
@@ -102,7 +112,9 @@ module.exports = new function () {
                 };
                 let itemKeyString = ItemKeySerialize.stringify(itemKey);
                 let realms = buf.readUInt8(advance(1));
-                let min = buf.readUInt32LE(advance(4)) * Constants.COPPER_SILVER;
+                let min = exactCopper
+                    ? Constants.readUInt48LE(buf, advance(6))
+                    : buf.readUInt32LE(advance(4)) * Constants.COPPER_SILVER;
                 result.arbitrage[itemKeyString] = {realms, min};
                 prevItemId = itemKey.itemId;
             }
@@ -124,10 +136,10 @@ module.exports = new function () {
     this.put = async function (region, state) {
         // Start off with version number in front.
         let bufferSize = 1;
-        // 4 bytes for items list length, then lists of id(u32)+level+suffix+median
-        bufferSize += 4 + (4 + 2 + 2 + 4) * Object.keys(state.items || {}).length;
-        // 4 bytes for arbitrage list length, then lists of id(u32)+level+suffix+realms+min
-        bufferSize += 4 + (4 + 2 + 2 + 1 + 4) * Object.keys(state.arbitrage || {}).length;
+        // 4 bytes for items list length, then lists of id(u32)+level+suffix+median(u48 copper)
+        bufferSize += 4 + (4 + 2 + 2 + 6) * Object.keys(state.items || {}).length;
+        // 4 bytes for arbitrage list length, then lists of id(u32)+level+suffix+realms+min(u48 copper)
+        bufferSize += 4 + (4 + 2 + 2 + 1 + 6) * Object.keys(state.arbitrage || {}).length;
 
         const buf = Buffer.allocUnsafe(bufferSize);
         let cursorPosition = 0;
@@ -153,7 +165,7 @@ module.exports = new function () {
                 buf.writeUInt32LE(itemKey.itemId, advance(4));
                 buf.writeUInt16LE(itemKey.itemLevel, advance(2));
                 buf.writeUInt16LE(itemKey.itemSuffix, advance(2));
-                buf.writeUInt32LE(items[itemKeyString] / Constants.COPPER_SILVER, advance(4));
+                Constants.writeUInt48LE(buf, items[itemKeyString], advance(6));
             });
         }
 
@@ -170,7 +182,7 @@ module.exports = new function () {
                 buf.writeUInt16LE(itemKey.itemLevel, advance(2));
                 buf.writeUInt16LE(itemKey.itemSuffix, advance(2));
                 buf.writeUInt8(arbitrage[itemKeyString].realms, advance(1));
-                buf.writeUInt32LE(arbitrage[itemKeyString].min / Constants.COPPER_SILVER, advance(4));
+                Constants.writeUInt48LE(buf, arbitrage[itemKeyString].min, advance(6));
             });
         }
 

@@ -948,7 +948,7 @@ async function populateDetails(item: Types.Item, itemState: Types.ItemState) {
         }
 
         const vendorSell = Items.getVendorSellPrice(item);
-        if (vendorSell >= 100) {
+        if (vendorSell > 0) {
             table.appendChild(tr = ce('tr'));
             tr.appendChild(ce('td', {}, ct('Vendor Sell')));
             tr.appendChild(ce('td', {
@@ -962,7 +962,7 @@ async function populateDetails(item: Types.Item, itemState: Types.ItemState) {
             tr.appendChild(ce('td', {}, ct('Vendor Buy')));
             tr.appendChild(ce('td', {
                 dataset: {simpleTooltip: 'The amount you pay when buying this item from a vendor.'}
-            }, priceElement(Math.max(100, item.vendorBuy))));
+            }, priceElement(item.vendorBuy)));
             tr.appendChild(ce('td'));
         }
     })();
@@ -1026,7 +1026,11 @@ async function populateDetails(item: Types.Item, itemState: Types.ItemState) {
         }
 
         const priceFormatter: Highcharts.AxisLabelsFormatterCallbackFunction = (point): string => {
-            let money: Types.Money = (point.value as Types.Money) / COPPER_SILVER;
+            const rawCopper = point.value as Types.Money;
+            if (rawCopper < COPPER_SILVER) {
+                return `${Math.round(rawCopper)}c`;
+            }
+            let money: Types.Money = rawCopper / COPPER_SILVER;
             let suffix = 's';
             if (money >= (COPPER_GOLD / COPPER_SILVER)) {
                 money /= (COPPER_GOLD / COPPER_SILVER);
@@ -1280,7 +1284,15 @@ async function populateDetails(item: Types.Item, itemState: Types.ItemState) {
                             {style: {color: '#8888FF'}},
                             ct((strings.priceTooltip || strings.price) + ': ')
                         ));
-                        result.appendChild(ct((this.points[1].y / COPPER_GOLD).toFixed(2) + 'g'));
+                        const rawCopper = Math.round(this.points[1].y);
+                        const g = Math.floor(rawCopper / COPPER_GOLD);
+                        const s = Math.floor((rawCopper % COPPER_GOLD) / COPPER_SILVER);
+                        const c = rawCopper % COPPER_SILVER;
+                        const parts: string[] = [];
+                        if (g > 0) parts.push(`${g.toLocaleString()}g`);
+                        if (s > 0 || (g > 0 && c > 0)) parts.push(`${s}s`);
+                        if (c > 0 || parts.length === 0) parts.push(`${c}c`);
+                        result.appendChild(ct(parts.join(' ')));
                     }
 
                     result.appendChild(ce('br'));
@@ -1467,24 +1479,28 @@ async function populateDetails(item: Types.Item, itemState: Types.ItemState) {
                             }
                             cellProperties = {style: {backgroundColor: 'rgba(136, 136, 255, ' + (percentage * 0.5 + 0.1) + ')'}};
 
-                            let money = copper / COPPER_SILVER;
-                            let suffix = 's';
-                            if (money >= (COPPER_GOLD / COPPER_SILVER)) {
-                                money /= (COPPER_GOLD / COPPER_SILVER);
-                                suffix = 'g';
-                            }
-                            if (money > 1000) {
-                                money /= 1000;
-                                suffix = 'k';
-                            }
-                            if (money > 1000) {
-                                money /= 1000;
-                                suffix = 'm';
-                            }
-                            if (suffix !== 's' && money < 10) {
-                                text = money.toPrecision(2) + suffix;
+                            if (copper < COPPER_SILVER) {
+                                text = `${Math.round(copper)}c`;
                             } else {
-                                text = `${Math.round(money)}${suffix}`;
+                                let money = copper / COPPER_SILVER;
+                                let suffix = 's';
+                                if (money >= (COPPER_GOLD / COPPER_SILVER)) {
+                                    money /= (COPPER_GOLD / COPPER_SILVER);
+                                    suffix = 'g';
+                                }
+                                if (money > 1000) {
+                                    money /= 1000;
+                                    suffix = 'k';
+                                }
+                                if (money > 1000) {
+                                    money /= 1000;
+                                    suffix = 'm';
+                                }
+                                if (suffix !== 's' && money < 10) {
+                                    text = money.toPrecision(2) + suffix;
+                                } else {
+                                    text = `${Math.round(money)}${suffix}`;
+                                }
                             }
                         }
                         tr.appendChild(ce('td', cellProperties, ct(text)));
@@ -1644,7 +1660,7 @@ async function populateDetails(item: Types.Item, itemState: Types.ItemState) {
             }
 
             totalPriceTarget.appendChild(priceElement(price));
-            unitPriceTarget.appendChild(priceElement(Math.round(price / quantity / 100) * 100));
+            unitPriceTarget.appendChild(priceElement(Math.round(price / quantity)));
         };
         input.addEventListener('keyup', validateAndRun);
         input.addEventListener('change', validateAndRun);

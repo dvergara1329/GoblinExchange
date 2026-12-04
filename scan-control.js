@@ -10,7 +10,9 @@ const Categories = require('./backend/src/categories');
 const CleanData = require('./backend/src/cleanData');
 const CommodityRealm = require('./backend/src/commodityRealm');
 const Constants = require('./backend/src/constants');
+const DealState = require('./backend/src/dealState');
 const RealmState = require('./backend/src/realmState');
+const RegionState = require('./backend/src/regionState');
 const {
     MIN_PROBE_INTERVAL_SEC,
     MAX_PROBE_INTERVAL_SEC,
@@ -250,6 +252,18 @@ async function readStateSnapshotMs(statePath) {
     }
 }
 
+async function readBinaryFileVersion(filePath) {
+    try {
+        const buf = await gunzipAsync(await fsp.readFile(filePath));
+        if (buf.length < 1) {
+            return null;
+        }
+        return buf.readUInt8(0);
+    } catch (e) {
+        return null;
+    }
+}
+
 async function buildCoverage(region = api.REGION_US) {
     const {ids, activeIds} = await getRegionRealmMeta(region);
     const history = await readHistory();
@@ -306,6 +320,15 @@ async function buildCoverage(region = api.REGION_US) {
         ? (regionHistory.lastScanAt ?? fallbackLast)
         : null;
 
+    const [dealsFormatVersion, regionFormatVersion] = await Promise.all([
+        readBinaryFileVersion(path.join(DATA_DIR, 'global', `deals-${region}.bin`)),
+        readBinaryFileVersion(path.join(DATA_DIR, 'global', `region-${region}.bin`)),
+    ]);
+    const needsDealsRebuild = (scanned > 0 || !!commodities) && (
+        (dealsFormatVersion !== null && dealsFormatVersion < DealState.VERSION) ||
+        (regionFormatVersion !== null && regionFormatVersion < RegionState.VERSION)
+    );
+
     return {
         region,
         total: ids.length,
@@ -320,6 +343,9 @@ async function buildCoverage(region = api.REGION_US) {
         hasRegionalCommodities: CommodityRealm.hasRegionalCommodities(region),
         dealsAt: regionHistory.dealsAt ?? null,
         dealsMinMedianGold: typeof regionHistory.dealsMinMedianGold === 'number' ? regionHistory.dealsMinMedianGold : null,
+        dealsFormatVersion,
+        regionFormatVersion,
+        needsDealsRebuild,
         lastCategories: regionHistory.lastCategories ?? null,
     };
 }
@@ -1483,8 +1509,39 @@ async function probeNow(rawRegion = api.REGION_US) {
     return probeRegion(region, {manual: true});
 }
 
+async function upgradeLegacyDealsOnStartup() {
+    for (const region of SUPPORTED_REGIONS) {
+        if (child || clearing) {
+            continue;
+        }
+        try {
+            const cov = await buildCoverage(region);
+            if (!cov.needsDealsRebuild) {
+                continue;
+            }
+            const product = api.getProduct(region);
+            if (!fs.existsSync(REALMS_FILE) || !fs.existsSync(getItemsAllPath(product))) {
+                continue;
+            }
+            console.log(
+                `[deals] Formato antiguo detectado en ${region.toUpperCase()} ` +
+                `(deals v${cov.dealsFormatVersion ?? '?'}, region v${cov.regionFormatVersion ?? '?'}); ` +
+                `reconstruyendo a precision exacta en copper...`
+            );
+            await rebuildDealsNow(region);
+            console.log(`[deals] Reconstruccion completada para ${region.toUpperCase()} (v${DealState.VERSION}/v${RegionState.VERSION}).`);
+        } catch (err) {
+            console.error(`[deals] No se pudo reconstruir ${region.toUpperCase()} al iniciar:`, err?.message ?? err);
+        }
+    }
+}
+
 function startAutoScan() {
     autoStarted = true;
+
+    upgradeLegacyDealsOnStartup().catch(err => {
+        console.error('[deals] Error verificando formato de deals al iniciar:', err?.message ?? err);
+    });
 
     if (autoMinutes > 0) {
         const usState = autoStateByRegion[api.REGION_US];

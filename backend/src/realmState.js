@@ -11,7 +11,9 @@ const DATA_DIR = Constants.DATA_DIR;
 module.exports = new function () {
     const COPPER_SILVER = 100;
     const MS_SEC = 1000;
-    const VERSION = 4;
+    const VERSION = 5;
+
+    this.VERSION = VERSION;
 
     // ------ //
     // PUBLIC //
@@ -56,19 +58,24 @@ module.exports = new function () {
         };
 
         let hasBonusStatItems = true;
+        let exactCopper = false;
         const version = buf.readUInt8(advance(1));
         switch (version) {
             case 3:
                 hasBonusStatItems = false;
                 break;
+            case 4:
+                // Legacy silver-precision format.
+                break;
             case VERSION:
-                // no op
+                exactCopper = true;
                 break;
             default:
                 throw "Unsupported version: " + version;
         }
 
         const result = {};
+        result.formatVersion = version;
         result.snapshot = buf.readUInt32LE(advance(4)) * MS_SEC;
         result.lastCheck = buf.readUInt32LE(advance(4)) * MS_SEC;
         result.snapshots = [];
@@ -89,7 +96,9 @@ module.exports = new function () {
             };
             let itemKeyString = ItemKeySerialize.stringify(itemKey);
             let snapshot = buf.readUInt32LE(advance(4)) * MS_SEC;
-            let price = buf.readUInt32LE(advance(4)) * COPPER_SILVER;
+            let price = exactCopper
+                ? Constants.readUInt48LE(buf, advance(6))
+                : buf.readUInt32LE(advance(4)) * COPPER_SILVER;
             let quantity = buf.readUInt32LE(advance(4));
             result.summary[itemKeyString] = [snapshot, price, quantity];
         }
@@ -135,8 +144,8 @@ module.exports = new function () {
         bufferSize += 4;
         // 2 bytes for snapshot list length, then the snapshot list
         bufferSize += 2 + 4 * (state.snapshots || []).length;
-        // 4 bytes for summary list length, then lists of id+level+suffix+snapshot+silvers+quantity
-        bufferSize += 4 + (4 + 2 + 2 + 4 + 4 + 4) * Object.keys(state.summary || {}).length;
+        // 4 bytes for summary list length, then lists of id+level+suffix+snapshot+price(u48 copper)+quantity
+        bufferSize += 4 + (4 + 2 + 2 + 4 + 6 + 4) * Object.keys(state.summary || {}).length;
         // 1 byte for the bonus stat count, then 1 byte for the bonus stat id and 2 bytes for the item count
         bufferSize += 1 + (1 + 2) * Object.keys(state.bonusStatItems || {}).length;
         // The length of each bonus stat item list, comprised of id+level+suffix.
@@ -176,8 +185,8 @@ module.exports = new function () {
             buf.writeUInt32LE(itemKey.itemId, advance(4));
             buf.writeUInt16LE(itemKey.itemLevel, advance(2));
             buf.writeUInt16LE(itemKey.itemSuffix, advance(2));
-            buf.writeUInt32LE(summary[itemKeyString][0] / MS_SEC, advance(4));
-            buf.writeUInt32LE(summary[itemKeyString][1] / COPPER_SILVER, advance(4));
+            buf.writeUInt32LE(Math.floor((summary[itemKeyString][0] || 0) / MS_SEC), advance(4));
+            Constants.writeUInt48LE(buf, summary[itemKeyString][1], advance(6));
             buf.writeUInt32LE(summary[itemKeyString][2], advance(4));
         }
 

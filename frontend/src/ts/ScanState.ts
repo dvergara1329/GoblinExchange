@@ -70,6 +70,9 @@ export type ScanCoverage = {
     commodities: {at: number; snapshot?: number|null}|null;
     dealsAt: number|null;
     dealsMinMedianGold?: number|null;
+    dealsFormatVersion?: number|null;
+    regionFormatVersion?: number|null;
+    needsDealsRebuild?: boolean;
     lastCategories?: 'all'|string[]|null;
 };
 

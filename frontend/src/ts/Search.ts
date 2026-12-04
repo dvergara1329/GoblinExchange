@@ -239,6 +239,12 @@ function formatFlipMarginPct(marginPct: number): string {
     if (rounded < -999) {
         return '<-999%';
     }
+    if (marginPct > 0 && rounded === 0) {
+        return '<1%';
+    }
+    if (marginPct < 0 && rounded === 0) {
+        return '>-1%';
+    }
     return `${rounded >= 0 ? '+' : ''}${rounded}%`;
 }
 
@@ -1648,14 +1654,14 @@ const Search = {
             const effectiveRarityTo = Math.min(filterRarityTo, nfCfg.rarityTo, dealsCfg?.rarityTo ?? 5);
             const includeFavorites = nfCfg.includeFavorites || !!dealsCfg?.includeFavorites;
 
-            const nfMedianMin = parseOptionalNonNegativeInt(nfCfg.medianMin);
-            const nfMedianMax = parseOptionalNonNegativeInt(nfCfg.medianMax);
-            const dealsMedianMin = dealsCfg ? parseOptionalNonNegativeInt(dealsCfg.medianMin) : undefined;
-            const dealsMedianMax = dealsCfg ? parseOptionalNonNegativeInt(dealsCfg.medianMax) : undefined;
-            const medianMinCandidates = [nfMedianMin, dealsMedianMin].filter((v): v is number => v !== undefined);
-            const medianMaxCandidates = [nfMedianMax, dealsMedianMax].filter((v): v is number => v !== undefined);
-            const effectiveMedianMinGold = medianMinCandidates.length > 0 ? Math.max(...medianMinCandidates) : undefined;
-            const effectiveMedianMaxGold = medianMaxCandidates.length > 0 ? Math.min(...medianMaxCandidates) : undefined;
+            const nfMedianMinCopper = parseOptionalNonNegativeGoldToCopper(nfCfg.medianMin);
+            const nfMedianMaxCopper = parseOptionalNonNegativeGoldToCopper(nfCfg.medianMax);
+            const dealsMedianMinCopper = dealsCfg ? parseOptionalNonNegativeGoldToCopper(dealsCfg.medianMin) : undefined;
+            const dealsMedianMaxCopper = dealsCfg ? parseOptionalNonNegativeGoldToCopper(dealsCfg.medianMax) : undefined;
+            const medianMinCandidates = [nfMedianMinCopper, dealsMedianMinCopper].filter((v): v is number => v !== undefined);
+            const medianMaxCandidates = [nfMedianMaxCopper, dealsMedianMaxCopper].filter((v): v is number => v !== undefined);
+            const effectiveMedianMinCopper = medianMinCandidates.length > 0 ? Math.max(...medianMinCandidates) : undefined;
+            const effectiveMedianMaxCopper = medianMaxCandidates.length > 0 ? Math.min(...medianMaxCandidates) : undefined;
 
             const minProfitCopper = parseOptionalNonNegativeGoldToCopper(nfCfg.minProfitGold);
             const minMarginParsed = nfCfg.minMarginPct.trim() !== ''
@@ -1712,7 +1718,8 @@ const Search = {
                     continue;
                 }
 
-                const netSell = Math.floor(sellLine.price * (1 - cutPct / 100));
+                const cutBps = Math.round(cutPct * 100);
+                const netSell = Math.floor((sellLine.price * (10000 - cutBps)) / 10000);
                 const netProfit = netSell - buyLine.price;
                 const marginPct = buyLine.price > 0 ? (netProfit / buyLine.price) * 100 : 0;
                 const regionMedian = regionState?.items?.[itemKey];
@@ -1728,10 +1735,10 @@ const Search = {
                     if (minMarginPct !== undefined && marginPct < minMarginPct) {
                         continue;
                     }
-                    if (effectiveMedianMinGold !== undefined && medianRef < effectiveMedianMinGold * COPPER_GOLD) {
+                    if (effectiveMedianMinCopper !== undefined && medianRef < effectiveMedianMinCopper) {
                         continue;
                     }
-                    if (effectiveMedianMaxGold !== undefined && medianRef > effectiveMedianMaxGold * COPPER_GOLD) {
+                    if (effectiveMedianMaxCopper !== undefined && medianRef > effectiveMedianMaxCopper) {
                         continue;
                     }
                 }
@@ -2783,29 +2790,34 @@ async function findDeals(
         pricedItem.quantity > 0 && !Auctions.isRegionalCommodity(pricedItem, region)
     );
 
-    const medianMinGold = parseOptionalNonNegativeInt(dealsCfg.medianMin);
-    const medianMaxGold = parseOptionalNonNegativeInt(dealsCfg.medianMax);
+    const medianMinCopper = parseOptionalNonNegativeGoldToCopper(dealsCfg.medianMin);
+    const medianMaxCopper = parseOptionalNonNegativeGoldToCopper(dealsCfg.medianMax);
     const legacyFloorGold = product === Types.Product.Forever ? 5 : 150;
     const neededFloorGold = (dealsCfg.includeFavorites && favoritesSet.size > 0)
         ? 0
-        : (medianMinGold ?? 0);
+        : ((medianMinCopper ?? 0) / COPPER_GOLD);
 
     let staleFloorGold: number | null = null;
     try {
         const status = await ScanState.getStatus(region);
         const generatedFloor = status?.coverage?.dealsMinMedianGold ?? legacyFloorGold;
-        if ((status?.coverage?.scanned ?? 0) > 0 && neededFloorGold < generatedFloor) {
+        const needsFormatUpgrade = !!status?.coverage?.needsDealsRebuild;
+        const needsFloorRebuild = neededFloorGold < generatedFloor;
+        if ((status?.coverage?.scanned ?? 0) > 0 && (needsFormatUpgrade || needsFloorRebuild)) {
             if (!status.running && !status.clearing) {
                 const target = qs('.main .search-result-target') as HTMLDivElement | null;
                 if (target) {
                     ee(target);
+                    const msg = needsFormatUpgrade
+                        ? 'Actualizando índice de deals a precisión exacta en copper...'
+                        : `Reconstruyendo índice de deals para incluir medianas menores a ${generatedFloor}g...`;
                     target.appendChild(ce(
                         'table',
                         {},
                         ce('tbody', {}, ce(
                             'tr',
                             {className: 'message no-data-banner'},
-                            ce('td', {}, ct(`Reconstruyendo índice de deals para incluir medianas menores a ${generatedFloor}g...`)),
+                            ce('td', {}, ct(msg)),
                         )),
                     ));
                 }
@@ -2813,13 +2825,15 @@ async function findDeals(
                     await ScanState.rebuildDeals(region);
                     Auctions.invalidateCaches();
                 } catch (e) {
-                    staleFloorGold = generatedFloor;
+                    if (needsFloorRebuild) {
+                        staleFloorGold = generatedFloor;
+                    }
                 } finally {
                     if (target) {
                         ee(target);
                     }
                 }
-            } else {
+            } else if (needsFloorRebuild) {
                 staleFloorGold = generatedFloor;
             }
         }
@@ -2844,10 +2858,10 @@ async function findDeals(
         if (dealsCfg.includeFavorites && favoritesSet.has(itemKey)) {
             return true;
         }
-        if (medianMinGold !== undefined && item.regionMedian < medianMinGold * COPPER_GOLD) {
+        if (medianMinCopper !== undefined && item.regionMedian < medianMinCopper) {
             return false;
         }
-        if (medianMaxGold !== undefined && item.regionMedian > medianMaxGold * COPPER_GOLD) {
+        if (medianMaxCopper !== undefined && item.regionMedian > medianMaxCopper) {
             return false;
         }
 
