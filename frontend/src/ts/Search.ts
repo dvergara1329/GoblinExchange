@@ -45,7 +45,7 @@ enum Column {
     Detail = 3,
 }
 
-type SortableColumn = 1|2|3|4|5|6;
+type SortableColumn = 1|2|3|4|5|6|7;
 
 enum SortDirection {
     Ascending = 'asc',
@@ -750,6 +750,271 @@ function formatMoneyPlain(coppers: Types.Money): string {
     if (gold > 0 || silver > 0) parts.push(`${silver}s`);
     parts.push(`${copper}c`);
     return parts.join(' ');
+}
+
+function formatMoneyCompact(coppers: Types.Money): string {
+    const rounded = Math.round(Math.abs(coppers));
+    const gold = Math.floor(rounded / COPPER_GOLD);
+    const silver = Math.floor(rounded / COPPER_SILVER) % COPPER_SILVER;
+    const copper = rounded % COPPER_SILVER;
+    const parts: string[] = [];
+    if (gold > 0) parts.push(`${gold.toLocaleString()}g`);
+    if (silver > 0 || (gold > 0 && copper > 0)) parts.push(`${silver}s`);
+    if (copper > 0 || (gold === 0 && silver === 0)) parts.push(`${copper}c`);
+    return parts.join(' ');
+}
+
+const MAX_DISPLAY_TIERS = 6;
+let tiersTooltipEl: HTMLDivElement | null = null;
+let tiersHoverSeq = 0;
+let tiersTooltipListenersBound = false;
+
+function ensureTiersTooltipEl(): HTMLDivElement {
+    if (!tiersTooltipEl) {
+        tiersTooltipEl = ce('div', {
+            id: 'available-tiers-tooltip',
+            className: 'available-tiers-tooltip',
+        }) as HTMLDivElement;
+        tiersTooltipEl.setAttribute('role', 'tooltip');
+        document.body.appendChild(tiersTooltipEl);
+    }
+    if (!tiersTooltipListenersBound) {
+        tiersTooltipListenersBound = true;
+        window.addEventListener('scroll', hideTiersTooltip, true);
+        window.addEventListener('resize', hideTiersTooltip);
+        window.addEventListener('keydown', event => {
+            if (event.key === 'Escape') {
+                hideTiersTooltip();
+            }
+        });
+    }
+    return tiersTooltipEl;
+}
+
+function hideTiersTooltip() {
+    tiersHoverSeq++;
+    if (tiersTooltipEl) {
+        tiersTooltipEl.classList.remove('visible');
+    }
+}
+
+function positionTiersTooltip(anchor: HTMLElement) {
+    if (!tiersTooltipEl || !tiersTooltipEl.classList.contains('visible')) {
+        return;
+    }
+    const rect = anchor.getBoundingClientRect();
+    const tipRect = tiersTooltipEl.getBoundingClientRect();
+    const margin = 10;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+
+    // Prefer placing to the left of the Available column so it doesn't obscure the right side or get clipped.
+    let left = rect.left - tipRect.width - 12;
+    if (left < margin) {
+        left = rect.right + 12;
+    }
+    if (left + tipRect.width > vw - margin) {
+        left = Math.max(margin, vw - tipRect.width - margin);
+    }
+
+    let top = rect.top - 6;
+    if (top + tipRect.height > vh - margin) {
+        top = vh - tipRect.height - margin;
+    }
+    if (top < margin) {
+        top = margin;
+    }
+
+    tiersTooltipEl.style.left = `${Math.round(left)}px`;
+    tiersTooltipEl.style.top = `${Math.round(top)}px`;
+}
+
+function buildTiersSummaryLine(itemName: string, tiers: Types.ItemPriceTier[], hasMore: boolean): string {
+    const shown = tiers.slice(0, 3);
+    const parts = shown.map(([price, qty], idx) => {
+        const priceText = formatMoneyCompact(price);
+        return idx === 0
+            ? `${qty.toLocaleString()} ${itemName} a ${priceText}`
+            : `${qty.toLocaleString()} a ${priceText}`;
+    });
+    const suffix = (tiers.length > shown.length || hasMore) ? ', …' : '';
+    return parts.join(', ') + suffix;
+}
+
+function renderTiersBlock(
+    container: HTMLElement,
+    sectionTitle: string | null,
+    data: Types.ItemTiersResult,
+    itemDisplayName: string,
+    fallbackPrice: Types.Money,
+    fallbackQty: number,
+) {
+    const block = ce('div', {className: 'tiers-section'});
+    const totalQty = data.totalQuantity > 0 ? data.totalQuantity : fallbackQty;
+
+    if (sectionTitle) {
+        const head = ce('div', {className: 'tiers-section-head'});
+        head.appendChild(ce('span', {className: 'tiers-section-title'}, ct(sectionTitle)));
+        head.appendChild(ce('span', {className: 'tiers-section-total'}, ct(`${totalQty.toLocaleString()} disp.`)));
+        block.appendChild(head);
+    }
+
+    const tiers = data.tiers.slice(0, MAX_DISPLAY_TIERS);
+    if (tiers.length > 0) {
+        const hasMorePrices = data.totalPriceCount > tiers.length;
+        block.appendChild(
+            ce('div', {className: 'tiers-summary'}, ct(buildTiersSummaryLine(itemDisplayName, tiers, hasMorePrices))),
+        );
+
+        const table = ce('table', {className: 'tiers-table'});
+        const thead = ce('thead');
+        const headRow = ce('tr');
+        headRow.appendChild(ce('th', {className: 'col-qty'}, ct('Cant.')));
+        headRow.appendChild(ce('th', {className: 'col-price'}, ct('Precio')));
+        headRow.appendChild(ce('th', {className: 'col-cum'}, ct('Acum.')));
+        thead.appendChild(headRow);
+        table.appendChild(thead);
+
+        const tbody = ce('tbody');
+        let cumulative = 0;
+        for (let i = 0; i < tiers.length; i++) {
+            const [price, qty] = tiers[i];
+            cumulative += qty;
+            const tr = ce('tr', {className: i === 0 ? 'tier-row is-min' : 'tier-row'});
+            tr.appendChild(ce('td', {className: 'col-qty'}, ct(qty.toLocaleString())));
+            const priceTd = ce('td', {className: 'col-price'});
+            priceTd.appendChild(priceElement(price));
+            tr.appendChild(priceTd);
+            tr.appendChild(ce('td', {className: 'col-cum'}, ct(cumulative.toLocaleString())));
+            tbody.appendChild(tr);
+        }
+        table.appendChild(tbody);
+        block.appendChild(table);
+
+        if (hasMorePrices) {
+            const extraPrices = data.totalPriceCount - tiers.length;
+            const remainingQty = Math.max(0, totalQty - cumulative);
+            const priceLabel = extraPrices === 1 ? 'precio más' : 'precios más';
+            const remainingText = remainingQty > 0
+                ? `+${extraPrices.toLocaleString()} ${priceLabel} (${remainingQty.toLocaleString()} uds. restantes)`
+                : `+${extraPrices.toLocaleString()} ${priceLabel}`;
+            block.appendChild(ce('div', {className: 'tiers-more'}, ct(remainingText)));
+        }
+    } else if (data.source === 'summary-only' && (data.minPrice || fallbackPrice)) {
+        const minP = data.minPrice || fallbackPrice;
+        const note = ce('div', {className: 'tiers-fallback'});
+        note.appendChild(ct('Desde '));
+        note.appendChild(priceElement(minP));
+        note.appendChild(ct(` · ${totalQty.toLocaleString()} disponibles`));
+        block.appendChild(note);
+        block.appendChild(ce('div', {className: 'tiers-hint'}, ct('Re-escanea el reino para ver todos los escalones de precio.')));
+    } else {
+        block.appendChild(ce('div', {className: 'tiers-empty'}, ct('Sin subastas activas')));
+    }
+
+    container.appendChild(block);
+}
+
+function bindSingleHouseTiersHover(
+    triggerEl: HTMLElement,
+    item: Types.PricedItem,
+    itemDisplayName: string,
+    fallbackPrice: Types.Money,
+    fallbackQty: number,
+) {
+    const show = () => {
+        const seq = ++tiersHoverSeq;
+        const tip = ensureTiersTooltipEl();
+        ee(tip);
+
+        const header = ce('div', {className: 'tiers-header'});
+        header.appendChild(ce('span', {className: `tiers-item-name q${item.quality}`}, ct(itemDisplayName)));
+        header.appendChild(ce('span', {className: 'tiers-total-badge'}, ct(`${fallbackQty.toLocaleString()} disp.`)));
+        tip.appendChild(header);
+        tip.appendChild(ce('div', {className: 'tiers-loading'}, ct('Cargando escalones…')));
+
+        tip.classList.add('visible');
+        positionTiersTooltip(triggerEl);
+
+        Auctions.getItemTiers(item).then(data => {
+            if (seq !== tiersHoverSeq || !tiersTooltipEl) {
+                return;
+            }
+            ee(tiersTooltipEl);
+            const totalQty = data.totalQuantity > 0 ? data.totalQuantity : fallbackQty;
+            const nextHeader = ce('div', {className: 'tiers-header'});
+            nextHeader.appendChild(ce('span', {className: `tiers-item-name q${item.quality}`}, ct(itemDisplayName)));
+            nextHeader.appendChild(ce('span', {className: 'tiers-total-badge'}, ct(`${totalQty.toLocaleString()} disp.`)));
+            tiersTooltipEl.appendChild(nextHeader);
+
+            renderTiersBlock(tiersTooltipEl, null, data, itemDisplayName, fallbackPrice, fallbackQty);
+            positionTiersTooltip(triggerEl);
+        });
+    };
+
+    triggerEl.addEventListener('mouseenter', show);
+    triggerEl.addEventListener('mouseleave', hideTiersTooltip);
+    triggerEl.addEventListener('focus', show);
+    triggerEl.addEventListener('blur', hideTiersTooltip);
+    triggerEl.addEventListener('click', event => {
+        event.preventDefault();
+        event.stopPropagation();
+        hideTiersTooltip();
+        Detail.show(Auctions.strip(item), null);
+    });
+}
+
+function bindNeutralFlipTiersHover(
+    triggerEl: HTMLElement,
+    item: Types.PricedItem,
+    itemDisplayName: string,
+    meta: NeutralFlipSearchMeta,
+    buyPrice: Types.Money,
+    buyQty: number,
+    sellPrice: Types.Money,
+    sellQty: number,
+) {
+    const buyLabel = meta.buyRealm.faction ? SIDE_LABELS[meta.buyRealm.faction as FlipHouseSide] : meta.buyRealm.name;
+    const sellLabel = meta.sellRealm.faction ? SIDE_LABELS[meta.sellRealm.faction as FlipHouseSide] : meta.sellRealm.name;
+
+    const show = () => {
+        const seq = ++tiersHoverSeq;
+        const tip = ensureTiersTooltipEl();
+        ee(tip);
+
+        const header = ce('div', {className: 'tiers-header'});
+        header.appendChild(ce('span', {className: `tiers-item-name q${item.quality}`}, ct(itemDisplayName)));
+        tip.appendChild(header);
+        tip.appendChild(ce('div', {className: 'tiers-loading'}, ct('Cargando escalones…')));
+
+        tip.classList.add('visible');
+        positionTiersTooltip(triggerEl);
+
+        Auctions.getFlipItemTiers(item, meta.buyRealm, meta.sellRealm).then(({buy, sell}) => {
+            if (seq !== tiersHoverSeq || !tiersTooltipEl) {
+                return;
+            }
+            ee(tiersTooltipEl);
+            const nextHeader = ce('div', {className: 'tiers-header'});
+            nextHeader.appendChild(ce('span', {className: `tiers-item-name q${item.quality}`}, ct(itemDisplayName)));
+            tiersTooltipEl.appendChild(nextHeader);
+
+            renderTiersBlock(tiersTooltipEl, `Compra · ${buyLabel}`, buy, itemDisplayName, buyPrice, buyQty);
+            renderTiersBlock(tiersTooltipEl, `Venta · ${sellLabel}`, sell, itemDisplayName, sellPrice, sellQty);
+            positionTiersTooltip(triggerEl);
+        });
+    };
+
+    triggerEl.addEventListener('mouseenter', show);
+    triggerEl.addEventListener('mouseleave', hideTiersTooltip);
+    triggerEl.addEventListener('focus', show);
+    triggerEl.addEventListener('blur', hideTiersTooltip);
+    triggerEl.addEventListener('click', event => {
+        event.preventDefault();
+        event.stopPropagation();
+        hideTiersTooltip();
+        Detail.show(Auctions.strip(item), meta.buyRealm);
+    });
 }
 
 function formatVendorProfitPercent(profit: Types.Money, price: Types.Money): string {
@@ -2210,6 +2475,7 @@ function createNeutralFlipRow(
     }
 
     // NAME
+    let displayItemName = item.name;
     {
         let itemName = item.name;
         if (suffix) {
@@ -2219,6 +2485,7 @@ function createNeutralFlipRow(
         if (item.bonusLevel && item.id !== ITEM_PET_CAGE) {
             itemName += ` (${item.bonusLevel})`;
         }
+        displayItemName = itemName;
         const td = document.createElement('td');
         td.className = 'name';
         if (item.side === Side.Alliance) {
@@ -2279,8 +2546,16 @@ function createNeutralFlipRow(
     {
         const td = document.createElement('td');
         td.className = 'quantity flip-stock';
-        td.title = `Disponible en compra: ${buyQty.toLocaleString()} · En venta: ${sellQty.toLocaleString()}`;
-        td.appendChild(ct(`${buyQty.toLocaleString()} / ${sellQty.toLocaleString()}`));
+        const stockText = `${buyQty.toLocaleString()} / ${sellQty.toLocaleString()}`;
+        if (canHover() && (buyQty > 0 || sellQty > 0)) {
+            const trigger = ce('span', {className: 'quantity-trigger'}, ct(stockText));
+            trigger.tabIndex = 0;
+            bindNeutralFlipTiersHover(trigger, item, displayItemName, meta, buyPrice, buyQty, sellPrice, sellQty);
+            td.appendChild(trigger);
+        } else {
+            td.title = `Disponible en compra: ${buyQty.toLocaleString()} · En venta: ${sellQty.toLocaleString()}`;
+            td.appendChild(ct(stockText));
+        }
 
         const itemKey = Items.stringifyKeyParts(item.id, item.bonusLevel, item.bonusSuffix);
         const favSpan = document.createElement('span');
@@ -2588,6 +2863,7 @@ function createRow(
     //
     // NAME
     //
+    let displayItemName = item.name;
     {
         let itemName = item.name;
         if (suffix) {
@@ -2597,6 +2873,7 @@ function createRow(
         if (item.bonusLevel && item.id !== ITEM_PET_CAGE && !(detailColumn && detailColumn.prop === 'itemLevel')) {
             itemName += ` (${item.bonusLevel})`;
         }
+        displayItemName = itemName;
         tr.appendChild(td = document.createElement('td'));
         td.className = 'name';
         if (item.side === Side.Alliance) {
@@ -2661,15 +2938,17 @@ function createRow(
     }
 
     //
-    // QUANTITY / PERCENTAGE
+    // PERCENTAGE (Deals mode) + QUANTITY (Available)
     //
     if (showingDeals) {
         tr.appendChild(td = document.createElement('td'));
-        td.className = 'price-percentage'
+        td.className = 'price-percentage';
         item.regionMedian && td.appendChild(
             restricted ? createRestricted(ct('67%')) : ct(Math.round(item.price / item.regionMedian * 100) + '%')
         );
-    } else if (restricted) {
+    }
+
+    if (restricted) {
         tr.appendChild(td = document.createElement('td'));
         td.className = 'quantity';
         td.appendChild(createRestricted(ct('67')));
@@ -2706,7 +2985,15 @@ function createRow(
         const quantity = item.quantity || 0;
         tr.appendChild(td = document.createElement('td'));
         td.className = 'quantity' + (quantity === 0 ? ' q0' : '');
-        td.appendChild(ct(quantity.toLocaleString() + (arbitrage ? '%' : '')));
+        const qtyText = quantity.toLocaleString() + (arbitrage ? '%' : '');
+        if (!arbitrage && !restricted && quantity > 0 && canHover()) {
+            const trigger = ce('span', {className: 'quantity-trigger'}, ct(qtyText));
+            trigger.tabIndex = 0;
+            bindSingleHouseTiersHover(trigger, item, displayItemName, item.price, quantity);
+            td.appendChild(trigger);
+        } else {
+            td.appendChild(ct(qtyText));
+        }
         if (quantity === 0 && item.snapshot > 0) {
             let span = document.createElement('span');
             span.className = 'delta-timestamp';
@@ -2763,6 +3050,7 @@ function createRow(
  * while we build a new long list.
  */
 function emptyItemList() {
+    hideTiersTooltip();
     activeSearchSeq++;
     (qs('.main .welcome') as HTMLElement).style.display = 'none';
     ee(qs('.main .search-result-target') as HTMLElement);
@@ -3035,10 +3323,20 @@ async function showItemList(
         colSpan++;
         td.addEventListener('click', columnSort.bind(null, td));
     }
+    const dealsExtraColOffset = showingDeals ? 1 : 0;
+    if (showingDeals) {
+        tr.appendChild(td = ce(
+            'td',
+            {dataset: {colPos: 3 + detailColumnOffset, colName: 'price-percentage'}},
+            ct('% of Region'),
+        ));
+        colSpan++;
+        td.addEventListener('click', columnSort.bind(null, td));
+    }
     tr.appendChild(td = ce(
         'td',
-        {dataset: {colPos: 3 + detailColumnOffset, colName: 'quantity'}},
-        ct(showingDeals ? '% of Region' :'Available')
+        {dataset: {colPos: 3 + detailColumnOffset + dealsExtraColOffset, colName: 'quantity'}},
+        ct('Available'),
     ));
     colSpan++;
     td.addEventListener('click', columnSort.bind(null, td));
@@ -3048,7 +3346,7 @@ async function showItemList(
         searchResultTargetParent.dataset.withMedian = '1';
         tr.appendChild(td = ce(
             'td',
-            {dataset: {colPos: 4 + detailColumnOffset, colName: 'median'}},
+            {dataset: {colPos: 4 + detailColumnOffset + dealsExtraColOffset, colName: 'median'}},
             ct('Region Median'),
         ));
         colSpan++;
@@ -3059,7 +3357,7 @@ async function showItemList(
     let vendorProfitColPos: SortableColumn | undefined;
     if (showVendorProfit) {
         searchResultTargetParent.dataset.withVendorProfit = '1';
-        vendorProfitColPos = (4 + detailColumnOffset + (hasRegionMedian ? 1 : 0)) as SortableColumn;
+        vendorProfitColPos = (4 + detailColumnOffset + dealsExtraColOffset + (hasRegionMedian ? 1 : 0)) as SortableColumn;
         tr.appendChild(td = ce(
             'td',
             {dataset: {colPos: vendorProfitColPos, colName: 'vendor-profit'}},
@@ -3166,11 +3464,12 @@ async function showItemList(
                 row.push(value);
             }
 
-            // QUANTITY / PERCENTAGE
+            // PERCENTAGE (Deals mode) + QUANTITY (Available)
+            if (showingDeals) {
+                row.push(restricted ? 0 : (item.price / (item.regionMedian ?? 1)));
+            }
             if (restricted) {
                 row.push(0);
-            } else if (showingDeals) {
-                row.push(item.price / (item.regionMedian ?? 1));
             } else {
                 const quantity = item.quantity || 0;
                 if (quantity === 0) {
@@ -3336,7 +3635,7 @@ async function showItemList(
 
         {
             const prefSort = showingDeals
-                ? {columnPos: 3 as SortableColumn, dir: SortDirection.Ascending}
+                ? {columnPos: (3 + detailColumnOffset) as SortableColumn, dir: SortDirection.Ascending}
                 : (showVendorProfit && vendorProfitColPos
                     ? {columnPos: vendorProfitColPos, dir: SortDirection.Descending}
                     : getPreferredSort());

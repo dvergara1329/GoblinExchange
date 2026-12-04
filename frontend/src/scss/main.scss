@@ -2077,6 +2077,7 @@ body {
             &:first-child {border-left: 0}
             &:last-child {border-right: 0}
 
+            &[data-col-name="price-percentage"],
             &[data-col-name="vendor-profit"],
             &[data-col-name="flip-buy"],
             &[data-col-name="flip-sell"],
@@ -2339,9 +2340,33 @@ body {
               .quality-tier {height: 1.25em; padding-left: 0.25em; vertical-align: bottom}
             }
 
+            &.price-percentage {
+              padding-right: 1em;
+              text-align: right;
+              white-space: nowrap;
+            }
+
             &.quantity {
               padding-right: 1em;
               position: relative;
+              .quantity-trigger {
+                align-items: center;
+                cursor: help;
+                display: inline-flex;
+                justify-content: flex-end;
+                min-width: 100%;
+                position: relative;
+                text-decoration: underline dotted rgba(255, 209, 0, 0.35);
+                text-underline-offset: 3px;
+                z-index: 6;
+
+                &:hover,
+                &:focus-visible {
+                  color: #ffe88a;
+                  outline: none;
+                  text-decoration-color: rgba(255, 224, 102, 0.85);
+                }
+              }
               &.no-data {
                 font-size: 85%;
                 font-style: italic;
@@ -3606,5 +3631,162 @@ body[data-product="forever"] {
       background-color: rgba(7, 24, 36, 0.9);
       border-color: rgba(3, 14, 22, 0.9) rgba(3, 14, 22, 0.9) rgba(114, 224, 250, 0.48);
     }
+  }
+}
+
+.available-tiers-tooltip {
+  background: rgba(12, 16, 24, 0.97);
+  border: 1px solid rgba(214, 174, 92, 0.55);
+  border-radius: 6px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(0, 0, 0, 0.85);
+  color: #e6ecf5;
+  display: none;
+  font-size: 13px;
+  line-height: 1.35;
+  max-width: 360px;
+  min-width: 240px;
+  padding: 9px 11px;
+  pointer-events: none;
+  position: fixed;
+  z-index: 10000;
+
+  &.visible {
+    display: block;
+  }
+
+  .tiers-header {
+    align-items: baseline;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+    display: flex;
+    gap: 10px;
+    justify-content: space-between;
+    margin-bottom: 6px;
+    padding-bottom: 5px;
+  }
+
+  .tiers-item-name {
+    font-weight: 700;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .tiers-total-badge {
+    color: #b7c4d8;
+    flex-shrink: 0;
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .tiers-section + .tiers-section {
+    border-top: 1px solid rgba(255, 255, 255, 0.12);
+    margin-top: 8px;
+    padding-top: 7px;
+  }
+
+  .tiers-section-head {
+    align-items: baseline;
+    display: flex;
+    justify-content: space-between;
+    margin-bottom: 4px;
+  }
+
+  .tiers-section-title {
+    color: #f3d27a;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+  }
+
+  .tiers-section-total {
+    color: #9fb0c9;
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .tiers-summary {
+    color: #c7d5e8;
+    font-size: 11.5px;
+    line-height: 1.35;
+    margin-bottom: 6px;
+  }
+
+  .tiers-table {
+    border-collapse: collapse;
+    font-variant-numeric: tabular-nums;
+    width: 100%;
+
+    th {
+      color: #8fa3be;
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 2px 5px 4px;
+      text-align: right;
+      text-transform: uppercase;
+
+      &.col-qty {
+        text-align: right;
+        width: 48px;
+      }
+      &.col-cum {
+        width: 54px;
+      }
+    }
+
+    td {
+      border-top: 1px solid rgba(255, 255, 255, 0.06);
+      padding: 3px 5px;
+      text-align: right;
+      white-space: nowrap;
+
+      &.col-qty {
+        color: #f0f4fa;
+        font-weight: 600;
+      }
+      &.col-cum {
+        color: #93a7c2;
+        font-size: 12px;
+      }
+      &.col-price {
+        .price {
+          display: inline-block;
+        }
+      }
+    }
+
+    tr.tier-row.is-min {
+      background: rgba(255, 209, 0, 0.09);
+
+      td.col-qty {
+        color: #ffe380;
+      }
+    }
+  }
+
+  .tiers-more {
+    color: #9bb0cc;
+    font-size: 11px;
+    margin-top: 5px;
+    text-align: right;
+  }
+
+  .tiers-loading,
+  .tiers-empty {
+    color: #9bb0cc;
+    font-size: 12px;
+    font-style: italic;
+    padding: 2px 0;
+  }
+
+  .tiers-fallback {
+    color: #e6ecf5;
+    font-size: 12.5px;
+    margin-bottom: 3px;
+  }
+
+  .tiers-hint {
+    color: #9bb0cc;
+    font-size: 11px;
   }
 }

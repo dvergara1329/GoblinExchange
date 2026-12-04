@@ -16,6 +16,7 @@ const RunOnce = require('./runOnce');
 const ShatariWriter = require('./shatariWriter');
 const {mapPool, getCpuCount, getDefaultConcurrency} = require('./pool');
 const RealmState = require('./realmState');
+const RealmTiers = require('./realmTiers');
 const RegionState = require('./regionState');
 const TokenState = require('./tokenState');
 const GlobalState = require('./globalState');
@@ -1089,7 +1090,15 @@ async function processConnectedRealm(connectedRealmId, options = {}) {
 
     let headers = {};
     const legacyPriceFormat = !shortRealmState.formatVersion || shortRealmState.formatVersion < RealmState.VERSION;
+    let missingTiersFile = false;
     if (allowNotModified && shortRealmState.snapshot && !legacyPriceFormat) {
+        try {
+            await fs.access(RealmTiers.getPath(connectedRealmId));
+        } catch {
+            missingTiersFile = true;
+        }
+    }
+    if (allowNotModified && shortRealmState.snapshot && !legacyPriceFormat && !missingTiersFile) {
         headers['if-modified-since'] = getHttpDate(new Date(shortRealmState.snapshot));
     }
 

@@ -11,6 +11,7 @@ const ItemKeySerialize = require('./itemKeySerialize');
 const ItemState = require('./itemState');
 const Runner = require('./runner');
 const RealmState = require("./realmState");
+const RealmTiers = require('./realmTiers');
 const ShatariWriter = require('./shatariWriter');
 
 const DATA_DIR = Constants.DATA_DIR;
@@ -104,19 +105,21 @@ const realmProcess = new function () {
             const aucKey = saveHistory ? `${auction.id.toString(36)}-${quantity},` : '';
 
             // Simple (transmog mode) stats, in the auc array.
+            const baseItemKey = (!isForever && itemData['class'] === Constants.CLASS_BATTLE_PET) ?
+                ItemKeySerialize.stringify({itemId: itemId, itemSuffix: 0, itemLevel: auction.item.pet_species_id || 0}) :
+                ItemKeySerialize.stringify({itemId: itemId, itemSuffix: 0, itemLevel: 0});
             {
-                const itemKey = (!isForever && itemData['class'] === Constants.CLASS_BATTLE_PET) ?
-                    ItemKeySerialize.stringify({itemId: itemId, itemSuffix: 0, itemLevel: auction.item.pet_species_id || 0}) :
-                    ItemKeySerialize.stringify({itemId: itemId, itemSuffix: 0, itemLevel: 0});
+                const itemKey = baseItemKey;
                 let item = stats[itemKey];
                 if (!item) {
-                    item = saveHistory ? {p: 0, q: 0, auc: {}} : {p: 0, q: 0};
+                    item = saveHistory ? {p: 0, q: 0, auc: {}, tierMap: new Map()} : {p: 0, q: 0, tierMap: new Map()};
                     stats[itemKey] = item;
                 }
                 if (!item.p || item.p > price) {
                     item.p = price;
                 }
                 item.q += quantity;
+                item.tierMap.set(price, (item.tierMap.get(price) || 0) + quantity);
 
                 if (saveHistory) {
                     curAucMap[itemKey] ??= '';
@@ -130,13 +133,17 @@ const realmProcess = new function () {
                 const itemKeyFull = ItemKeySerialize.stringify(ItemKey.get(auction.item));
                 let item = stats[itemKeyFull];
                 if (!item) {
-                    item = saveHistory ? {p: 0, q: 0, specifics: []} : {p: 0, q: 0};
+                    item = saveHistory ? {p: 0, q: 0, specifics: [], tierMap: new Map()} : {p: 0, q: 0, tierMap: new Map()};
                     stats[itemKeyFull] = item;
                 }
                 if (!item.p || item.p > price) {
                     item.p = price;
                 }
                 item.q += quantity;
+                if (itemKeyFull !== baseItemKey) {
+                    item.tierMap ??= new Map();
+                    item.tierMap.set(price, (item.tierMap.get(price) || 0) + quantity);
+                }
 
                 if (saveHistory) {
                     curAucMap[itemKeyFull] ??= '';
@@ -241,6 +248,17 @@ const realmProcess = new function () {
             await putPriorAuctionsMap(connectedRealmId, allowedClasses ? {...preservedAucMap, ...curAucMap} : curAucMap);
         } else {
             logMsg("fast mode: skipping per-item history files (" + Object.keys(stats).length + " items)", connectedRealmId);
+        }
+
+        for (const itemKey in stats) {
+            if (!Object.prototype.hasOwnProperty.call(stats, itemKey)) {
+                continue;
+            }
+            const item = stats[itemKey];
+            if (item && item.tierMap) {
+                item.tiers = RealmTiers.buildEntry(item.tierMap);
+                delete item.tierMap;
+            }
         }
 
         const results = {
@@ -350,6 +368,29 @@ const realmProcess = new function () {
         }
 
         await RealmState.put(connectedRealmId, realmState);
+
+        const nextTiers = new Map();
+        if (allowedClasses) {
+            const prevTiersState = await RealmTiers.get(connectedRealmId);
+            for (const [itemKey, entry] of prevTiersState.items.entries()) {
+                if (!isKeyInClasses(itemKey, allowedClasses, product)) {
+                    nextTiers.set(itemKey, entry);
+                }
+            }
+        }
+        for (const itemKey in items) {
+            if (!Object.prototype.hasOwnProperty.call(items, itemKey)) {
+                continue;
+            }
+            const stat = items[itemKey];
+            if (stat && stat.q > 0 && stat.tiers) {
+                nextTiers.set(itemKey, stat.tiers);
+            }
+        }
+        await RealmTiers.put(connectedRealmId, {
+            snapshot: thisSnapshot,
+            items: nextTiers,
+        });
 
         return realmState.snapshots;
     }

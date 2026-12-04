@@ -55,6 +55,8 @@ type CachedRegionState = CachedState & {
 type CachedSnapshotList = CachedState & {
     data: Record<Types.ConnectedRealmID, Types.Timestamp[]>;
 };
+const ITEM_TIERS_CACHE_LIMIT = 400;
+
 type ModuleVars = {
     bonusToStats: Partial<Record<Types.Product, Record<number, number[]>>>;
     bonusToSockets: Partial<Record<Types.Product, Record<number, number[]>>>;
@@ -63,6 +65,8 @@ type ModuleVars = {
     realmStateCache: Record<number, CachedRealmState>;
     lastRegionState: CachedRegionState|undefined;
     lastSnapshotList: CachedSnapshotList|undefined;
+    itemTiersCache: Map<string, Types.ItemTiersResult>;
+    itemTiersInFlight: Map<string, Promise<Types.ItemTiersResult>>;
 };
 
 const my: ModuleVars = {
@@ -73,6 +77,8 @@ const my: ModuleVars = {
     realmStateCache: {},
     lastRegionState: undefined,
     lastSnapshotList: undefined,
+    itemTiersCache: new Map(),
+    itemTiersInFlight: new Map(),
 };
 
 /**
@@ -102,6 +108,105 @@ const Auctions = {
         my.realmStateCache = {};
         my.lastRegionState = undefined;
         my.lastSnapshotList = undefined;
+        my.itemTiersCache.clear();
+        my.itemTiersInFlight.clear();
+    },
+
+    /**
+     * Fetches ascending price-tier quantities for an item (and exact variant) on the given realm.
+     * Automatically resolves Retail regional commodities to their commodity realm.
+     */
+    async getItemTiers(
+        item: Types.Item,
+        realm?: Types.Realm|null,
+    ): Promise<Types.ItemTiersResult> {
+        const effectiveRealm = realm ?? Realms.getCurrentRealm() ?? null;
+        if (!effectiveRealm) {
+            return {realmId: 0, snapshot: 0, totalQuantity: 0, totalPriceCount: 0, tiers: [], source: 'none'};
+        }
+        const targetRealm = Auctions.isRegionalCommodity(item, effectiveRealm.region)
+            ? (getCommodityRealm(effectiveRealm.region) ?? effectiveRealm)
+            : effectiveRealm;
+        const itemKey = stringifyKeyParts(item.id, item.bonusLevel, item.bonusSuffix);
+        const cacheKey = `${targetRealm.connectedId}:${itemKey}`;
+
+        const cached = my.itemTiersCache.get(cacheKey);
+        if (cached) {
+            return cached;
+        }
+        const inflight = my.itemTiersInFlight.get(cacheKey);
+        if (inflight) {
+            return inflight;
+        }
+
+        const promise = (async (): Promise<Types.ItemTiersResult> => {
+            try {
+                const url = `/api/item-tiers?realm=${targetRealm.connectedId}&key=${encodeURIComponent(itemKey)}`;
+                const response = await fetch(url, {mode: 'same-origin', cache: 'no-store'});
+                if (!response.ok) {
+                    return {realmId: targetRealm.connectedId, snapshot: 0, totalQuantity: 0, totalPriceCount: 0, tiers: [], source: 'none'};
+                }
+                const data = await response.json();
+                const normalized = normalizeItemTiers(data, targetRealm.connectedId);
+                cacheItemTiers(cacheKey, normalized);
+                return normalized;
+            } catch {
+                return {realmId: targetRealm.connectedId, snapshot: 0, totalQuantity: 0, totalPriceCount: 0, tiers: [], source: 'none'};
+            } finally {
+                my.itemTiersInFlight.delete(cacheKey);
+            }
+        })();
+
+        my.itemTiersInFlight.set(cacheKey, promise);
+        return promise;
+    },
+
+    /**
+     * Fetches ascending price-tier quantities for both buy and sell houses in Neutral Flip
+     * using a single round-trip when not yet cached.
+     */
+    async getFlipItemTiers(
+        item: Types.Item,
+        buyRealm: Types.Realm,
+        sellRealm: Types.Realm,
+    ): Promise<{buy: Types.ItemTiersResult; sell: Types.ItemTiersResult}> {
+        const buyTarget = Auctions.isRegionalCommodity(item, buyRealm.region)
+            ? (getCommodityRealm(buyRealm.region) ?? buyRealm)
+            : buyRealm;
+        const sellTarget = Auctions.isRegionalCommodity(item, sellRealm.region)
+            ? (getCommodityRealm(sellRealm.region) ?? sellRealm)
+            : sellRealm;
+        const itemKey = stringifyKeyParts(item.id, item.bonusLevel, item.bonusSuffix);
+        const buyCacheKey = `${buyTarget.connectedId}:${itemKey}`;
+        const sellCacheKey = `${sellTarget.connectedId}:${itemKey}`;
+
+        const cachedBuy = my.itemTiersCache.get(buyCacheKey);
+        const cachedSell = my.itemTiersCache.get(sellCacheKey);
+        if (cachedBuy && cachedSell) {
+            return {buy: cachedBuy, sell: cachedSell};
+        }
+
+        try {
+            const url = `/api/item-tiers?realm=${buyTarget.connectedId}&sellRealm=${sellTarget.connectedId}&key=${encodeURIComponent(itemKey)}`;
+            const response = await fetch(url, {mode: 'same-origin', cache: 'no-store'});
+            if (!response.ok) {
+                return {
+                    buy: {realmId: buyTarget.connectedId, snapshot: 0, totalQuantity: 0, totalPriceCount: 0, tiers: [], source: 'none'},
+                    sell: {realmId: sellTarget.connectedId, snapshot: 0, totalQuantity: 0, totalPriceCount: 0, tiers: [], source: 'none'},
+                };
+            }
+            const data = await response.json();
+            const buy = normalizeItemTiers(data?.buy, buyTarget.connectedId);
+            const sell = normalizeItemTiers(data?.sell, sellTarget.connectedId);
+            cacheItemTiers(buyCacheKey, buy);
+            cacheItemTiers(sellCacheKey, sell);
+            return {buy, sell};
+        } catch {
+            return {
+                buy: {realmId: buyTarget.connectedId, snapshot: 0, totalQuantity: 0, totalPriceCount: 0, tiers: [], source: 'none'},
+                sell: {realmId: sellTarget.connectedId, snapshot: 0, totalQuantity: 0, totalPriceCount: 0, tiers: [], source: 'none'},
+            };
+        }
     },
 
     /**
@@ -1032,4 +1137,45 @@ function mergeCommodityData(realmState: Types.RealmState, commodityRealmState: T
             snapshot: mergedSnapshot,
         };
     }
+}
+
+function cacheItemTiers(cacheKey: string, value: Types.ItemTiersResult) {
+    my.itemTiersCache.set(cacheKey, value);
+    if (my.itemTiersCache.size > ITEM_TIERS_CACHE_LIMIT) {
+        const oldestKey = my.itemTiersCache.keys().next().value;
+        if (oldestKey !== undefined) {
+            my.itemTiersCache.delete(oldestKey);
+        }
+    }
+}
+
+function normalizeItemTiers(raw: any, fallbackRealmId: number): Types.ItemTiersResult {
+    const rawTiers = Array.isArray(raw?.tiers) ? raw.tiers : [];
+    const tiers: Types.ItemPriceTier[] = [];
+    for (let i = 0; i < rawTiers.length; i++) {
+        const entry = rawTiers[i];
+        if (Array.isArray(entry) && entry.length >= 2) {
+            const price = Number(entry[0]);
+            const qty = Number(entry[1]);
+            if (Number.isFinite(price) && price > 0 && Number.isFinite(qty) && qty > 0) {
+                tiers.push([price, qty]);
+            }
+        }
+    }
+    const source: Types.ItemTiersSource = (
+        raw?.source === 'tiers' ||
+        raw?.source === 'item-bin' ||
+        raw?.source === 'summary' ||
+        raw?.source === 'summary-only'
+    ) ? raw.source : 'none';
+
+    return {
+        realmId: Number(raw?.realmId) || fallbackRealmId,
+        snapshot: Number(raw?.snapshot) || 0,
+        totalQuantity: Number(raw?.totalQuantity) || 0,
+        totalPriceCount: Number(raw?.totalPriceCount) || tiers.length,
+        minPrice: Number.isFinite(Number(raw?.minPrice)) && Number(raw?.minPrice) > 0 ? Number(raw.minPrice) : undefined,
+        tiers,
+        source,
+    };
 }

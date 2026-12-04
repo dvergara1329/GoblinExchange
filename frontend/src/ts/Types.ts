@@ -159,6 +159,17 @@ export type RegionState = {
     arbitrageSpeciesVariants: Record<BattlePetSpeciesID, Array<ItemKeyString>>;
     items: Record<ItemKeyString, Money>;
 }
+export type ItemPriceTier = [price: Money, quantity: number];
+export type ItemTiersSource = 'tiers' | 'item-bin' | 'summary' | 'summary-only' | 'none';
+export type ItemTiersResult = {
+    realmId: ConnectedRealmID;
+    snapshot: Timestamp;
+    totalQuantity: number;
+    totalPriceCount: number;
+    minPrice?: Money;
+    tiers: ItemPriceTier[];
+    source: ItemTiersSource;
+};
 export type SummaryLine = {
     // When this item was last seen
     snapshot: Timestamp;

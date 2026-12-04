@@ -7,12 +7,17 @@ const {promisify} = require('util');
 const {spawnSync} = require('child_process');
 const Scan = require('./scan-control');
 const Constants = require('./backend/src/constants');
+const ItemKeySerialize = require('./backend/src/itemKeySerialize');
+const ItemState = require('./backend/src/itemState');
 const RealmList = require('./backend/src/realmList');
+const RealmTiers = require('./backend/src/realmTiers');
 
 const gunzipAsync = promisify(zlib.gunzip);
 const REALM_SUMMARY_CACHE_LIMIT = 120;
 const realmSummaryCache = new Map();
+const realmTiersCache = new Map();
 const ITEM_BIN_RE = /^(\d+)\/(?:pet\/)?\d+\/(\d+)(?:-(\d+)(?:-(\d+))?)?\.bin$/;
+const ITEM_KEY_RE = /^(\d+)(?:-(\d+)(?:-(\d+))?)?$/;
 
 const HOSTS = (process.env.HOST ? [process.env.HOST] : ['127.0.0.1', '::1']);
 const PORT = parseInt(process.env.PORT || '3000', 10) || 3000;
@@ -153,6 +158,181 @@ async function getRealmSummaryIndex(realmId) {
     }
 
     return entry;
+}
+
+async function getRealmTiersIndex(realmId) {
+    const tiersPath = safeResolve(DATA_DIR, `${realmId}/tiers.bin`);
+    if (!tiersPath) {
+        return null;
+    }
+    let stat;
+    try {
+        stat = await fsp.stat(tiersPath);
+    } catch {
+        realmTiersCache.delete(realmId);
+        return null;
+    }
+
+    const cached = realmTiersCache.get(realmId);
+    if (cached && cached.mtimeMs === stat.mtimeMs) {
+        return cached;
+    }
+
+    let parsed;
+    try {
+        const buf = await gunzipAsync(await fsp.readFile(tiersPath));
+        parsed = RealmTiers.parseBuffer(buf);
+    } catch {
+        return null;
+    }
+
+    const entry = {
+        mtimeMs: stat.mtimeMs,
+        snapshot: parsed.snapshot,
+        maxTiers: parsed.maxTiers,
+        items: parsed.items,
+    };
+    realmTiersCache.set(realmId, entry);
+    if (realmTiersCache.size > REALM_SUMMARY_CACHE_LIMIT) {
+        const oldestKey = realmTiersCache.keys().next().value;
+        realmTiersCache.delete(oldestKey);
+    }
+
+    return entry;
+}
+
+function parseItemKeyParam(rawKey) {
+    if (typeof rawKey !== 'string') {
+        return null;
+    }
+    const match = ITEM_KEY_RE.exec(rawKey.trim());
+    if (!match) {
+        return null;
+    }
+    const itemId = parseInt(match[1], 10);
+    const itemLevel = match[2] ? parseInt(match[2], 10) : 0;
+    const itemSuffix = match[3] ? parseInt(match[3], 10) : 0;
+    if (!Number.isInteger(itemId) || itemId <= 0 || itemLevel < 0 || itemLevel > 0xFFFF || itemSuffix < 0 || itemSuffix > 0xFFFF) {
+        return null;
+    }
+    return {
+        itemId,
+        itemLevel,
+        itemSuffix,
+        canonicalKey: ItemKeySerialize.stringify({itemId, itemLevel, itemSuffix}),
+    };
+}
+
+async function resolveRealmItemTiers(realmIdStr, parsedKey) {
+    const realmIdNum = parseInt(realmIdStr, 10);
+    const [tiersIndex, summaryIndex] = await Promise.all([
+        getRealmTiersIndex(realmIdStr),
+        getRealmSummaryIndex(realmIdStr),
+    ]);
+    const summarySnapshotMs = summaryIndex ? summaryIndex.realmSnapshotSec * 1000 : 0;
+
+    if (tiersIndex && (!summarySnapshotMs || tiersIndex.snapshot >= summarySnapshotMs)) {
+        const entry = tiersIndex.items.get(parsedKey.canonicalKey);
+        if (entry) {
+            return {
+                realmId: realmIdNum,
+                snapshot: tiersIndex.snapshot,
+                totalQuantity: entry.totalQuantity,
+                totalPriceCount: entry.totalPriceCount,
+                tiers: entry.tiers,
+                source: 'tiers',
+            };
+        }
+        const summaryRecord = summaryIndex
+            ? findRealmSummaryRecord(summaryIndex, parsedKey.itemId, parsedKey.itemLevel, parsedKey.itemSuffix)
+            : null;
+        if (!summaryRecord || summaryRecord.quantity <= 0) {
+            return {
+                realmId: realmIdNum,
+                snapshot: tiersIndex.snapshot,
+                totalQuantity: 0,
+                totalPriceCount: 0,
+                tiers: [],
+                source: 'tiers',
+            };
+        }
+    }
+
+    // Fallback 1: per-item .bin file (present when scanned with history mode).
+    try {
+        const itemState = await ItemState.get(realmIdNum, parsedKey.canonicalKey);
+        if (itemState && itemState.snapshot && (!summarySnapshotMs || itemState.snapshot >= summarySnapshotMs)) {
+            const priceMap = new Map();
+            if (Array.isArray(itemState.auctions) && itemState.auctions.length) {
+                for (let i = 0; i < itemState.auctions.length; i++) {
+                    const [price, qty] = itemState.auctions[i];
+                    if (price > 0 && qty > 0) {
+                        priceMap.set(price, (priceMap.get(price) || 0) + qty);
+                    }
+                }
+            } else if (Array.isArray(itemState.specifics) && itemState.specifics.length) {
+                for (let i = 0; i < itemState.specifics.length; i++) {
+                    const price = itemState.specifics[i][0];
+                    if (price > 0) {
+                        priceMap.set(price, (priceMap.get(price) || 0) + 1);
+                    }
+                }
+            }
+            if (priceMap.size > 0) {
+                const entry = RealmTiers.buildEntry(priceMap);
+                return {
+                    realmId: realmIdNum,
+                    snapshot: itemState.snapshot,
+                    totalQuantity: entry.totalQuantity,
+                    totalPriceCount: entry.totalPriceCount,
+                    tiers: entry.tiers,
+                    source: 'item-bin',
+                };
+            }
+        }
+    } catch {
+        // Ignore missing/unreadable per-item .bin and fall back to summary.
+    }
+
+    // Fallback 2: realm state.bin summary (exact single tier if quantity === 1, otherwise minPrice only).
+    if (summaryIndex) {
+        const record = findRealmSummaryRecord(summaryIndex, parsedKey.itemId, parsedKey.itemLevel, parsedKey.itemSuffix);
+        if (record && record.quantity > 0) {
+            if (record.quantity === 1) {
+                return {
+                    realmId: realmIdNum,
+                    snapshot: record.snapshotSec * 1000,
+                    totalQuantity: 1,
+                    totalPriceCount: 1,
+                    tiers: [[record.priceCopper, 1]],
+                    source: 'summary',
+                };
+            }
+            return {
+                realmId: realmIdNum,
+                snapshot: record.snapshotSec * 1000,
+                totalQuantity: record.quantity,
+                totalPriceCount: 0,
+                minPrice: record.priceCopper,
+                tiers: [],
+                source: 'summary-only',
+            };
+        }
+    }
+
+    return {
+        realmId: realmIdNum,
+        snapshot: summarySnapshotMs,
+        totalQuantity: 0,
+        totalPriceCount: 0,
+        tiers: [],
+        source: 'none',
+    };
+}
+
+function clearRealmCaches() {
+    realmSummaryCache.clear();
+    realmTiersCache.clear();
 }
 
 function parseItemBinRel(rel) {
@@ -532,10 +712,45 @@ async function handleApi(req, res, pathname) {
             return sendJson(res, 200, {ok: true, auto});
         }
 
+        if (pathname === '/api/item-tiers' && (req.method === 'GET' || req.method === 'HEAD')) {
+            const urlObj = new URL(req.url, `http://localhost:${PORT}`);
+            const realmParam = (urlObj.searchParams.get('realm') || '').trim();
+            const sellRealmParam = (urlObj.searchParams.get('sellRealm') || '').trim();
+            const keyParam = urlObj.searchParams.get('key') || '';
+            if (!/^\d+$/.test(realmParam) || parseInt(realmParam, 10) <= 0) {
+                throw new Scan.ApiError(400, 'Parametro realm invalido.');
+            }
+            const parsedKey = parseItemKeyParam(keyParam);
+            if (!parsedKey) {
+                throw new Scan.ApiError(400, 'Parametro key invalido.');
+            }
+            if (sellRealmParam) {
+                if (!/^\d+$/.test(sellRealmParam) || parseInt(sellRealmParam, 10) <= 0) {
+                    throw new Scan.ApiError(400, 'Parametro sellRealm invalido.');
+                }
+                const [buy, sell] = await Promise.all([
+                    resolveRealmItemTiers(realmParam, parsedKey),
+                    resolveRealmItemTiers(sellRealmParam, parsedKey),
+                ]);
+                return sendJson(res, 200, {
+                    realmId: parseInt(realmParam, 10),
+                    sellRealmId: parseInt(sellRealmParam, 10),
+                    key: parsedKey.canonicalKey,
+                    buy,
+                    sell,
+                });
+            }
+            const result = await resolveRealmItemTiers(realmParam, parsedKey);
+            return sendJson(res, 200, {
+                ...result,
+                key: parsedKey.canonicalKey,
+            });
+        }
+
         if (pathname === '/api/deals/rebuild' && req.method === 'POST') {
             const body = await readJsonBody(req);
             const result = await Scan.rebuildDealsNow(body.region);
-            realmSummaryCache.clear();
+            clearRealmCaches();
             return sendJson(res, 200, result);
         }
 
@@ -558,15 +773,15 @@ async function handleApi(req, res, pathname) {
                     region: body.region,
                     realms: body.realms,
                     commodities: body.commodities,
-                    onFinished: () => realmSummaryCache.clear(),
+                    onFinished: () => clearRealmCaches(),
                 });
-                realmSummaryCache.clear();
+                clearRealmCaches();
 
                 return sendJson(res, 202, result);
             }
 
             if (body.clean) {
-                realmSummaryCache.clear();
+                clearRealmCaches();
             }
 
             return sendJson(res, 202, await Scan.start({
