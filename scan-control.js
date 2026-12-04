@@ -155,7 +155,7 @@ class ApiError extends Error {
 function normalizeRegion(rawRegion) {
     const region = (rawRegion || api.REGION_US).toString().trim().toLowerCase();
     if (!SUPPORTED_REGIONS.includes(region)) {
-        throw new ApiError(400, `Region no soportada: ${region}`);
+        throw new ApiError(400, `Unsupported region: ${region}`);
     }
 
     return region;
@@ -446,7 +446,7 @@ function clearPendingHousesForRegion(region, realms) {
 
 async function start({region: rawRegion, realms, commodities, concurrency, history, categories, clean, triggeredBy = 'manual'}) {
     if (child || clearing) {
-        throw new ApiError(409, clearing ? 'Hay una limpieza de datos en curso.' : 'Ya hay un escaneo en curso.');
+        throw new ApiError(409, clearing ? 'A data cleanup is already in progress.' : 'A scan is already in progress.');
     }
 
     const region = normalizeRegion(rawRegion);
@@ -455,14 +455,14 @@ async function start({region: rawRegion, realms, commodities, concurrency, histo
         throw new ApiError(
             400,
             product === Constants.PRODUCT_FOREVER
-                ? 'Todavia no estan instalados los datos de juego de WoW Forever (backend/game/forever/items.all.json).'
-                : 'Todavia no estan instalados los datos de juego de Retail (backend/game/mainline/items.all.json).'
+                ? 'WoW Forever game data is not installed yet (backend/game/forever/items.all.json).'
+                : 'Retail game data is not installed yet (backend/game/mainline/items.all.json).'
         );
     }
 
     const {ids: known, activeIds} = await getRegionRealmMeta(region);
     if (!known.length) {
-        throw new ApiError(400, 'Todavia no hay lista de reinos/mercados (backend/realms/realm-list.json).');
+        throw new ApiError(400, 'Realm/house list is not available yet (backend/realms/realm-list.json).');
     }
 
     const hasRegionalCommodities = CommodityRealm.hasRegionalCommodities(region);
@@ -471,25 +471,25 @@ async function start({region: rawRegion, realms, commodities, concurrency, histo
     let realmsArg;
     if (realms === 'all') {
         if (!activeIds.length) {
-            throw new ApiError(400, 'No hay reinos o mercados activos disponibles para escanear.');
+            throw new ApiError(400, 'No active realms or houses available to scan.');
         }
         realmsArg = 'all';
     } else if (Array.isArray(realms)) {
         const knownSet = new Set(known);
         const valid = [...new Set(realms.map(id => Number(id)))].filter(id => Number.isInteger(id) && knownSet.has(id));
         if (!valid.length && !includeCommodities) {
-            throw new ApiError(400, 'No se indico ningun reino o mercado valido.');
+            throw new ApiError(400, 'No valid realm or house was specified.');
         }
         realmsArg = valid.join(',');
     } else {
-        throw new ApiError(400, 'Parametro "realms" invalido.');
+        throw new ApiError(400, 'Invalid "realms" parameter.');
     }
 
     let parsedCategories;
     try {
         parsedCategories = Categories.parseCategories(categories);
     } catch (err) {
-        throw new ApiError(400, err.message || 'Parametro "categories" invalido.');
+        throw new ApiError(400, err.message || 'Invalid "categories" parameter.');
     }
     const categorySpec = parsedCategories ? parsedCategories.slugs : 'all';
 
@@ -525,7 +525,7 @@ async function start({region: rawRegion, realms, commodities, concurrency, histo
         finishedAt: null,
         cancelled: false,
         error: null,
-        message: clean ? 'Borrando datos antiguos...' : 'Preparando escaneo...',
+        message: clean ? 'Clearing old data...' : 'Preparing scan...',
         commodities: includeCommodities,
         history: !!history,
         clean: !!clean,
@@ -554,7 +554,7 @@ async function start({region: rawRegion, realms, commodities, concurrency, histo
     proc.on('error', err => {
         if (child === proc) {
             current.phase = 'error';
-            current.message = `No se pudo iniciar el escaner: ${err.message}`;
+            current.message = `Could not start scanner: ${err.message}`;
         }
     });
 
@@ -571,9 +571,9 @@ async function start({region: rawRegion, realms, commodities, concurrency, histo
             current.phase = current.cancelled ? 'cancelled' : 'error';
         }
         if (code === 3) {
-            current.message = current.message || 'Ya hay otro escaner (main.js) en ejecucion.';
+            current.message = current.message || 'Another scanner process (main.js) is already running.';
         } else if (current.phase === 'error' && !current.message) {
-            current.message = `El escaner termino con error (codigo ${code ?? signal}). Revisa la ventana del servidor.`;
+            current.message = `Scanner exited with an error (code ${code ?? signal}). Check the server window.`;
         }
         current.running = false;
         console.log(`[scan] Escaneo terminado: ${current.phase}${current.message ? ' - ' + current.message : ''}`);
@@ -622,14 +622,14 @@ async function rebuildDealsNow(rawRegion = api.REGION_US) {
         return rebuildingDealsByRegion[region];
     }
     if (child || clearing) {
-        throw new ApiError(409, 'Hay un escaneo o limpieza en curso; el indice de deals se actualizara al terminar.');
+        throw new ApiError(409, 'A scan or cleanup is in progress; the deals index will update when it finishes.');
     }
     const product = api.getProduct(region);
     if (!fs.existsSync(getItemsAllPath(product))) {
-        throw new ApiError(400, `Faltan los datos de catalogo para ${product}.`);
+        throw new ApiError(400, `Missing catalog data for ${product}.`);
     }
     if (!fs.existsSync(REALMS_FILE)) {
-        throw new ApiError(400, 'Todavia no hay lista de reinos escaneada.');
+        throw new ApiError(400, 'No scanned realm list exists yet.');
     }
 
     const promise = rebuildDeals(region)
@@ -643,7 +643,7 @@ async function rebuildDealsNow(rawRegion = api.REGION_US) {
 
 async function clear({region: rawRegion, realms, commodities, onFinished} = {}) {
     if (child || clearing) {
-        throw new ApiError(409, 'No se pueden borrar datos mientras hay un escaneo o limpieza en curso.');
+        throw new ApiError(409, 'Cannot clear data while a scan or cleanup is in progress.');
     }
 
     const region = normalizeRegion(rawRegion);
@@ -669,7 +669,7 @@ async function clear({region: rawRegion, realms, commodities, onFinished} = {}) 
             const isNumeric = typeof raw === 'number' || (typeof raw === 'string' && /^\d+$/.test(raw));
             const num = Number(raw);
             if (!isNumeric || !Number.isInteger(num) || num <= 0 || !validUniverse.has(num)) {
-                throw new ApiError(400, `ID de reino/mercado invalido: ${String(raw)}`);
+                throw new ApiError(400, `Invalid realm/house ID: ${String(raw)}`);
             }
             parsed.push(num);
         }
@@ -678,10 +678,10 @@ async function clear({region: rawRegion, realms, commodities, onFinished} = {}) 
         }
         idsToClean = [...new Set(parsed)];
         if (!idsToClean.length) {
-            throw new ApiError(400, 'No se indico ningun reino o mercado para borrar.');
+            throw new ApiError(400, 'No realm or house was specified to clear.');
         }
     } else {
-        throw new ApiError(400, 'Parametro "realms" invalido.');
+        throw new ApiError(400, 'Invalid "realms" parameter.');
     }
 
     const initialTotal = idsToClean.filter(id => existingSet.has(id)).length;
@@ -699,7 +699,7 @@ async function clear({region: rawRegion, realms, commodities, onFinished} = {}) 
         startedAt: Date.now(),
         finishedAt: null,
         error: null,
-        message: initialTotal > 0 ? `Borrando datos: 0 de ${initialTotal}...` : 'Limpiando estado guardado...',
+        message: initialTotal > 0 ? `Clearing data: 0 of ${initialTotal}...` : 'Clearing saved state...',
     };
 
     clearing = true;
@@ -718,12 +718,12 @@ async function clear({region: rawRegion, realms, commodities, onFinished} = {}) 
                     op.filesRemoved = info.filesRemoved;
                     op.bytesFreed = info.bytesFreed;
                     if (info.stage === 'updating-state') {
-                        op.message = 'Actualizando indice y estado global...';
+                        op.message = 'Updating index and global state...';
                     } else if (info.total > 0) {
                         const shown = Math.min(info.total, info.done + (info.done < info.total ? 1 : 0));
-                        op.message = `Borrando datos: ${isForever ? 'mercado' : 'reino'} ${shown} de ${info.total}...`;
+                        op.message = `Clearing data: ${isForever ? 'house' : 'realm'} ${shown} of ${info.total}...`;
                     } else {
-                        op.message = 'Limpiando estado guardado...';
+                        op.message = 'Clearing saved state...';
                     }
                 },
             });
@@ -736,7 +736,7 @@ async function clear({region: rawRegion, realms, commodities, onFinished} = {}) 
                 op.phase = 'rebuilding';
                 op.stage = 'rebuilding-deals';
                 op.currentId = null;
-                op.message = 'Reconstruyendo region y ofertas...';
+                op.message = 'Rebuilding region and deals index...';
                 await rebuildDeals(region);
             }
 
@@ -806,7 +806,7 @@ async function clear({region: rawRegion, realms, commodities, onFinished} = {}) 
 
 function cancel() {
     if (!child) {
-        throw new ApiError(409, 'No hay ningun escaneo en curso.');
+        throw new ApiError(409, 'No scan is currently running.');
     }
     child.cancel();
 
@@ -1201,7 +1201,7 @@ async function probeRegion(region, {manual = false} = {}) {
     }
     if (st.probing) {
         if (manual) {
-            throw new ApiError(409, 'Ya hay una comprobacion automatica en curso.');
+            throw new ApiError(409, 'An automatic check is already in progress.');
         }
         return formatAutoStatus(region);
     }
@@ -1211,7 +1211,7 @@ async function probeRegion(region, {manual = false} = {}) {
         st.lastProbeOutcome = 'no-data';
         st.nextAt = null;
         if (manual) {
-            throw new ApiError(400, `Faltan los datos de catalogo para ${product}.`);
+            throw new ApiError(400, `Missing catalog data for ${product}.`);
         }
         return formatAutoStatus(region);
     }
@@ -1220,7 +1220,7 @@ async function probeRegion(region, {manual = false} = {}) {
         st.lastProbeOutcome = 'no-credentials';
         st.nextAt = null;
         if (manual) {
-            throw new ApiError(400, 'Faltan credenciales de Battle.net (BATTLE_NET_KEY / BATTLE_NET_SECRET).');
+            throw new ApiError(400, 'Missing Battle.net credentials (BATTLE_NET_KEY / BATTLE_NET_SECRET).');
         }
         return formatAutoStatus(region);
     }
@@ -1228,7 +1228,7 @@ async function probeRegion(region, {manual = false} = {}) {
     const sameRegionBusy = (child && current?.region === region) || (clearing && clearOp?.region === region);
     if (sameRegionBusy) {
         if (manual) {
-            throw new ApiError(409, clearing ? 'Hay una limpieza de datos en curso.' : 'Ya hay un escaneo en curso.');
+            throw new ApiError(409, clearing ? 'A data cleanup is in progress.' : 'A scan is already in progress.');
         }
         // Re-check once this region's scan/clear settles.
         clearRegionTimer(st);
@@ -1251,7 +1251,7 @@ async function probeRegion(region, {manual = false} = {}) {
         st.lastProbeOutcome = 'no-data';
         st.nextAt = null;
         if (manual) {
-            throw new ApiError(400, 'Todavia no hay datos escaneados en el centinela para comparar.');
+            throw new ApiError(400, 'No scanned sentinel data exists yet to compare against.');
         }
         return formatAutoStatus(region);
     }

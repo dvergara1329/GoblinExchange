@@ -618,7 +618,7 @@ function readJsonBody(req) {
         req.on('data', chunk => {
             size += chunk.length;
             if (size > 64 * 1024) {
-                reject(new Scan.ApiError(413, 'Cuerpo demasiado grande.'));
+                reject(new Scan.ApiError(413, 'Request body too large.'));
                 req.destroy();
                 return;
             }
@@ -628,7 +628,7 @@ function readJsonBody(req) {
             try {
                 resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {});
             } catch (e) {
-                reject(new Scan.ApiError(400, 'JSON invalido.'));
+                reject(new Scan.ApiError(400, 'Invalid JSON.'));
             }
         });
         req.on('error', reject);
@@ -653,7 +653,7 @@ async function readSettingsFile() {
 
 async function writeSettingsFile(settings) {
     if (!settings || typeof settings !== 'object' || Array.isArray(settings)) {
-        throw new Scan.ApiError(400, 'El cuerpo de configuracion debe ser un objeto JSON.');
+        throw new Scan.ApiError(400, 'Settings body must be a JSON object.');
     }
     await fsp.mkdir(DATA_DIR, {recursive: true});
     const tmpPath = `${SETTINGS_FILE}.atomicWrite.${process.pid}.${Date.now()}`;
@@ -673,7 +673,7 @@ async function handleApi(req, res, pathname) {
     try {
         // Only this machine may drive scans: check the socket, the Host header (DNS rebinding) and the Origin (CSRF).
         if (!isLoopbackSocket(req) || !ALLOWED_HOSTS.has((req.headers.host || '').toLowerCase())) {
-            throw new Scan.ApiError(403, 'Acceso denegado: la API solo acepta conexiones locales.');
+            throw new Scan.ApiError(403, 'Access denied: API only accepts local connections.');
         }
         if (req.headers.origin) {
             let originHost = '';
@@ -683,7 +683,7 @@ async function handleApi(req, res, pathname) {
                 // Falls through to the denial below.
             }
             if (!ALLOWED_HOSTS.has(originHost)) {
-                throw new Scan.ApiError(403, 'Origen no permitido.');
+                throw new Scan.ApiError(403, 'Origin not allowed.');
             }
         }
 
@@ -693,19 +693,19 @@ async function handleApi(req, res, pathname) {
             }
             if (req.method === 'POST') {
                 if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) {
-                    throw new Scan.ApiError(415, 'Se requiere Content-Type: application/json.');
+                    throw new Scan.ApiError(415, 'Content-Type: application/json is required.');
                 }
                 const body = await readJsonBody(req);
                 await writeSettingsFile(body);
                 await Scan.reloadAutoConfig(body);
                 return sendJson(res, 200, {ok: true});
             }
-            throw new Scan.ApiError(405, 'Metodo no permitido.');
+            throw new Scan.ApiError(405, 'Method not allowed.');
         }
 
         if (pathname === '/api/scan/probe' && req.method === 'POST') {
             if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) {
-                throw new Scan.ApiError(415, 'Se requiere Content-Type: application/json.');
+                throw new Scan.ApiError(415, 'Content-Type: application/json is required.');
             }
             const body = await readJsonBody(req);
             const auto = await Scan.probeNow(body.region);
@@ -718,15 +718,15 @@ async function handleApi(req, res, pathname) {
             const sellRealmParam = (urlObj.searchParams.get('sellRealm') || '').trim();
             const keyParam = urlObj.searchParams.get('key') || '';
             if (!/^\d+$/.test(realmParam) || parseInt(realmParam, 10) <= 0) {
-                throw new Scan.ApiError(400, 'Parametro realm invalido.');
+                throw new Scan.ApiError(400, 'Invalid realm parameter.');
             }
             const parsedKey = parseItemKeyParam(keyParam);
             if (!parsedKey) {
-                throw new Scan.ApiError(400, 'Parametro key invalido.');
+                throw new Scan.ApiError(400, 'Invalid key parameter.');
             }
             if (sellRealmParam) {
                 if (!/^\d+$/.test(sellRealmParam) || parseInt(sellRealmParam, 10) <= 0) {
-                    throw new Scan.ApiError(400, 'Parametro sellRealm invalido.');
+                    throw new Scan.ApiError(400, 'Invalid sellRealm parameter.');
                 }
                 const [buy, sell] = await Promise.all([
                     resolveRealmItemTiers(realmParam, parsedKey),
@@ -762,7 +762,7 @@ async function handleApi(req, res, pathname) {
 
         if (req.method === 'POST' && (pathname === '/api/scan' || pathname === '/api/scan/cancel' || pathname === '/api/scan/clear')) {
             if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) {
-                throw new Scan.ApiError(415, 'Se requiere Content-Type: application/json.');
+                throw new Scan.ApiError(415, 'Content-Type: application/json is required.');
             }
             const body = await readJsonBody(req);
             if (pathname === '/api/scan/cancel') {
@@ -795,14 +795,14 @@ async function handleApi(req, res, pathname) {
             }));
         }
 
-        throw new Scan.ApiError(404, 'Ruta de API desconocida.');
+        throw new Scan.ApiError(404, 'Unknown API route.');
     } catch (err) {
         if (err instanceof Scan.ApiError) {
             return sendJson(res, err.status, {error: err.message});
         }
-        console.error('[api] Error inesperado:', err);
+        console.error('[api] Unexpected error:', err);
 
-        return sendJson(res, 500, {error: 'Error interno del servidor.'});
+        return sendJson(res, 500, {error: 'Internal server error.'});
     }
 }
 

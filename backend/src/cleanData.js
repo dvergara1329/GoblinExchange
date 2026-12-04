@@ -26,15 +26,15 @@ const yieldEventLoop = () => new Promise(resolve => setImmediate(resolve));
 function resolveSafeRealmDir(realmId) {
     const id = Number(realmId);
     if (!Number.isInteger(id) || id <= 0 || String(id) !== String(realmId).trim()) {
-        throw new Error(`ID de reino invalido para borrado: ${realmId}`);
+        throw new Error(`Invalid realm ID for deletion: ${realmId}`);
     }
     const baseName = String(id);
     if (!REALM_DIR_RE.test(baseName)) {
-        throw new Error(`Nombre de carpeta invalido para borrado: ${baseName}`);
+        throw new Error(`Invalid folder name for deletion: ${baseName}`);
     }
     const target = path.resolve(DATA_ROOT, baseName);
     if (path.dirname(target) !== DATA_ROOT || !target.startsWith(DATA_ROOT + path.sep)) {
-        throw new Error(`Ruta fuera de backend/data rechazada: ${target}`);
+        throw new Error(`Rejected path outside backend/data: ${target}`);
     }
 
     return target;
@@ -105,7 +105,7 @@ async function removeDirBatched(rootDir, onBatch) {
         for (const entry of entries) {
             const fullPath = path.join(currentDir, entry.name);
             if (entry.isSymbolicLink()) {
-                throw new Error(`Se rechazo borrar enlace simbolico dentro de backend/data: ${fullPath}`);
+                throw new Error(`Refused to delete symlink inside backend/data: ${fullPath}`);
             }
             if (entry.isDirectory()) {
                 stack.push(fullPath);
@@ -123,7 +123,7 @@ async function removeDirBatched(rootDir, onBatch) {
                 try {
                     const stat = await fsp.lstat(filePath);
                     if (stat.isSymbolicLink()) {
-                        throw new Error(`Se rechazo borrar enlace simbolico dentro de backend/data: ${filePath}`);
+                        throw new Error(`Refused to delete symlink inside backend/data: ${filePath}`);
                     }
                     const size = Number.isFinite(stat.size) ? stat.size : 0;
                     await fsp.unlink(filePath);
@@ -208,10 +208,10 @@ async function cleanRealmData(realmIds, options = {}) {
             throw err;
         }
         if (stat.isSymbolicLink()) {
-            throw new Error(`Se rechazo borrar enlace simbolico dentro de backend/data: ${target.dir}`);
+            throw new Error(`Refused to delete symlink inside backend/data: ${target.dir}`);
         }
         if (!stat.isDirectory()) {
-            throw new Error(`Se esperaba una carpeta de reino en backend/data: ${target.dir}`);
+            throw new Error(`Expected a realm directory inside backend/data: ${target.dir}`);
         }
         existingTargets.push(target);
     }

@@ -532,14 +532,14 @@ function buildNoDataNotice(item: Types.Item, itemState: Types.ItemState, classNa
     const isCommodity = Auctions.isRegionalCommodity(item, itemState.realm.region);
     let msg: string;
     if (itemState.realm.upcoming) {
-        msg = `Sin datos: ${itemState.realm.name} aún no ha salido y no tiene subastas publicadas.`;
+        msg = `No data: ${itemState.realm.name} has not launched yet and has no active auctions.`;
     } else if (isCommodity) {
-        msg = 'Sin datos. Haz un nuevo escaneo con "Incluir commodities" habilitado en Scan (este item es un commodity).';
+        msg = 'No data. Run a new scan with "Include commodities" enabled in Scan (this item is a commodity).';
     } else {
-        msg = `Sin datos en ${itemState.realm.name}. Haz un nuevo escaneo en Scan para ver precios y disponibilidad.`;
+        msg = `No data on ${itemState.realm.name}. Run a new scan in Scan to view prices and availability.`;
     }
     const box = ce('div', {className}, ct(msg + ' '));
-    const btn = ce('button', {type: 'button', className: 'scan-open-inline'}, ct('Abrir Scan'));
+    const btn = ce('button', {type: 'button', className: 'scan-open-inline'}, ct('Open Scan'));
     btn.addEventListener('click', event => {
         event.preventDefault();
         event.stopPropagation();
@@ -558,7 +558,7 @@ function populateAuctions(item: Types.Item, itemState: Types.ItemState) {
     const noData = hasNoAuctionData(itemState);
 
     const availableSpan = qs('.main .main-result .item .back-bar .available') as HTMLSpanElement;
-    availableSpan.appendChild(ct(noData ? 'Sin datos' : (itemState.quantity.toLocaleString() + ' Available')));
+    availableSpan.appendChild(ct(noData ? 'No data' : (itemState.quantity.toLocaleString() + ' Available')));
 
     const auctionsPanel = qs('.main .main-result .item .auctions') as HTMLDivElement;
     const scroller = ce('div', {className: 'scroller'});
@@ -572,8 +572,8 @@ function populateAuctions(item: Types.Item, itemState: Types.ItemState) {
         scroller.appendChild(buildNoDataNotice(item, itemState, 'no-data-note'));
     } else if (itemState.quantity > 0 && itemState.auctions.length === 0 && itemState.specifics.length === 0) {
         scroller.appendChild(ce('div', {className: 'fast-mode-note'}, ct(
-            'Modo rapido: solo se guardo el estado actual (precio y cantidad). ' +
-            'Activa "Guardar historial por item" en Scan para ver cada subasta y los graficos historicos.'
+            'Fast mode: only the current state (price and quantity) was saved. ' +
+            'Enable "Save per-item history" in Scan to view individual auctions and historical charts.'
         )));
     }
 
@@ -899,7 +899,7 @@ async function populateDetails(item: Types.Item, itemState: Types.ItemState) {
             if (itemState.snapshot > 0) {
                 tr.appendChild(ce('td', {}, ce('span', {className: 'delta-timestamp', dataset: {timestamp: itemState.snapshot}})));
             } else {
-                tr.appendChild(ce('td', {className: 'no-data-cell'}, ct('Sin datos')));
+                tr.appendChild(ce('td', {className: 'no-data-cell'}, ct('No data')));
             }
             tr.appendChild(ce('td'));
         }

@@ -49,33 +49,33 @@ type ScanCategoryDef = {
 };
 
 const FALLBACK_CATEGORIES_MAINLINE: ScanCategoryDef[] = [
-    {classId: 17, slug: 'pets', name: 'Mascotas de duelo'},
-    {classId: 4, slug: 'armor', name: 'Armadura'},
-    {classId: 2, slug: 'weapons', name: 'Armas'},
-    {classId: 20, slug: 'housing', name: 'Vivienda / Decoracion'},
-    {classId: 7, slug: 'tradegoods', name: 'Objetos comerciables'},
-    {classId: 0, slug: 'consumables', name: 'Consumibles'},
-    {classId: 3, slug: 'gems', name: 'Gemas'},
-    {classId: 9, slug: 'recipes', name: 'Recetas'},
-    {classId: 1, slug: 'containers', name: 'Contenedores'},
-    {classId: 8, slug: 'enhancements', name: 'Mejoras de objeto'},
-    {classId: 19, slug: 'profession', name: 'Profesion'},
-    {classId: 16, slug: 'glyphs', name: 'Glifos'},
-    {classId: 12, slug: 'quest', name: 'Mision'},
-    {classId: 15, slug: 'miscellaneous', name: 'Miscelanea'},
+    {classId: 17, slug: 'pets', name: 'Battle Pets'},
+    {classId: 4, slug: 'armor', name: 'Armor'},
+    {classId: 2, slug: 'weapons', name: 'Weapons'},
+    {classId: 20, slug: 'housing', name: 'Housing / Decor'},
+    {classId: 7, slug: 'tradegoods', name: 'Trade Goods'},
+    {classId: 0, slug: 'consumables', name: 'Consumables'},
+    {classId: 3, slug: 'gems', name: 'Gems'},
+    {classId: 9, slug: 'recipes', name: 'Recipes'},
+    {classId: 1, slug: 'containers', name: 'Containers'},
+    {classId: 8, slug: 'enhancements', name: 'Item Enhancements'},
+    {classId: 19, slug: 'profession', name: 'Profession'},
+    {classId: 16, slug: 'glyphs', name: 'Glyphs'},
+    {classId: 12, slug: 'quest', name: 'Quest'},
+    {classId: 15, slug: 'miscellaneous', name: 'Miscellaneous'},
 ];
 
 const FALLBACK_CATEGORIES_FOREVER: ScanCategoryDef[] = [
-    {classId: 2, slug: 'weapons', name: 'Armas'},
-    {classId: 4, slug: 'armor', name: 'Armadura'},
-    {classId: 1, slug: 'containers', name: 'Contenedores'},
-    {classId: 11, slug: 'quiver', name: 'Carcajes'},
-    {classId: 6, slug: 'projectile', name: 'Proyectiles'},
-    {classId: 0, slug: 'consumables', name: 'Consumibles'},
-    {classId: 7, slug: 'tradegoods', name: 'Objetos comerciables'},
-    {classId: 9, slug: 'recipes', name: 'Recetas'},
-    {classId: 12, slug: 'quest', name: 'Mision'},
-    {classId: 15, slug: 'miscellaneous', name: 'Miscelanea'},
+    {classId: 2, slug: 'weapons', name: 'Weapons'},
+    {classId: 4, slug: 'armor', name: 'Armor'},
+    {classId: 1, slug: 'containers', name: 'Containers'},
+    {classId: 11, slug: 'quiver', name: 'Quiver'},
+    {classId: 6, slug: 'projectile', name: 'Projectile'},
+    {classId: 0, slug: 'consumables', name: 'Consumables'},
+    {classId: 7, slug: 'tradegoods', name: 'Trade Goods'},
+    {classId: 9, slug: 'recipes', name: 'Recipes'},
+    {classId: 12, slug: 'quest', name: 'Quest'},
+    {classId: 15, slug: 'miscellaneous', name: 'Miscellaneous'},
 ];
 
 const SLUG_BY_CLASS: Record<number, string> = {};
@@ -124,9 +124,9 @@ type Mode = 'all'|'current'|'unscanned'|'stale'|'manual';
 type PanelTab = 'manual'|'auto';
 
 const AUTO_MODES: {mode: AutoScanMode, label: string}[] = [
-    {mode: 'off', label: 'Off (no comprobar automaticamente)'},
-    {mode: 'notify', label: 'Solo avisar cuando haya datos nuevos'},
-    {mode: 'scan', label: 'Avisar y escanear automaticamente'},
+    {mode: 'off', label: 'Off (do not check automatically)'},
+    {mode: 'notify', label: 'Notify only when new data is available'},
+    {mode: 'scan', label: 'Notify and scan automatically'},
 ];
 
 const MODES: {mode: Mode, label: () => string}[] = [
@@ -135,21 +135,21 @@ const MODES: {mode: Mode, label: () => string}[] = [
             const active = activeConnectedRealms().length;
             const total = connectedRealms().length;
             return total > active
-                ? `Todos los mercados activos (${active}; omite Hardcore)`
-                : `Todos los mercados (${total})`;
+                ? `All active houses (${active}; skips Hardcore)`
+                : `All houses (${total})`;
         }
-        return `Todos los reinos (${connectedRealms().length})`;
+        return `All realms (${connectedRealms().length})`;
     }},
     {mode: 'current', label: () => {
         const realm = Realms.getCurrentRealm();
         if (isForever()) {
-            return realm ? `Solo mi mercado actual (${realm.name})` : 'Solo mi mercado actual (elige un mercado arriba)';
+            return realm ? `Current house only (${realm.name})` : 'Current house only (select a house above)';
         }
-        return realm ? `Solo mi reino actual (${realm.name})` : 'Solo mi reino actual (elige un reino arriba a la izquierda)';
+        return realm ? `Current realm only (${realm.name})` : 'Current realm only (select a realm in the top-left)';
     }},
-    {mode: 'unscanned', label: () => 'Solo los que nunca se han escaneado'},
-    {mode: 'stale', label: () => 'Los que nunca se escanearon o tienen mas de 1 hora'},
-    {mode: 'manual', label: () => 'Seleccion manual'},
+    {mode: 'unscanned', label: () => 'Never scanned only'},
+    {mode: 'stale', label: () => 'Never scanned or older than 1 hour'},
+    {mode: 'manual', label: () => 'Manual selection'},
 ];
 
 type ModuleVars = {
@@ -309,11 +309,11 @@ const connectedRealms = () => Realms.getRegionConnectedRealms(activeRegion());
 const activeConnectedRealms = () => connectedRealms().filter(cr => !cr.canonical.upcoming);
 
 function unitSingular(): string {
-    return isForever() ? 'mercado' : 'reino';
+    return isForever() ? 'house' : 'realm';
 }
 
 function unitPlural(): string {
-    return isForever() ? 'mercados' : 'reinos';
+    return isForever() ? 'houses' : 'realms';
 }
 
 function formatBytes(bytes: number): string {
@@ -529,7 +529,7 @@ function realmLabelById(id: number|null|undefined, regionOverride?: string): str
     const list = Realms.getRegionConnectedRealms(targetRegion);
     const cr = list.find(item => item.id === id);
     if (!cr) {
-        return `${targetRegion === 'usf' ? 'mercado' : 'reino'} #${id}`;
+        return `${targetRegion === 'usf' ? 'house' : 'realm'} #${id}`;
     }
 
     return Realms.getConnectedRealmNames(cr).name;
@@ -684,7 +684,7 @@ function formatCategoryList(spec: 'all'|string[]|null|undefined): string {
         return '';
     }
     if (spec === 'all') {
-        return 'todas las categorias';
+        return 'all categories';
     }
     if (!spec.length) {
         return '';
@@ -846,16 +846,16 @@ function formatProbeStepLabel(totalSec: number): string {
 function ago(timestamp: number): string {
     const delta = Math.max(0, Date.now() - timestamp);
     if (delta < MS_MINUTE) {
-        return 'hace menos de 1 min';
+        return 'less than 1 min ago';
     }
     if (delta < 2 * MS_HOUR) {
-        return `hace ${Math.round(delta / MS_MINUTE)} min`;
+        return `${Math.round(delta / MS_MINUTE)} min ago`;
     }
     if (delta < 48 * MS_HOUR) {
-        return `hace ${Math.round(delta / MS_HOUR)} h`;
+        return `${Math.round(delta / MS_HOUR)}h ago`;
     }
 
-    return `hace ${Math.round(delta / (24 * MS_HOUR))} dias`;
+    return `${Math.round(delta / (24 * MS_HOUR))} days ago`;
 }
 
 function coverage(): ScanCoverage|undefined {
@@ -885,7 +885,7 @@ function describePendingHouses(pending: AutoScanPendingUpdate, regionOverride?: 
     const names = pending.houses.slice(0, 2).map(id => realmLabelById(id, region)).filter(Boolean);
     if (names.length === 0) {
         const isF = region === 'usf';
-        return `${pending.houses.length} ${pending.houses.length === 1 ? (isF ? 'mercado' : 'reino') : (isF ? 'mercados' : 'reinos')}`;
+        return `${pending.houses.length} ${pending.houses.length === 1 ? (isF ? 'house' : 'realm') : (isF ? 'houses' : 'realms')}`;
     }
     if (pending.houses.length > 2) {
         return `${names.join(', ')} +${pending.houses.length - 2}`;
@@ -945,8 +945,8 @@ function maybeNotifyBrowser(status: ScanStatus, wasRunning: boolean) {
                 const houseLabel = describePendingHouses(pending, region);
                 if (cfg.notifyBrowser) {
                     fireNativeNotification(
-                        `Goblin Exchange (${productLabel}) — Datos nuevos`,
-                        `Blizzard publicó datos nuevos en ${houseLabel}.`,
+                        `Goblin Exchange (${productLabel}) — New data`,
+                        `Blizzard published new data for ${houseLabel}.`,
                         `goblin-update-${region}`,
                     );
                 }
@@ -970,7 +970,7 @@ function maybeNotifyBrowser(status: ScanStatus, wasRunning: boolean) {
             const cfg = resolveAutoScanSettings(Settings.getProduct(scanProduct).autoScan, scanProduct);
             if (cfg.notifyBrowser) {
                 fireNativeNotification(
-                    `Goblin Exchange (${productLabel}) — Escaneo automático`,
+                    `Goblin Exchange (${productLabel}) — Auto scan`,
                     finalMessage(status.scan),
                     `goblin-autoscan-${status.scan.region || 'us'}`,
                 );
@@ -1078,14 +1078,14 @@ function scanSummaryText(): string {
     const clientTag = isForever() ? '[WoW Forever] ' : '';
     const lastAt = lastGlobalScanAt(cov);
     if (!cov.scanned && !cov.commodities) {
-        return `${clientTag}Todavia no hay datos: pulsa Scan para escanear ${unitPlural()}.`;
+        return `${clientTag}No data yet: click Scan to scan ${unitPlural()}.`;
     }
 
     const lastCats = formatCategoryList(cov.lastCategories);
-    const catsSuffix = lastCats && cov.lastCategories !== 'all' ? ` (ultima pasada: ${lastCats})` : '';
-    const lastPart = lastAt ? ` Ultimo escaneo: ${formatLocalDateTime(lastAt)} (${ago(lastAt)})` : '';
+    const catsSuffix = lastCats && cov.lastCategories !== 'all' ? ` (last pass: ${lastCats})` : '';
+    const lastPart = lastAt ? ` Last scan: ${formatLocalDateTime(lastAt)} (${ago(lastAt)})` : '';
 
-    return `${clientTag}Datos escaneados: ${cov.scanned} de ${cov.total} ${unitPlural()}.${lastPart}${catsSuffix}.`;
+    return `${clientTag}Scanned data: ${cov.scanned} of ${cov.total} ${unitPlural()}.${lastPart}${catsSuffix}.`;
 }
 
 function realmTimeInfo(id: number): {text: string; title: string} {
@@ -1094,14 +1094,14 @@ function realmTimeInfo(id: number): {text: string; title: string} {
     if (live) {
         switch (live.state) {
             case 'pending':
-                return {text: 'en cola', title: 'Pendiente de escaneo'};
+                return {text: 'queued', title: 'Pending scan'};
             case 'running':
                 return live.step === 'processing'
-                    ? {text: 'procesando...', title: 'Procesando subastas descargadas'}
-                    : {text: 'descargando...', title: 'Descargando subastas de Battle.net'};
+                    ? {text: 'processing...', title: 'Processing downloaded auctions'}
+                    : {text: 'downloading...', title: 'Downloading auctions from Battle.net'};
             case 'done':
                 if (live.outcome === 'error') {
-                    return {text: 'error', title: live.detail || 'Error durante el escaneo'};
+                    return {text: 'error', title: live.detail || 'Error during scan'};
                 }
                 break;
         }
@@ -1110,13 +1110,13 @@ function realmTimeInfo(id: number): {text: string; title: string} {
     const realm = Realms.getRealm(id);
     if (!rec?.at) {
         if (realm?.upcoming) {
-            return {text: 'aún sin salir', title: 'Hardcore aún no tiene subastas publicadas.'};
+            return {text: 'not yet released', title: 'Hardcore does not have published auctions yet.'};
         }
-        return {text: 'nunca escaneado', title: `Este ${unitSingular()} aun no tiene datos guardados.`};
+        return {text: 'never scanned', title: `This ${unitSingular()} has no saved data yet.`};
     }
-    const parts = [`Escaneado: ${formatLocalDateTime(rec.at)}`];
+    const parts = [`Scanned: ${formatLocalDateTime(rec.at)}`];
     if (rec.snapshot) {
-        parts.push(`Snapshot Blizzard: ${formatLocalDateTime(rec.snapshot)}`);
+        parts.push(`Blizzard snapshot: ${formatLocalDateTime(rec.snapshot)}`);
     }
 
     return {
@@ -1135,8 +1135,8 @@ function describeActiveScanStage(scan: ScanProgress): {
     const elapsedMs = Math.max(0, Date.now() - scan.startedAt);
     const elapsedLabel = formatDuration(elapsedMs);
     const scanIsForever = scan.region === 'usf';
-    const uSing = scanIsForever ? 'mercado' : 'reino';
-    const uPlur = scanIsForever ? 'mercados' : 'reinos';
+    const uSing = scanIsForever ? 'house' : 'realm';
+    const uPlur = scanIsForever ? 'houses' : 'realms';
 
     if (scan.stage === 'cleaning' || (scan.phase === 'starting' && scan.cleanProgress)) {
         const cp = scan.cleanProgress;
@@ -1146,9 +1146,9 @@ function describeActiveScanStage(scan: ScanProgress): {
             const realmName = realmLabelById(cp.currentId);
             const realmPart = realmName ? ` (${realmName})` : '';
             const stageLine = cp.stage === 'updating-state'
-                ? 'Actualizando estado global antes de escanear...'
-                : `Borrando datos antiguos: ${uSing} ${shown} de ${cp.total} (${pct}%)${realmPart}...`;
-            const metaLine = `Archivos: ${cp.filesRemoved.toLocaleString()} · Liberado: ${formatBytes(cp.bytesFreed)} · Transcurrido: ${elapsedLabel}`;
+                ? 'Updating global state before scanning...'
+                : `Clearing old data: ${uSing} ${shown} of ${cp.total} (${pct}%)${realmPart}...`;
+            const metaLine = `Files: ${cp.filesRemoved.toLocaleString()} · Freed: ${formatBytes(cp.bytesFreed)} · Elapsed: ${elapsedLabel}`;
 
             return {
                 pct: cp.stage === 'updating-state' ? 100 : pct,
@@ -1162,29 +1162,29 @@ function describeActiveScanStage(scan: ScanProgress): {
         return {
             pct: 100,
             indeterminate: true,
-            stageLine: scan.message || 'Borrando datos antiguos...',
-            metaLine: `Transcurrido: ${elapsedLabel}`,
-            stripLine: 'Borrando datos antiguos... ',
+            stageLine: scan.message || 'Clearing old data...',
+            metaLine: `Elapsed: ${elapsedLabel}`,
+            stripLine: 'Clearing old data... ',
         };
     }
 
     if (scan.phase === 'starting' || scan.stage === 'authenticating') {
         const stageLine = scan.stage === 'authenticating'
-            ? 'Autenticando con Battle.net...'
-            : (scan.message || 'Preparando escaneo...');
+            ? 'Authenticating with Battle.net...'
+            : (scan.message || 'Preparing scan...');
 
         return {
             pct: 100,
             indeterminate: true,
             stageLine,
-            metaLine: `Transcurrido: ${elapsedLabel}`,
+            metaLine: `Elapsed: ${elapsedLabel}`,
             stripLine: `${stageLine} `,
         };
     }
 
     if (scan.phase === 'deals' || scan.stage === 'rebuilding') {
-        const stageLine = 'Reconstruyendo region y ofertas (deals)...';
-        const metaLine = `${scanIsForever ? 'Mercados' : 'Reinos'} procesados: ${scan.done}/${scan.total} · Transcurrido: ${elapsedLabel}`;
+        const stageLine = 'Rebuilding region and deals index...';
+        const metaLine = `${scanIsForever ? 'Houses' : 'Realms'} processed: ${scan.done}/${scan.total} · Elapsed: ${elapsedLabel}`;
 
         return {
             pct: 100,
@@ -1210,35 +1210,35 @@ function describeActiveScanStage(scan: ScanProgress): {
     const activityParts: string[] = [];
     if (downloading.length) {
         const extra = downloading.length > 2 ? ` +${downloading.length - 2}` : '';
-        activityParts.push(`descargando ${downloading.slice(0, 2).join(', ')}${extra}`);
+        activityParts.push(`downloading ${downloading.slice(0, 2).join(', ')}${extra}`);
     }
     if (processing.length) {
         const extra = processing.length > 2 ? ` +${processing.length - 2}` : '';
-        activityParts.push(`procesando ${processing.slice(0, 2).join(', ')}${extra}`);
+        activityParts.push(`processing ${processing.slice(0, 2).join(', ')}${extra}`);
     }
 
-    let stageLine = `Escaneando: ${scan.done} de ${scan.total} ${uPlur} (${pct}%)`;
+    let stageLine = `Scanning: ${scan.done} of ${scan.total} ${uPlur} (${pct}%)`;
     if (scan.cancelled) {
-        stageLine += ' — cancelando, terminando en curso...';
+        stageLine += ' — cancelling, finishing in-flight tasks...';
     } else if (activityParts.length) {
         stageLine += ` — ${activityParts.join(' · ')}`;
     }
 
     const etaMs = getDisplayedEtaMs(scan);
-    const metaParts = [`Transcurrido: ${elapsedLabel}`];
+    const metaParts = [`Elapsed: ${elapsedLabel}`];
     if (!scan.cancelled) {
         if (etaMs !== null) {
-            metaParts.push(`Restante aprox.: ~${formatDuration(etaMs, true)}`);
+            metaParts.push(`Est. remaining: ~${formatDuration(etaMs, true)}`);
         } else if (scan.total > 0 && scan.done < scan.total) {
-            metaParts.push('Calculando tiempo restante...');
+            metaParts.push('Estimating remaining time...');
         }
     }
     if (scan.concurrency) {
-        metaParts.push(`${scan.concurrency} hilo(s)`);
+        metaParts.push(`${scan.concurrency} ${scan.concurrency === 1 ? 'thread' : 'threads'}`);
     }
 
-    const stripEta = etaMs !== null ? ` · ~${formatDuration(etaMs, true)} restante` : '';
-    const stripLine = `Escaneando ${scan.done}/${scan.total} (${pct}%)${stripEta}. `;
+    const stripEta = etaMs !== null ? ` · ~${formatDuration(etaMs, true)} left` : '';
+    const stripLine = `Scanning ${scan.done}/${scan.total} (${pct}%)${stripEta}. `;
 
     return {
         pct,
@@ -1259,31 +1259,31 @@ function describeActiveClear(clear: ClearProgress): {
     const elapsedMs = Math.max(0, Date.now() - clear.startedAt);
     const elapsedLabel = formatDuration(elapsedMs);
     const freedLabel = formatBytes(clear.bytesFreed);
-    const uSing = clear.region === 'usf' ? 'mercado' : 'reino';
+    const uSing = clear.region === 'usf' ? 'house' : 'realm';
 
     if (clear.stage === 'rebuilding-deals' || clear.phase === 'rebuilding') {
-        const stageLine = 'Reconstruyendo region y ofertas (deals)...';
-        const metaLine = `Archivos eliminados: ${clear.filesRemoved.toLocaleString()} · Liberado: ${freedLabel} · Transcurrido: ${elapsedLabel}`;
+        const stageLine = 'Rebuilding region and deals index...';
+        const metaLine = `Files removed: ${clear.filesRemoved.toLocaleString()} · Freed: ${freedLabel} · Elapsed: ${elapsedLabel}`;
 
         return {
             pct: 100,
             indeterminate: true,
             stageLine,
             metaLine,
-            stripLine: `Borrando datos: reconstruyendo region/deals (${elapsedLabel})... `,
+            stripLine: `Clearing data: rebuilding region/deals (${elapsedLabel})... `,
         };
     }
 
     if (clear.stage === 'updating-state') {
-        const stageLine = 'Actualizando indice y estado global...';
-        const metaLine = `Archivos eliminados: ${clear.filesRemoved.toLocaleString()} · Liberado: ${freedLabel} · Transcurrido: ${elapsedLabel}`;
+        const stageLine = 'Updating index and global state...';
+        const metaLine = `Files removed: ${clear.filesRemoved.toLocaleString()} · Freed: ${freedLabel} · Elapsed: ${elapsedLabel}`;
 
         return {
             pct: 100,
             indeterminate: true,
             stageLine,
             metaLine,
-            stripLine: `Borrando datos: actualizando estado global (${elapsedLabel})... `,
+            stripLine: `Clearing data: updating global state (${elapsedLabel})... `,
         };
     }
 
@@ -1292,24 +1292,24 @@ function describeActiveClear(clear: ClearProgress): {
         const shown = Math.min(clear.total, clear.done + (clear.done < clear.total ? 1 : 0));
         const realmName = realmLabelById(clear.currentId);
         const realmPart = realmName ? ` (${realmName})` : '';
-        const stageLine = `Borrando datos: ${uSing} ${shown} de ${clear.total} (${pct}%)${realmPart}...`;
-        const metaLine = `Archivos eliminados: ${clear.filesRemoved.toLocaleString()} · Liberado: ${freedLabel} · Transcurrido: ${elapsedLabel}`;
+        const stageLine = `Clearing data: ${uSing} ${shown} of ${clear.total} (${pct}%)${realmPart}...`;
+        const metaLine = `Files removed: ${clear.filesRemoved.toLocaleString()} · Freed: ${freedLabel} · Elapsed: ${elapsedLabel}`;
 
         return {
             pct,
             indeterminate: false,
             stageLine,
             metaLine,
-            stripLine: `Borrando datos: ${uSing} ${shown} de ${clear.total} (${pct}%) · ${freedLabel} liberados. `,
+            stripLine: `Clearing data: ${uSing} ${shown} of ${clear.total} (${pct}%) · ${freedLabel} freed. `,
         };
     }
 
     return {
         pct: 100,
         indeterminate: true,
-        stageLine: clear.message || 'Borrando datos guardados...',
-        metaLine: `Transcurrido: ${elapsedLabel}`,
-        stripLine: `Borrando datos guardados (${elapsedLabel})... `,
+        stageLine: clear.message || 'Clearing saved data...',
+        metaLine: `Elapsed: ${elapsedLabel}`,
+        stripLine: `Clearing saved data (${elapsedLabel})... `,
     };
 }
 
@@ -1317,14 +1317,14 @@ function formatClearFinishedMessage(clear: ClearProgress): string {
     const durationMs = Math.max(0, (clear.finishedAt ?? Date.now()) - clear.startedAt);
     const durLabel = formatClearDuration(durationMs);
     if (clear.removedIds.length === 0) {
-        return `No habia archivos guardados que borrar (estado actualizado en ${durLabel}).`;
+        return `No saved files to clear (state updated in ${durLabel}).`;
     }
     const count = clear.removedIds.length;
     const isF = clear.region === 'usf';
-    const noun = count === 1 ? (isF ? 'mercado' : 'reino') : (isF ? 'mercados' : 'reinos');
+    const noun = count === 1 ? (isF ? 'house' : 'realm') : (isF ? 'houses' : 'realms');
     const freed = formatBytes(clear.bytesFreed);
 
-    return `Datos borrados: ${count} ${noun}, ${freed} liberados, en ${durLabel}.`;
+    return `Data cleared: ${count} ${noun}, ${freed} freed, in ${durLabel}.`;
 }
 
 function renderStrip() {
@@ -1348,7 +1348,7 @@ function renderStrip() {
         if (clear) {
             strip.appendChild(ct(' ' + describeActiveClear(clear).stripLine));
         } else {
-            strip.appendChild(ct(' Borrando datos guardados... '));
+            strip.appendChild(ct(' Clearing saved data... '));
         }
     } else if (isRunning() && scan) {
         strip.dataset.running = '1';
@@ -1361,15 +1361,15 @@ function renderStrip() {
             strip.dataset.pending = '1';
             const badge = ce('span', {
                 className: 'scan-new-badge',
-                title: `Datos nuevos detectados en ${describePendingHouses(pending)} (${formatLocalTime(pending.at)})`,
-            }, ct('Datos nuevos'));
+                title: `New data detected for ${describePendingHouses(pending)} (${formatLocalTime(pending.at)})`,
+            }, ct('New data'));
             strip.appendChild(badge);
             strip.appendChild(ct(` (${describePendingHouses(pending)}) `));
             const nowBtn = ce('button', {
                 type: 'button',
                 className: 'scan-strip-now',
                 disabled: busy,
-            }, ct('Escanear ahora'));
+            }, ct('Scan now'));
             nowBtn.addEventListener('click', event => {
                 event.stopPropagation();
                 startPendingScan();
@@ -1383,8 +1383,8 @@ function renderStrip() {
     strip.appendChild(ct(scanSummaryText() + ' '));
     strip.appendChild(ce('b', {}, ct(
         isForever()
-            ? 'El Arbitrage Mode compara todos los mercados/rulesets ya escaneados de WoW Forever.'
-            : 'El Arbitrage Mode solo compara los reinos ya escaneados.'
+            ? 'Arbitrage Mode compares all already-scanned WoW Forever houses/rulesets.'
+            : 'Arbitrage Mode only compares already-scanned realms.'
     )));
 }
 
@@ -1400,7 +1400,7 @@ function renderButton() {
 
     ee(button);
     if (isClearing()) {
-        button.textContent = clear && clear.total > 0 ? `Borrando ${clear.done}/${clear.total}` : 'Borrando...';
+        button.textContent = clear && clear.total > 0 ? `Clearing ${clear.done}/${clear.total}` : 'Clearing...';
         button.dataset.running = '1';
         delete button.dataset.pending;
         if (wrap) {
@@ -1421,14 +1421,14 @@ function renderButton() {
             if (wrap) {
                 wrap.dataset.pending = '1';
             }
-            button.appendChild(ce('span', {className: 'scan-btn-badge'}, ct('Datos nuevos')));
-            button.title = `Datos nuevos detectados en ${describePendingHouses(pending)} (${formatLocalTime(pending.at)})`;
+            button.appendChild(ce('span', {className: 'scan-btn-badge'}, ct('New data')));
+            button.title = `New data detected for ${describePendingHouses(pending)} (${formatLocalTime(pending.at)})`;
         } else {
             delete button.dataset.pending;
             if (wrap) {
                 delete wrap.dataset.pending;
             }
-            button.title = 'Escanear subastas desde Battle.net';
+            button.title = 'Scan auctions from Battle.net';
         }
     }
 }
@@ -1465,11 +1465,11 @@ function renderAutoTab(
     const currentRealm = Realms.getCurrentRealm();
     const currentLabel = currentRealm ? Realms.getConnectedRealmNames(Realms.getConnectedRealm(currentRealm) ?? {id: currentRealm.connectedId, canonical: currentRealm, realms: [currentRealm]}).name : '';
     refs.autoSentinelCurrentText.textContent = forever
-        ? (currentLabel ? `Mi mercado actual (${currentLabel})` : 'Mi mercado actual')
-        : (currentLabel ? `Mi reino actual (${currentLabel})` : 'Mi reino actual');
+        ? (currentLabel ? `My current house (${currentLabel})` : 'My current house')
+        : (currentLabel ? `My current realm (${currentLabel})` : 'My current realm');
     refs.autoSentinelAllText.textContent = forever
-        ? 'Todos los mercados escaneados'
-        : 'Todos los reinos escaneados';
+        ? 'All scanned houses'
+        : 'All scanned realms';
 
     refs.autoSentinelInputs.forEach((input, sentinel) => {
         input.checked = my.autoScan.sentinels === sentinel;
@@ -1489,8 +1489,8 @@ function renderAutoTab(
         check.disabled = controlsDisabled || isOff || !rulesetsActive;
     });
     refs.autoRulesetsHint.textContent = !rulesetsActive
-        ? 'Elige "Solo los rulesets elegidos" para activar la seleccion.'
-        : (my.autoScan.rulesets.length === 0 ? 'Ningun ruleset elegido: no se vigilara ningun mercado.' : '');
+        ? 'Select "Selected rulesets only" to enable selection.'
+        : (my.autoScan.rulesets.length === 0 ? 'No rulesets selected: no houses will be watched.' : '');
 
     const setNumber = (input: HTMLInputElement, value: string) => {
         if (document.activeElement !== input) {
@@ -1508,35 +1508,35 @@ function renderAutoTab(
     refs.autoProbeMin.disabled = refs.autoProbeMin.disabled || my.autoScan.expectedMinute === null;
     refs.autoProbeSec.disabled = refs.autoProbeSec.disabled || my.autoScan.expectedMinute === null;
     if (my.autoScan.expectedMinute === null) {
-        refs.autoWindowHint.textContent = 'Sin minuto esperado: se usa el comportamiento aprendido (intervalo adaptativo con el maximo como respaldo).';
+        refs.autoWindowHint.textContent = 'No expected minute: uses learned timing (adaptive interval with the maximum as fallback).';
     } else {
         const m = my.autoScan.expectedMinute;
         const from = padTwo(m - my.autoScan.leadMinutes);
         const to = padTwo(m + my.autoScan.maxWindowMin);
-        refs.autoWindowHint.textContent = `Sondeara cada ${formatProbeStepLabel(my.autoScan.probeIntervalSec)} entre los minutos :${from} y :${to} de cada hora (esperado :${padTwo(m)}), hasta detectar el cambio.`;
+        refs.autoWindowHint.textContent = `Will probe every ${formatProbeStepLabel(my.autoScan.probeIntervalSec)} between :${from} and :${to} of each hour (expected :${padTwo(m)}), until a change is detected.`;
     }
 
     const permState = getNotificationPermissionState();
     refs.autoNotifyPermBadge.dataset.state = permState;
     switch (permState) {
         case 'granted':
-            refs.autoNotifyPermBadge.textContent = 'Permitido';
+            refs.autoNotifyPermBadge.textContent = 'Allowed';
             break;
         case 'denied':
-            refs.autoNotifyPermBadge.textContent = 'Bloqueado';
+            refs.autoNotifyPermBadge.textContent = 'Blocked';
             break;
         case 'default':
-            refs.autoNotifyPermBadge.textContent = 'Pendiente';
+            refs.autoNotifyPermBadge.textContent = 'Pending';
             break;
         default:
-            refs.autoNotifyPermBadge.textContent = 'No soportado';
+            refs.autoNotifyPermBadge.textContent = 'Unsupported';
             break;
     }
     refs.autoNotifyPermBtn.style.display = permState === 'default' ? '' : 'none';
     refs.autoNotifyPermHelp.style.display = (permState === 'denied' || permState === 'unsupported') ? '' : 'none';
     refs.autoNotifyPermHelp.textContent = permState === 'denied'
-        ? 'Notificaciones bloqueadas en el navegador. Habilítalas desde el icono de candado/ajustes del sitio en la barra de direcciones.'
-        : (permState === 'unsupported' ? 'Este navegador no soporta la API de notificaciones nativas; puedes usar el sonido de respaldo.' : '');
+        ? 'Notifications are blocked in the browser. Enable them from the lock / site settings icon in the address bar.'
+        : (permState === 'unsupported' ? 'This browser does not support native notifications; you can use the fallback sound.' : '');
 
     refs.autoNotifyCheck.checked = my.autoScan.notifyBrowser && permState !== 'denied' && permState !== 'unsupported';
     refs.autoNotifyCheck.disabled = permState === 'denied' || permState === 'unsupported';
@@ -1551,7 +1551,7 @@ function renderAutoTab(
 
     if (auto?.envOverrideMinutes && auto.envOverrideMinutes > 0) {
         refs.autoEnvOverride.style.display = '';
-        refs.autoEnvOverride.textContent = `Override activo por variable de entorno AUTO_SCAN_MINUTES=${auto.envOverrideMinutes} min.`;
+        refs.autoEnvOverride.textContent = `Environment override active: AUTO_SCAN_MINUTES=${auto.envOverrideMinutes} min.`;
     } else {
         refs.autoEnvOverride.style.display = 'none';
         refs.autoEnvOverride.textContent = '';
@@ -1559,7 +1559,7 @@ function renderAutoTab(
 
     if (pending && backendAvailable) {
         refs.autoPendingBox.style.display = '';
-        refs.autoPendingText.textContent = `Datos nuevos detectados en ${describePendingHouses(pending)} (${formatLocalTime(pending.at)}).`;
+        refs.autoPendingText.textContent = `New data detected for ${describePendingHouses(pending)} (${formatLocalTime(pending.at)}).`;
         refs.autoScanNowBtn.disabled = busy;
     } else {
         refs.autoPendingBox.style.display = 'none';
@@ -1567,37 +1567,37 @@ function renderAutoTab(
 
     const lastDataAt = lastGlobalScanAt(cov);
     if (!backendAvailable) {
-        refs.autoStatusLine.textContent = 'Faltan los datos del juego para este cliente.';
+        refs.autoStatusLine.textContent = 'Game data is missing for this client.';
     } else if (probingHere) {
-        refs.autoStatusLine.textContent = 'Comprobando cambios en Battle.net...';
+        refs.autoStatusLine.textContent = 'Checking Battle.net for updates...';
     } else if (effectiveMode === 'off' && !(auto?.envOverrideMinutes && auto.envOverrideMinutes > 0)) {
-        refs.autoStatusLine.textContent = 'Deteccion automatica desactivada.';
+        refs.autoStatusLine.textContent = 'Automatic detection is disabled.';
     } else {
         const probeText = auto?.lastProbeAt
             ? `${formatLocalTime(auto.lastProbeAt)} (${ago(auto.lastProbeAt)})`
-            : 'nunca';
+            : 'never';
         let nextText = '—';
         if (auto?.nextAt) {
             nextText = formatLocalExactTime(auto.nextAt);
         } else if (auto && auto.credentialsConfigured === false) {
-            nextText = 'faltan credenciales';
+            nextText = 'missing credentials';
         } else if (auto?.lastProbeOutcome === 'no-data' || (cov && cov.scanned === 0)) {
-            nextText = 'haz un primer escaneo';
+            nextText = 'run an initial scan';
         }
-        const dataText = lastDataAt ? ago(lastDataAt) : 'sin datos';
-        refs.autoStatusLine.textContent = `Último sondeo: ${probeText} — Próximo: ${nextText} — Datos: ${dataText}`;
+        const dataText = lastDataAt ? ago(lastDataAt) : 'no data';
+        refs.autoStatusLine.textContent = `Last check: ${probeText} — Next: ${nextText} — Data: ${dataText}`;
     }
 
     if (auto?.lastError) {
         refs.autoErrorLine.style.display = '';
-        refs.autoErrorLine.textContent = `Ultimo error de sondeo: ${auto.lastError}`;
+        refs.autoErrorLine.textContent = `Last check error: ${auto.lastError}`;
     } else {
         refs.autoErrorLine.style.display = 'none';
         refs.autoErrorLine.textContent = '';
     }
 
     refs.autoProbeBtn.disabled = controlsDisabled || probingHere || (cov !== undefined && cov.scanned === 0);
-    refs.autoProbeBtn.textContent = probingHere ? 'Comprobando...' : 'Comprobar ahora';
+    refs.autoProbeBtn.textContent = probingHere ? 'Checking...' : 'Check now';
 }
 
 function renderPanel() {
@@ -1617,15 +1617,15 @@ function renderPanel() {
     const regionCode = activeRegion();
 
     refs.title.textContent = forever
-        ? 'Escanear subastas (US — WoW Forever)'
-        : 'Escanear subastas (US — Retail)';
+        ? 'Scan Auctions (US — WoW Forever)'
+        : 'Scan Auctions (US — Retail)';
     refs.tabManualBtn.classList.toggle('active', my.tab === 'manual');
     refs.tabAutoBtn.classList.toggle('active', my.tab === 'auto');
     refs.tabManual.style.display = my.tab === 'manual' ? '' : 'none';
     refs.tabAuto.style.display = my.tab === 'auto' ? '' : 'none';
 
-    refs.filter.placeholder = forever ? 'Buscar ruleset o faccion...' : 'Buscar reino...';
-    refs.selectCurrent.textContent = forever ? 'Mi mercado' : 'Mi reino';
+    refs.filter.placeholder = forever ? 'Search ruleset or faction...' : 'Search realm...';
+    refs.selectCurrent.textContent = forever ? 'My house' : 'My realm';
 
     refs.catOnlyPets.style.display = forever ? 'none' : '';
     refs.commoditiesLabel.style.display = regionalComm ? '' : 'none';
@@ -1634,8 +1634,8 @@ function renderPanel() {
     if (!backendAvailable) {
         refs.missingDataNotice.style.display = '';
         refs.missingDataNotice.textContent = forever
-            ? 'Faltan los datos del juego de WoW Forever (backend/game/forever/items.all.json). Copia los datos generados de Forever para habilitar el escaneo.'
-            : 'Faltan los datos del juego de Retail (backend/game/mainline/items.all.json).';
+            ? 'Missing WoW Forever game data (backend/game/forever/items.all.json). Copy the generated Forever data to enable scanning.'
+            : 'Missing Retail game data (backend/game/mainline/items.all.json).';
     } else {
         refs.missingDataNotice.style.display = 'none';
         refs.missingDataNotice.textContent = '';
@@ -1643,7 +1643,7 @@ function renderPanel() {
 
     const lastAt = lastGlobalScanAt(cov);
     if (cov && lastAt) {
-        let text = `Ultimo escaneo: ${formatLocalDateTime(lastAt)} (${ago(lastAt)}) — ${cov.scanned}/${cov.total} ${unitPlural()}`;
+        let text = `Last scan: ${formatLocalDateTime(lastAt)} (${ago(lastAt)}) — ${cov.scanned}/${cov.total} ${unitPlural()}`;
         if (regionalComm && cov.commodities?.at) {
             text += `; commodities: ${formatLocalShort(cov.commodities.at)}`;
         }
@@ -1652,7 +1652,7 @@ function renderPanel() {
             ? `Commodities: ${formatLocalDateTime(cov.commodities.at)}`
             : formatLocalDateTime(lastAt);
     } else if (cov) {
-        refs.lastRun.textContent = 'Ultimo escaneo: nunca (sin datos guardados).';
+        refs.lastRun.textContent = 'Last scan: never (no saved data).';
         refs.lastRun.title = '';
     } else {
         refs.lastRun.textContent = '';
@@ -1683,7 +1683,7 @@ function renderPanel() {
     refs.threads.disabled = busy;
     refs.threads.value = String(my.concurrency);
     if (my.status?.defaults) {
-        refs.threads.title = `Cuantos ${unitPlural()} se procesan a la vez (por defecto ${my.status.defaults.concurrency} segun ${my.status.defaults.cpus} nucleos de CPU, tope 6). Si Battle.net limita, el escaner baja este numero solo.`;
+        refs.threads.title = `How many ${unitPlural()} are processed in parallel (default ${my.status.defaults.concurrency} based on ${my.status.defaults.cpus} CPU cores, max 6). If Battle.net rate-limits, the scanner lowers this automatically.`;
     }
 
     my.categoryChecks.forEach((input, slug) => {
@@ -1695,15 +1695,15 @@ function renderPanel() {
     const isFilteredCategories = catPayload !== 'all';
 
     refs.categoriesHint.textContent = my.clean
-        ? `Con "Borrar datos antiguos" activo, las categorias desmarcadas quedaran vacias en los ${unitPlural()} escaneados.`
-        : `Las categorias desmarcadas conservan los datos ya escaneados del ${unitSingular()}.`;
+        ? `With "Clear old data" enabled, unchecked categories will be empty in the scanned ${unitPlural()}.`
+        : `Unchecked categories keep previously scanned data for the ${unitSingular()}.`;
 
     if (my.clean) {
-        let warn = `Se borraran state.bin y los archivos .bin por item de los ${unitPlural()} seleccionados` +
-            (regionalComm && my.commodities ? ' y commodities (32512)' : '') +
-            ` antes de escanear, y se reconstruiran region-${regionCode}.bin y deals-${regionCode}.bin sin afectar al otro cliente. El catalogo de items del buscador se mantiene intacto.`;
+        let warn = `state.bin and per-item .bin files will be deleted for the selected ${unitPlural()}` +
+            (regionalComm && my.commodities ? ' and commodities (32512)' : '') +
+            ` before scanning, and region-${regionCode}.bin and deals-${regionCode}.bin will be rebuilt without affecting the other client. The search item catalog remains untouched.`;
         if (isFilteredCategories) {
-            warn += ` Atencion: tienes un filtro de categorias activo; las categorias no seleccionadas quedaran vacias en esos ${unitPlural()}.`;
+            warn += ` Warning: you have a category filter active; unselected categories will be empty in those ${unitPlural()}.`;
         }
         refs.cleanWarning.style.display = '';
         refs.cleanWarning.textContent = warn;
@@ -1715,7 +1715,7 @@ function renderPanel() {
     const lastCatsSpec = cov?.lastCategories ?? (scan?.region === regionCode ? scan.categories : null) ?? null;
     const lastCatsLabel = formatCategoryList(lastCatsSpec);
     refs.lastCategoriesText.style.display = lastCatsLabel ? '' : 'none';
-    refs.lastCategoriesText.textContent = lastCatsLabel ? `Ultima pasada: ${lastCatsLabel}.` : '';
+    refs.lastCategoriesText.textContent = lastCatsLabel ? `Last pass: ${lastCatsLabel}.` : '';
 
     my.rows.forEach((rec, id) => {
         const info = realmTimeInfo(id);
@@ -1731,57 +1731,59 @@ function renderPanel() {
 
     const count = targetCount();
     const noCategories = Array.isArray(catPayload) && catPayload.length === 0;
-    const modeNote = my.history ? 'con historial por item' : 'modo rapido';
-    const catNote = catPayload === 'all' ? 'todas las categorias' : `${catPayload.length} cat.`;
-    const cleanNote = my.clean ? ', borrando datos antiguos' : '';
-    const threadsNote = ` (${modeNote}, ${catNote}${cleanNote}, ${my.concurrency} hilos)`;
+    const modeNote = my.history ? 'with per-item history' : 'fast mode';
+    const catNote = catPayload === 'all' ? 'all categories' : `${catPayload.length} cat.`;
+    const cleanNote = my.clean ? ', clearing old data' : '';
+    const threadsNote = ` (${modeNote}, ${catNote}${cleanNote}, ${my.concurrency} ${my.concurrency === 1 ? 'thread' : 'threads'})`;
     if (noCategories) {
-        refs.summary.textContent = 'Selecciona al menos una categoria para escanear.';
+        refs.summary.textContent = 'Select at least one category to scan.';
     } else {
-        const commSuffix = regionalComm && my.commodities ? ' y las commodities' : '';
+        const commSuffix = regionalComm && my.commodities ? ' and commodities' : '';
+        const manualUnit = my.selected.size === 1 ? unitSingular() : unitPlural();
+        const targetUnit = count === 1 ? unitSingular() : unitPlural();
         refs.summary.textContent = my.mode === 'manual' ?
-            `${my.selected.size} ${unitSingular()}(s) seleccionado(s)${threadsNote}.` :
-            `Se escanearan ${count} ${unitSingular()}(s)${commSuffix}${threadsNote}.`;
+            `${my.selected.size} ${manualUnit} selected${threadsNote}.` :
+            `Will scan ${count} ${targetUnit}${commSuffix}${threadsNote}.`;
     }
     const effectiveCommodities = regionalComm && my.commodities;
     refs.start.disabled = busy || !backendAvailable || noCategories || (count === 0 && !effectiveCommodities);
-    refs.start.textContent = running ? 'Escaneando...' : 'Escanear';
+    refs.start.textContent = running ? 'Scanning...' : 'Scan';
 
     const clearTarget = getClearTarget();
     const hasAnythingToClear = clearTarget.savedRealms > 0 || clearTarget.hasCommodities;
     const nounOne = unitSingular();
     const nounMany = unitPlural();
     const clearScopeText = clearTarget.realms === 'all'
-        ? `todos los datos guardados de ${forever ? 'WoW Forever' : 'Retail'} (${clearTarget.savedRealms} ${clearTarget.savedRealms === 1 ? nounOne : nounMany}${clearTarget.hasCommodities ? ' + commodities' : ''})`
-        : `solo ${clearTarget.savedRealms} ${clearTarget.savedRealms === 1 ? nounOne : nounMany} seleccionado(s)${clearTarget.hasCommodities ? ' + commodities' : ''}`;
-    let clearButtonLabel = 'Borrar datos guardados';
+        ? `all saved ${forever ? 'WoW Forever' : 'Retail'} data (${clearTarget.savedRealms} ${clearTarget.savedRealms === 1 ? nounOne : nounMany}${clearTarget.hasCommodities ? ' + commodities' : ''})`
+        : `${clearTarget.savedRealms} selected ${clearTarget.savedRealms === 1 ? nounOne : nounMany}${clearTarget.hasCommodities ? ' + commodities' : ''} only`;
+    let clearButtonLabel = 'Clear saved data';
     if (clearing) {
-        clearButtonLabel = 'Borrando...';
+        clearButtonLabel = 'Clearing...';
     } else if (hasAnythingToClear) {
         if (clearTarget.realms === 'all') {
             if (clearTarget.savedRealms > 0) {
-                clearButtonLabel = `Borrar datos guardados (todos: ${clearTarget.savedRealms}${clearTarget.hasCommodities ? ' + comm.' : ''})`;
+                clearButtonLabel = `Clear saved data (all: ${clearTarget.savedRealms}${clearTarget.hasCommodities ? ' + comm.' : ''})`;
             } else {
-                clearButtonLabel = 'Borrar datos guardados (commodities)';
+                clearButtonLabel = 'Clear saved data (commodities)';
             }
         } else if (clearTarget.savedRealms > 0) {
             const noun = clearTarget.savedRealms === 1 ? nounOne : nounMany;
             clearButtonLabel = clearTarget.hasCommodities
-                ? `Borrar datos guardados (${clearTarget.savedRealms} selec. + comm.)`
-                : `Borrar datos guardados (${clearTarget.savedRealms} ${noun})`;
+                ? `Clear saved data (${clearTarget.savedRealms} sel. + comm.)`
+                : `Clear saved data (${clearTarget.savedRealms} ${noun})`;
         } else {
-            clearButtonLabel = 'Borrar datos guardados (commodities)';
+            clearButtonLabel = 'Clear saved data (commodities)';
         }
     }
     refs.clear.disabled = busy || !hasAnythingToClear;
     refs.clear.textContent = clearButtonLabel;
     refs.clear.title = hasAnythingToClear
-        ? `Borra ahora mismo sin escanear: ${clearScopeText}. No afecta al otro cliente de WoW. El catalogo de items se mantiene intacto.`
-        : 'Borra datos guardados ahora mismo sin escanear (no hay datos guardados en el alcance actual).';
+        ? `Deletes immediately without scanning: ${clearScopeText}. Does not affect the other WoW client. The item catalog remains untouched.`
+        : 'Deletes saved data immediately without scanning (no saved data in the current scope).';
 
     refs.cancel.style.display = running ? '' : 'none';
     refs.cancel.disabled = !!scan?.cancelled;
-    refs.cancel.textContent = scan?.cancelled ? 'Cancelando...' : 'Cancelar';
+    refs.cancel.textContent = scan?.cancelled ? 'Cancelling...' : 'Cancel';
 
     const showActiveClear = clearing;
     const showActiveScan = !clearing && running && !!scan;
@@ -1810,7 +1812,7 @@ function renderPanel() {
         } else {
             refs.barFill.style.width = '100%';
             refs.barFill.classList.add('indeterminate');
-            refs.progressText.textContent = 'Iniciando borrado de datos guardados...';
+            refs.progressText.textContent = 'Starting saved data cleanup...';
             refs.progressMeta.textContent = '';
             refs.progressMeta.style.display = 'none';
         }
@@ -1832,8 +1834,8 @@ function renderPanel() {
     }
 
     refs.note.textContent = forever
-        ? 'En WoW Forever cada mercado descarga subastas y commodities de su casa. El Arbitrage Mode compara todos los mercados/rulesets escaneados. Sin cambios = Blizzard aun no publico datos nuevos.'
-        : 'El Arbitrage Mode (y la busqueda en cada reino) solo usa los reinos ya escaneados. Escanea mas reinos para ampliar la comparacion. Sin cambios = Blizzard aun no publico datos nuevos.';
+        ? 'In WoW Forever each house downloads both its auctions and commodities. Arbitrage Mode compares all scanned houses/rulesets. Unchanged = Blizzard has not published new data yet.'
+        : 'Arbitrage Mode (and per-realm search) only uses already-scanned realms. Scan more realms to expand comparisons. Unchanged = Blizzard has not published new data yet.';
 
     refs.resultText.style.display = my.resultMessage ? '' : 'none';
     refs.resultText.textContent = my.resultMessage || '';
@@ -1850,19 +1852,22 @@ function finalMessage(scan: ScanProgress): string {
     const durationMs = scan.finishedAt ? Math.max(0, scan.finishedAt - scan.startedAt) : 0;
     const catLabel = formatCategoryList(scan.categories);
     const catTag = catLabel ? ` [${catLabel}]` : '';
-    const unit = scan.region === 'usf' ? 'mercado(s)' : 'reino(s)';
-    const base = `${results.length - errors} ${unit} escaneado(s)` +
-        (unchanged ? ` (${unchanged} sin cambios: ya estaban al dia)` : '') +
-        (errors ? `, ${errors} con error` : '') + ` en ${formatDuration(durationMs)}${catTag}.`;
-    const prefix = scan.triggeredBy === 'auto' ? 'Escaneo automatico' : 'Escaneo';
+    const scannedCount = results.length - errors;
+    const unit = scan.region === 'usf'
+        ? (scannedCount === 1 ? 'house' : 'houses')
+        : (scannedCount === 1 ? 'realm' : 'realms');
+    const base = `${scannedCount} ${unit} scanned` +
+        (unchanged ? ` (${unchanged} unchanged: already up to date)` : '') +
+        (errors ? `, ${errors} with error` : '') + ` in ${formatDuration(durationMs)}${catTag}.`;
+    const prefix = scan.triggeredBy === 'auto' ? 'Auto scan' : 'Scan';
 
     switch (scan.phase) {
         case 'cancelled':
-            return `${prefix} cancelado. ${base}` + (scan.message ? ` ${scan.message}` : '');
+            return `${prefix} cancelled. ${base}` + (scan.message ? ` ${scan.message}` : '');
         case 'error':
-            return scan.message || 'El escaneo fallo.';
+            return scan.message || 'Scan failed.';
         default:
-            return `${prefix} completado. ${base}` + (scan.message ? ` ${scan.message}` : '');
+            return `${prefix} completed. ${base}` + (scan.message ? ` ${scan.message}` : '');
     }
 }
 
@@ -1940,12 +1945,12 @@ function buildPanel() {
         modeList.appendChild(label);
     });
 
-    const filter = ce('input', {type: 'text', placeholder: 'Buscar reino...', className: 'scan-filter'});
+    const filter = ce('input', {type: 'text', placeholder: 'Search realm...', className: 'scan-filter'});
     filter.addEventListener('input', () => {
         my.filter = filter.value.trim().toLocaleLowerCase();
         renderPanel();
     });
-    const selectVisible = ce('a', {className: 'scan-link'}, ct('Marcar visibles'));
+    const selectVisible = ce('a', {className: 'scan-link'}, ct('Select visible'));
     selectVisible.addEventListener('click', () => {
         my.rows.forEach((rec, id) => {
             if (rec.row.style.display !== 'none') {
@@ -1955,13 +1960,13 @@ function buildPanel() {
         saveManualRealms();
         renderPanel();
     });
-    const selectNone = ce('a', {className: 'scan-link'}, ct('Desmarcar todos'));
+    const selectNone = ce('a', {className: 'scan-link'}, ct('Unselect all'));
     selectNone.addEventListener('click', () => {
         my.selected.clear();
         saveManualRealms();
         renderPanel();
     });
-    const selectCurrent = ce('a', {className: 'scan-link'}, ct('Mi reino'));
+    const selectCurrent = ce('a', {className: 'scan-link'}, ct('My realm'));
     selectCurrent.addEventListener('click', () => {
         const realm = Realms.getCurrentRealm();
         if (realm) {
@@ -1982,14 +1987,14 @@ function buildPanel() {
     manualBox.appendChild(realmList);
 
     const optionsBox = ce('div', {className: 'scan-options'});
-    optionsBox.appendChild(ce('div', {className: 'scan-options-title'}, ct('Que escanear')));
+    optionsBox.appendChild(ce('div', {className: 'scan-options-title'}, ct('What to scan')));
 
     const currentState = ce('input', {type: 'checkbox', checked: true, disabled: true});
     const currentStateLabel = ce('label', {
         className: 'scan-option scan-option-locked',
-        title: 'Siempre activo: actualiza los precios y cantidades actuales de cada mercado para busqueda, medianas de region y Arbitrage Mode.',
+        title: 'Always enabled: updates current prices and quantities for each house for search, region medians, and Arbitrage Mode.',
     }, currentState);
-    currentStateLabel.appendChild(ct(' Estado actual (precios para busqueda y arbitraje)'));
+    currentStateLabel.appendChild(ct(' Current state (prices for search and arbitrage)'));
 
     const history = ce('input', {type: 'checkbox'});
     history.addEventListener('change', () => {
@@ -1999,9 +2004,9 @@ function buildPanel() {
     });
     const historyLabel = ce('label', {
         className: 'scan-option',
-        title: 'Escribe un archivo por item con todas las subastas individuales y el historial de precios para graficos. Muy lento en disco (miles de archivos por reino).',
+        title: 'Writes one file per item with all individual auctions and price history for charts. Very disk-intensive (thousands of files per realm).',
     }, history);
-    historyLabel.appendChild(ct(' Guardar historial por item (lento)'));
+    historyLabel.appendChild(ct(' Save per-item history (slow)'));
 
     const commodities = ce('input', {type: 'checkbox'});
     commodities.addEventListener('change', () => {
@@ -2011,12 +2016,12 @@ function buildPanel() {
     });
     const commoditiesLabel = ce('label', {
         className: 'scan-option',
-        title: 'Materiales y otros items apilables se publican una sola vez para toda la region. La descarga es grande y lenta; no hace falta para mascotas ni equipo.',
+        title: 'Materials and other stackable items are published once for the entire region. The download is large and slow; not needed for pets or gear.',
     }, commodities);
-    commoditiesLabel.appendChild(ct(' Incluir commodities (materiales apilables; descarga grande)'));
+    commoditiesLabel.appendChild(ct(' Include commodities (stackable materials; large download)'));
 
     const foreverCommoditiesNote = ce('div', {className: 'scan-option-help'}, ct(
-        'En WoW Forever las commodities de cada casa se descargan automaticamente junto con sus subastas.'
+        'In WoW Forever each house downloads its commodities automatically alongside its auctions.'
     ));
     foreverCommoditiesNote.style.display = 'none';
 
@@ -2028,18 +2033,18 @@ function buildPanel() {
     });
     const cleanLabel = ce('label', {
         className: 'scan-option scan-option-danger',
-        title: 'No borra nada ahora: solo limpia los datos previos de los mercados elegidos justo antes de iniciar un nuevo escaneo. Para borrar ahora sin escanear, usa el boton "Borrar datos guardados".',
+        title: 'Does not delete anything now: only clears previous data for the selected houses right before starting a new scan. To delete right now without scanning, use "Clear saved data".',
     }, clean);
-    cleanLabel.appendChild(ct(' Borrar datos antiguos antes de escanear'));
+    cleanLabel.appendChild(ct(' Clear old data before scanning'));
     const cleanHelp = ce('div', {className: 'scan-option-help'}, ct(
-        'Solo al pulsar Escanear: limpia los datos previos elegidos justo antes de descargar.'
+        'Only when clicking Scan: clears previously saved data for the selected scope right before downloading.'
     ));
     const cleanWarning = ce('div', {className: 'scan-clean-warning'});
     cleanWarning.style.display = 'none';
 
     const categoriesHeader = ce('div', {className: 'scan-categories-header'});
-    categoriesHeader.appendChild(ce('span', {className: 'scan-categories-title'}, ct('Categorias')));
-    const catAll = ce('a', {className: 'scan-link'}, ct('Todas'));
+    categoriesHeader.appendChild(ce('span', {className: 'scan-categories-title'}, ct('Categories')));
+    const catAll = ce('a', {className: 'scan-link'}, ct('All'));
     catAll.addEventListener('click', () => {
         if (isBusy()) {
             return;
@@ -2049,7 +2054,7 @@ function buildPanel() {
         saveStoredCategories(available);
         renderPanel();
     });
-    const catNone = ce('a', {className: 'scan-link'}, ct('Ninguna'));
+    const catNone = ce('a', {className: 'scan-link'}, ct('None'));
     catNone.addEventListener('click', () => {
         if (isBusy()) {
             return;
@@ -2058,7 +2063,7 @@ function buildPanel() {
         saveStoredCategories(getAvailableCategories());
         renderPanel();
     });
-    const catOnlyPets = ce('a', {className: 'scan-link'}, ct('Solo pets'));
+    const catOnlyPets = ce('a', {className: 'scan-link'}, ct('Pets only'));
     catOnlyPets.addEventListener('click', () => {
         if (isBusy()) {
             return;
@@ -2074,7 +2079,7 @@ function buildPanel() {
 
     const categoryList = ce('div', {className: 'scan-category-list'});
     const categoriesHint = ce('div', {className: 'scan-categories-hint'}, ct(
-        'Las categorias desmarcadas conservan los datos ya escaneados.'
+        'Unchecked categories keep previously scanned data.'
     ));
     const lastCategoriesText = ce('div', {className: 'scan-last-categories'});
 
@@ -2095,7 +2100,7 @@ function buildPanel() {
 
     const summary = ce('div', {className: 'scan-summary'});
 
-    const start = ce('button', {className: 'scan-start'}, ct('Escanear'));
+    const start = ce('button', {className: 'scan-start'}, ct('Scan'));
     start.addEventListener('click', async () => {
         my.error = '';
         my.resultMessage = '';
@@ -2107,14 +2112,14 @@ function buildPanel() {
         if (my.clean) {
             const count = targetCount();
             const scopeText = ids === 'all'
-                ? `todos los ${unitPlural()} (${count})`
-                : `${count} ${unitSingular()}(s) seleccionado(s)`;
-            const commText = sendCommodities ? ' y commodities (32512)' : '';
+                ? `all ${unitPlural()} (${count})`
+                : `${count} selected ${count === 1 ? unitSingular() : unitPlural()}`;
+            const commText = sendCommodities ? ' and commodities (32512)' : '';
             const catWarn = catPayload !== 'all'
-                ? `\n\nATENCION: tienes un filtro de categorias activo. Al borrar los datos antiguos, las categorias no seleccionadas quedaran vacias en esos ${unitPlural()}.`
+                ? `\n\nWARNING: you have a category filter active. Clearing old data will leave unselected categories empty in those ${unitPlural()}.`
                 : '';
             const confirmed = window.confirm(
-                `Se borraran los datos guardados de ${scopeText}${commText} (state.bin y archivos .bin por item) antes de escanear, y se reconstruiran region-${region}.bin y deals-${region}.bin sin afectar al otro cliente.\n\nEl catalogo de items del buscador se mantiene intacto.${catWarn}\n\nDeseas continuar?`
+                `Saved data for ${scopeText}${commText} (state.bin and per-item .bin files) will be deleted before scanning, and region-${region}.bin and deals-${region}.bin will be rebuilt without affecting the other client.\n\nThe search item catalog remains untouched.${catWarn}\n\nDo you want to continue?`
             );
             if (!confirmed) {
                 return;
@@ -2128,7 +2133,7 @@ function buildPanel() {
         await poll();
     });
 
-    const clear = ce('button', {className: 'scan-clear'}, ct('Borrar datos guardados'));
+    const clear = ce('button', {className: 'scan-clear'}, ct('Clear saved data'));
     clear.addEventListener('click', async () => {
         if (isBusy()) {
             return;
@@ -2140,10 +2145,10 @@ function buildPanel() {
         }
         const clientLabel = isForever() ? 'WoW Forever' : 'Retail';
         const scopeDesc = target.realms === 'all'
-            ? `TODOS los datos guardados de ${clientLabel} (${target.savedRealms} ${target.savedRealms === 1 ? unitSingular() : unitPlural()}${target.hasCommodities ? ' + commodities' : ''})`
-            : `SOLO los datos guardados de ${target.savedRealms} ${target.savedRealms === 1 ? unitSingular() : unitPlural()} seleccionado(s)${target.hasCommodities ? ' y commodities (32512)' : ''}`;
+            ? `ALL saved ${clientLabel} data (${target.savedRealms} ${target.savedRealms === 1 ? unitSingular() : unitPlural()}${target.hasCommodities ? ' + commodities' : ''})`
+            : `ONLY the saved data for ${target.savedRealms} selected ${target.savedRealms === 1 ? unitSingular() : unitPlural()}${target.hasCommodities ? ' and commodities (32512)' : ''}`;
         const confirmed = window.confirm(
-            `Vas a borrar ahora mismo (sin escanear) ${scopeDesc} dentro de backend/data (state.bin y archivos .bin por item) y reconstruir region-${region}.bin y deals-${region}.bin.\n\nLos datos del otro cliente de WoW y el catalogo de items del buscador se mantienen intactos.\n\nEsta accion no se puede deshacer. Continuar?`
+            `You are about to delete right now (without scanning) ${scopeDesc} inside backend/data (state.bin and per-item .bin files) and rebuild region-${region}.bin and deals-${region}.bin.\n\nData for the other WoW client and the search item catalog remain untouched.\n\nThis action cannot be undone. Continue?`
         );
         if (!confirmed) {
             return;
@@ -2173,7 +2178,7 @@ function buildPanel() {
         }
     });
 
-    const cancel = ce('button', {className: 'scan-cancel'}, ct('Cancelar'));
+    const cancel = ce('button', {className: 'scan-cancel'}, ct('Cancel'));
     cancel.addEventListener('click', async () => {
         my.error = '';
         try {
@@ -2183,7 +2188,7 @@ function buildPanel() {
         }
         await poll();
     });
-    const close = ce('button', {className: 'scan-close'}, ct('Cerrar'));
+    const close = ce('button', {className: 'scan-close'}, ct('Close'));
     close.addEventListener('click', () => togglePanel(false));
     const actions = ce('div', {className: 'scan-actions'}, start);
     actions.appendChild(clear);
@@ -2192,7 +2197,7 @@ function buildPanel() {
 
     const threads = ce('select', {
         className: 'scan-threads-select',
-        title: 'Cuantos reinos se descargan a la vez. Si Battle.net limita, el escaner baja este numero solo.',
+        title: 'How many realms are downloaded in parallel. If Battle.net rate-limits, the scanner lowers this automatically.',
     });
     THREAD_OPTIONS.forEach(count => {
         threads.appendChild(ce('option', {value: String(count)}, ct(String(count))));
@@ -2207,7 +2212,7 @@ function buildPanel() {
             renderPanel();
         }
     });
-    const threadsLabel = ce('label', {className: 'scan-threads'}, ct('Hilos'));
+    const threadsLabel = ce('label', {className: 'scan-threads'}, ct('Threads'));
     threadsLabel.appendChild(threads);
 
     const barFill = ce('div', {className: 'scan-bar-fill'});
@@ -2232,16 +2237,16 @@ function buildPanel() {
     const note = ce('div', {className: 'scan-note'});
 
     const lastRun = ce('div', {className: 'scan-last-run'});
-    const title = ce('h3', {}, ct('Escanear subastas (US)'));
+    const title = ce('h3', {}, ct('Scan Auctions (US)'));
 
-    const tabManualBtn = ce('button', {type: 'button', className: 'scan-tab-btn active'}, ct('Escanear'));
+    const tabManualBtn = ce('button', {type: 'button', className: 'scan-tab-btn active'}, ct('Scan'));
     tabManualBtn.addEventListener('click', () => {
         my.tab = 'manual';
         renderPanel();
     });
     const tabAutoDot = ce('span', {className: 'scan-tab-dot'});
     tabAutoDot.style.display = 'none';
-    const tabAutoBtn = ce('button', {type: 'button', className: 'scan-tab-btn'}, ct('Automático'));
+    const tabAutoBtn = ce('button', {type: 'button', className: 'scan-tab-btn'}, ct('Auto'));
     tabAutoBtn.appendChild(tabAutoDot);
     tabAutoBtn.addEventListener('click', () => {
         my.tab = 'auto';
@@ -2265,7 +2270,7 @@ function buildPanel() {
     autoEnvOverride.style.display = 'none';
 
     const autoPendingText = ce('span', {className: 'scan-auto-pending-text'});
-    const autoScanNowBtn = ce('button', {type: 'button', className: 'scan-start scan-auto-now'}, ct('Escanear ahora'));
+    const autoScanNowBtn = ce('button', {type: 'button', className: 'scan-start scan-auto-now'}, ct('Scan now'));
     autoScanNowBtn.addEventListener('click', () => {
         startPendingScan();
     });
@@ -2274,7 +2279,7 @@ function buildPanel() {
     autoPendingBox.style.display = 'none';
 
     const autoModeBox = ce('div', {className: 'scan-auto-group'});
-    autoModeBox.appendChild(ce('div', {className: 'scan-options-title'}, ct('Comportamiento')));
+    autoModeBox.appendChild(ce('div', {className: 'scan-options-title'}, ct('Behavior')));
     const autoModeInputs = new Map<AutoScanMode, HTMLInputElement>();
     const autoModeList = ce('div', {className: 'scan-modes scan-auto-modes'});
     AUTO_MODES.forEach(({mode, label}) => {
@@ -2291,7 +2296,7 @@ function buildPanel() {
 
     const autoInterval = ce('select', {className: 'scan-auto-select'});
     AUTO_SCAN_INTERVALS.forEach(min => {
-        autoInterval.appendChild(ce('option', {value: String(min)}, ct(`Cada ${min} min`)));
+        autoInterval.appendChild(ce('option', {value: String(min)}, ct(`Every ${min} min`)));
     });
     autoInterval.addEventListener('change', () => {
         const parsed = parseInt(autoInterval.value, 10);
@@ -2299,7 +2304,7 @@ function buildPanel() {
             persistAutoScan({intervalMin: parsed as ResolvedAutoScanSettings['intervalMin']});
         }
     });
-    const autoIntervalRow = ce('label', {className: 'scan-auto-row'}, ce('span', {}, ct('Intervalo maximo (respaldo)')));
+    const autoIntervalRow = ce('label', {className: 'scan-auto-row'}, ce('span', {}, ct('Maximum interval (fallback)')));
     autoIntervalRow.appendChild(autoInterval);
 
     const makeNumberInput = (min: number, max: number, className: string, title: string) => ce('input', {
@@ -2312,12 +2317,12 @@ function buildPanel() {
         title,
     }) as HTMLInputElement;
 
-    const autoExpectedMinute = makeNumberInput(0, 59, 'scan-auto-expected-minute', 'Minuto de la hora (0-59) en que Blizzard suele publicar. Vacio = comportamiento aprendido.');
+    const autoExpectedMinute = makeNumberInput(0, 59, 'scan-auto-expected-minute', 'Minute of the hour (0-59) when Blizzard usually publishes. Empty = learned timing.');
     autoExpectedMinute.placeholder = 'auto';
-    const autoLeadMinutes = makeNumberInput(0, 30, 'scan-auto-lead', 'Minutos de ventaja: empezar a sondear X minutos antes del minuto esperado.');
-    const autoMaxWindowMin = makeNumberInput(1, 30, 'scan-auto-window', 'Ventana maxima en minutos despues del minuto esperado.');
-    const autoProbeMin = makeNumberInput(0, 60, 'scan-auto-probe-min', 'Intervalo de sondeo (minutos).');
-    const autoProbeSec = makeNumberInput(0, 59, 'scan-auto-probe-sec', 'Intervalo de sondeo (segundos).');
+    const autoLeadMinutes = makeNumberInput(0, 30, 'scan-auto-lead', 'Lead minutes: start probing X minutes before the expected minute.');
+    const autoMaxWindowMin = makeNumberInput(1, 30, 'scan-auto-window', 'Maximum window in minutes after the expected minute.');
+    const autoProbeMin = makeNumberInput(0, 60, 'scan-auto-probe-min', 'Probe interval (minutes).');
+    const autoProbeSec = makeNumberInput(0, 59, 'scan-auto-probe-sec', 'Probe interval (seconds).');
     const autoValidationMsg = ce('div', {className: 'scan-auto-validation'});
     autoValidationMsg.style.display = 'none';
     const autoWindowHint = ce('div', {className: 'scan-auto-window-hint'});
@@ -2336,7 +2341,7 @@ function buildPanel() {
         }
         const parsed = Number(raw);
         if (!Number.isInteger(parsed) || parsed < 0 || parsed > 59) {
-            showValidation('El minuto esperado debe estar entre 0 y 59.');
+            showValidation('Expected minute must be between 0 and 59.');
             autoExpectedMinute.value = my.autoScan.expectedMinute === null ? '' : String(my.autoScan.expectedMinute);
             return;
         }
@@ -2346,7 +2351,7 @@ function buildPanel() {
     autoLeadMinutes.addEventListener('change', () => {
         const parsed = Number(autoLeadMinutes.value);
         if (autoLeadMinutes.value.trim() === '' || !Number.isInteger(parsed) || parsed < 0 || parsed > 30) {
-            showValidation('Los minutos de ventaja deben estar entre 0 y 30.');
+            showValidation('Lead minutes must be between 0 and 30.');
             autoLeadMinutes.value = String(my.autoScan.leadMinutes);
             return;
         }
@@ -2356,7 +2361,7 @@ function buildPanel() {
     autoMaxWindowMin.addEventListener('change', () => {
         const parsed = Number(autoMaxWindowMin.value);
         if (autoMaxWindowMin.value.trim() === '' || !Number.isInteger(parsed) || parsed < 1 || parsed > 30) {
-            showValidation('La ventana maxima debe estar entre 1 y 30 minutos.');
+            showValidation('Maximum window must be between 1 and 30 minutes.');
             autoMaxWindowMin.value = String(my.autoScan.maxWindowMin);
             return;
         }
@@ -2367,18 +2372,18 @@ function buildPanel() {
         const mins = autoProbeMin.value.trim() === '' ? 0 : Number(autoProbeMin.value);
         const secs = autoProbeSec.value.trim() === '' ? 0 : Number(autoProbeSec.value);
         if (!Number.isInteger(mins) || !Number.isInteger(secs) || mins < 0 || secs < 0 || secs > 59) {
-            showValidation('Intervalo de sondeo invalido (segundos 0-59).');
+            showValidation('Invalid probe interval (seconds 0-59).');
             return;
         }
         const total = mins * 60 + secs;
         if (total < AUTO_SCAN_MIN_PROBE_SEC) {
-            showValidation(`El intervalo de sondeo minimo es ${AUTO_SCAN_MIN_PROBE_SEC}s para no abusar de la API.`);
+            showValidation(`Minimum probe interval is ${AUTO_SCAN_MIN_PROBE_SEC}s to avoid API rate limits.`);
             autoProbeMin.value = String(Math.floor(my.autoScan.probeIntervalSec / 60));
             autoProbeSec.value = String(my.autoScan.probeIntervalSec % 60);
             return;
         }
         if (total > AUTO_SCAN_MAX_PROBE_SEC) {
-            showValidation(`El intervalo de sondeo maximo es ${AUTO_SCAN_MAX_PROBE_SEC / 60} min.`);
+            showValidation(`Maximum probe interval is ${AUTO_SCAN_MAX_PROBE_SEC / 60} min.`);
             autoProbeMin.value = String(Math.floor(my.autoScan.probeIntervalSec / 60));
             autoProbeSec.value = String(my.autoScan.probeIntervalSec % 60);
             return;
@@ -2405,14 +2410,14 @@ function buildPanel() {
     }));
 
     const autoTimingBox = ce('div', {className: 'scan-auto-group scan-auto-timing'});
-    autoTimingBox.appendChild(ce('div', {className: 'scan-options-title'}, ct('Ventana de sondeo')));
-    const expectedRow = ce('label', {className: 'scan-auto-row'}, ce('span', {}, ct('Minuto esperado de actualizacion (0-59)')));
+    autoTimingBox.appendChild(ce('div', {className: 'scan-options-title'}, ct('Probe window')));
+    const expectedRow = ce('label', {className: 'scan-auto-row'}, ce('span', {}, ct('Expected update minute (0-59)')));
     expectedRow.appendChild(autoExpectedMinute);
-    const leadRow = ce('label', {className: 'scan-auto-row'}, ce('span', {}, ct('Minutos de ventaja (sondear antes)')));
+    const leadRow = ce('label', {className: 'scan-auto-row'}, ce('span', {}, ct('Lead minutes (probe earlier)')));
     leadRow.appendChild(autoLeadMinutes);
-    const windowRow = ce('label', {className: 'scan-auto-row'}, ce('span', {}, ct('Ventana maxima despues (min)')));
+    const windowRow = ce('label', {className: 'scan-auto-row'}, ce('span', {}, ct('Max window after (min)')));
     windowRow.appendChild(autoMaxWindowMin);
-    const probeRow = ce('div', {className: 'scan-auto-row'}, ce('span', {}, ct('Sondear cada')));
+    const probeRow = ce('div', {className: 'scan-auto-row'}, ce('span', {}, ct('Probe every')));
     probeRow.appendChild(probeInputs);
     autoTimingBox.appendChild(expectedRow);
     autoTimingBox.appendChild(leadRow);
@@ -2422,7 +2427,7 @@ function buildPanel() {
     autoTimingBox.appendChild(autoValidationMsg);
 
     const autoSentinelBox = ce('div', {className: 'scan-auto-group'});
-    autoSentinelBox.appendChild(ce('div', {className: 'scan-options-title'}, ct('Casa centinela')));
+    autoSentinelBox.appendChild(ce('div', {className: 'scan-options-title'}, ct('Sentinel house')));
     const autoSentinelInputs = new Map<AutoScanSentinels, HTMLInputElement>();
     const autoSentinelList = ce('div', {className: 'scan-modes scan-auto-modes'});
 
@@ -2430,7 +2435,7 @@ function buildPanel() {
     sentinelCurrentInput.addEventListener('change', () => {
         persistAutoScan({sentinels: 'current'});
     });
-    const autoSentinelCurrentText = ce('span', {}, ct('Mi reino actual'));
+    const autoSentinelCurrentText = ce('span', {}, ct('My current realm'));
     const sentinelCurrentLabel = ce('label', {}, sentinelCurrentInput);
     sentinelCurrentLabel.appendChild(autoSentinelCurrentText);
     autoSentinelInputs.set('current', sentinelCurrentInput);
@@ -2439,7 +2444,7 @@ function buildPanel() {
     sentinelAllInput.addEventListener('change', () => {
         persistAutoScan({sentinels: 'all'});
     });
-    const autoSentinelAllText = ce('span', {}, ct('Todos los reinos escaneados'));
+    const autoSentinelAllText = ce('span', {}, ct('All scanned realms'));
     const sentinelAllLabel = ce('label', {}, sentinelAllInput);
     sentinelAllLabel.appendChild(autoSentinelAllText);
     autoSentinelInputs.set('all', sentinelAllInput);
@@ -2452,7 +2457,7 @@ function buildPanel() {
         persistAutoScan({sentinels: 'rulesets'});
     });
     const sentinelRulesetsLabel = ce('label', {}, sentinelRulesetsInput);
-    sentinelRulesetsLabel.appendChild(ct('Solo los rulesets elegidos'));
+    sentinelRulesetsLabel.appendChild(ct('Selected rulesets only'));
     autoSentinelInputs.set('rulesets', sentinelRulesetsInput);
     autoSentinelList.appendChild(sentinelRulesetsLabel);
     autoSentinelBox.appendChild(autoSentinelList);
@@ -2462,12 +2467,12 @@ function buildPanel() {
     FOREVER_RULESET_DEFS.forEach(def => {
         const check = ce('input', {type: 'checkbox', value: def.slug, name: 'scan-auto-ruleset'}) as HTMLInputElement;
         const label = ce('label', {className: 'scan-auto-ruleset'}, check);
-        label.appendChild(ct(def.upcoming ? `${def.label} (proximamente)` : def.label));
+        label.appendChild(ct(def.upcoming ? `${def.label} (coming soon)` : def.label));
         if (def.upcoming) {
             check.disabled = true;
             check.checked = false;
             label.classList.add('disabled');
-            label.title = 'Aun no disponible (Blizzard todavia no publica casas de subastas de Hardcore).';
+            label.title = 'Not yet available (Blizzard has not published Hardcore auction houses yet).';
         } else {
             const slug = def.slug as ForeverRulesetSlug;
             autoRulesetChecks.set(slug, check);
@@ -2489,13 +2494,13 @@ function buildPanel() {
     autoSentinelBox.appendChild(autoRulesetsOptionWrap);
 
     const autoNotifyBox = ce('div', {className: 'scan-auto-group scan-auto-notify-box'});
-    autoNotifyBox.appendChild(ce('div', {className: 'scan-options-title'}, ct('Avisos y sonido')));
+    autoNotifyBox.appendChild(ce('div', {className: 'scan-options-title'}, ct('Alerts & sound')));
 
-    const autoNotifyPermBadge = ce('span', {className: 'scan-auto-perm-badge'}, ct('Pendiente'));
+    const autoNotifyPermBadge = ce('span', {className: 'scan-auto-perm-badge'}, ct('Pending'));
     const autoNotifyPermBtn = ce('button', {
         type: 'button',
         className: 'scan-auto-perm-btn',
-    }, ct('Permitir notificaciones'));
+    }, ct('Allow notifications'));
     autoNotifyPermBtn.addEventListener('click', async () => {
         unlockAudioContext();
         my.autoNotifyTestFeedback = '';
@@ -2506,13 +2511,13 @@ function buildPanel() {
         try {
             const perm = await Notification.requestPermission();
             if (perm === 'granted') {
-                my.autoNotifyTestFeedback = 'Permiso concedido. Las notificaciones nativas están listas.';
+                my.autoNotifyTestFeedback = 'Permission granted. Native notifications are ready.';
                 await persistAutoScan({notifyBrowser: true});
             } else if (perm === 'denied') {
-                my.autoNotifyTestFeedback = 'Permiso bloqueado en el navegador.';
+                my.autoNotifyTestFeedback = 'Permission blocked in the browser.';
                 renderPanel();
             } else {
-                my.autoNotifyTestFeedback = 'Permiso aún pendiente.';
+                my.autoNotifyTestFeedback = 'Permission still pending.';
                 renderPanel();
             }
         } catch {
@@ -2520,7 +2525,7 @@ function buildPanel() {
         }
     });
     const autoNotifyPermRow = ce('div', {className: 'scan-auto-perm-row'});
-    autoNotifyPermRow.appendChild(ce('span', {className: 'scan-auto-perm-label'}, ct('Permiso de Windows / navegador:')));
+    autoNotifyPermRow.appendChild(ce('span', {className: 'scan-auto-perm-label'}, ct('Windows / browser permission:')));
     autoNotifyPermRow.appendChild(autoNotifyPermBadge);
     autoNotifyPermRow.appendChild(autoNotifyPermBtn);
     const autoNotifyPermHelp = ce('small', {className: 'scan-auto-perm-help'});
@@ -2547,7 +2552,7 @@ function buildPanel() {
         await persistAutoScan({notifyBrowser: autoNotifyCheck.checked});
     });
     const autoNotifyLabel = ce('label', {className: 'scan-auto-notify'}, autoNotifyCheck);
-    autoNotifyLabel.appendChild(ct('Notificación nativa con sonido (funciona en segundo plano)'));
+    autoNotifyLabel.appendChild(ct('Native notification with sound (works in background)'));
 
     const autoNotifySoundCheck = ce('input', {type: 'checkbox', name: 'scan-auto-notify-sound'}) as HTMLInputElement;
     autoNotifySoundCheck.addEventListener('change', () => {
@@ -2556,7 +2561,7 @@ function buildPanel() {
         persistAutoScan({notifySound: autoNotifySoundCheck.checked});
     });
     const autoNotifySoundLabel = ce('label', {className: 'scan-auto-notify'}, autoNotifySoundCheck);
-    autoNotifySoundLabel.appendChild(ct('Sonido de respaldo (beep corto en navegador)'));
+    autoNotifySoundLabel.appendChild(ct('Fallback sound (short browser beep)'));
 
     const autoNotifyVolume = ce('input', {
         type: 'range',
@@ -2580,14 +2585,14 @@ function buildPanel() {
             persistAutoScan({notifyVolume: val});
         }
     });
-    const autoNotifyVolumeRow = ce('label', {className: 'scan-auto-volume-row'}, ce('span', {}, ct('Volumen del beep')));
+    const autoNotifyVolumeRow = ce('label', {className: 'scan-auto-volume-row'}, ce('span', {}, ct('Beep volume')));
     autoNotifyVolumeRow.appendChild(autoNotifyVolume);
     autoNotifyVolumeRow.appendChild(autoNotifyVolumeValue);
 
     const autoNotifyTestBtn = ce('button', {
         type: 'button',
         className: 'scan-auto-test-notify',
-    }, ct('Probar notificación'));
+    }, ct('Test notification'));
     autoNotifyTestBtn.addEventListener('click', () => {
         unlockAudioContext();
         const perm = getNotificationPermissionState();
@@ -2595,8 +2600,8 @@ function buildPanel() {
         let sentNative = false;
         if (my.autoScan.notifyBrowser && perm === 'granted') {
             sentNative = fireNativeNotification(
-                `Goblin Exchange (${productLabel}) — Prueba`,
-                'Aviso de prueba: recibirás notificaciones nativas cuando Blizzard publique datos nuevos.',
+                `Goblin Exchange (${productLabel}) — Test`,
+                'Test alert: you will receive native notifications when Blizzard publishes new data.',
                 `goblin-test-${Date.now()}`,
             );
         }
@@ -2605,23 +2610,23 @@ function buildPanel() {
             : false;
 
         if (sentNative && playedSound) {
-            my.autoNotifyTestFeedback = 'Notificación nativa y sonido de prueba enviados.';
+            my.autoNotifyTestFeedback = 'Test native notification and sound sent.';
         } else if (sentNative) {
-            my.autoNotifyTestFeedback = 'Notificación nativa de prueba enviada.';
+            my.autoNotifyTestFeedback = 'Test native notification sent.';
         } else if (playedSound) {
             if (my.autoScan.notifyBrowser && perm === 'default') {
-                my.autoNotifyTestFeedback = 'Sonido reproducido. Pulsa "Permitir notificaciones" para activar también el aviso nativo.';
+                my.autoNotifyTestFeedback = 'Sound played. Click "Allow notifications" to enable native alerts as well.';
             } else if (my.autoScan.notifyBrowser && perm === 'denied') {
-                my.autoNotifyTestFeedback = 'Sonido reproducido (notificaciones nativas bloqueadas en el navegador).';
+                my.autoNotifyTestFeedback = 'Sound played (native notifications are blocked in the browser).';
             } else {
-                my.autoNotifyTestFeedback = 'Sonido de prueba reproducido.';
+                my.autoNotifyTestFeedback = 'Test sound played.';
             }
         } else if (my.autoScan.notifyBrowser && perm === 'default') {
-            my.autoNotifyTestFeedback = 'Permiso pendiente: pulsa "Permitir notificaciones" primero o activa el sonido de respaldo.';
+            my.autoNotifyTestFeedback = 'Permission pending: click "Allow notifications" first or enable the fallback sound.';
         } else if (my.autoScan.notifyBrowser && perm === 'denied') {
-            my.autoNotifyTestFeedback = 'Las notificaciones están bloqueadas en el navegador.';
+            my.autoNotifyTestFeedback = 'Notifications are blocked in the browser.';
         } else {
-            my.autoNotifyTestFeedback = 'Activa la notificación nativa o el sonido de respaldo (volumen > 0) para probar.';
+            my.autoNotifyTestFeedback = 'Enable native notification or fallback sound (volume > 0) to test.';
         }
         renderPanel();
     });
@@ -2641,7 +2646,7 @@ function buildPanel() {
     const autoErrorLine = ce('div', {className: 'scan-error scan-auto-error'});
     autoErrorLine.style.display = 'none';
 
-    const autoProbeBtn = ce('button', {type: 'button', className: 'scan-start'}, ct('Comprobar ahora'));
+    const autoProbeBtn = ce('button', {type: 'button', className: 'scan-start'}, ct('Check now'));
     autoProbeBtn.addEventListener('click', async () => {
         const regionCode = activeRegion();
         const sameRegionBusy = (isRunning() && my.status?.scan?.region === regionCode)
@@ -2661,13 +2666,13 @@ function buildPanel() {
             await poll();
         }
     });
-    const autoCloseBtn = ce('button', {type: 'button', className: 'scan-close'}, ct('Cerrar'));
+    const autoCloseBtn = ce('button', {type: 'button', className: 'scan-close'}, ct('Close'));
     autoCloseBtn.addEventListener('click', () => togglePanel(false));
     const autoActions = ce('div', {className: 'scan-actions'}, autoProbeBtn);
     autoActions.appendChild(autoCloseBtn);
 
     const autoNote = ce('div', {className: 'scan-note'}, ct(
-        'Usa sondeo condicional (If-Modified-Since) sobre la casa centinela sin descargar ni parsear los datos si Blizzard no publico cambios. Funciona en segundo plano incluso con la pestana cerrada.'
+        'Uses conditional probing (If-Modified-Since) on the sentinel house without downloading or parsing data if Blizzard has not published updates. Runs in the background even when the tab is closed.'
     ));
 
     tabAuto.appendChild(autoEnvOverride);
@@ -2749,7 +2754,7 @@ function onClearFinished(clear: ClearProgress) {
     my.lastHandledClearFinishedAt = clear.finishedAt ?? Date.now();
 
     if (clear.phase === 'error') {
-        my.error = clear.error || 'Error al borrar los datos guardados.';
+        my.error = clear.error || 'Error clearing saved data.';
         my.resultMessage = '';
     } else {
         my.error = '';
@@ -2801,7 +2806,7 @@ async function poll() {
         if (strip) {
             strip.style.display = 'none';
         }
-        my.error = 'No se pudo contactar con el servidor local de escaneo.';
+        my.error = 'Could not contact the local scan server.';
         renderPanel();
         syncElapsedTimer();
         my.pollInFlight = false;
@@ -2809,7 +2814,7 @@ async function poll() {
         return;
     }
 
-    if (my.error === 'No se pudo contactar con el servidor local de escaneo.') {
+    if (my.error === 'Could not contact the local scan server.') {
         my.error = '';
     }
     renderAll();

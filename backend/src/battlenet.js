@@ -429,7 +429,7 @@ module.exports = function () {
         loadCredentialsFileIfNeeded();
         if (!process.env.BATTLE_NET_KEY || !process.env.BATTLE_NET_SECRET) {
             throw new Error(
-                'Faltan BATTLE_NET_KEY y/o BATTLE_NET_SECRET. Configuralos en el archivo "credentials" o ejecuta start.bat.'
+                'Missing BATTLE_NET_KEY and/or BATTLE_NET_SECRET. Configure them in the "credentials" file or run start.bat.'
             );
         }
 

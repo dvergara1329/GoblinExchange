@@ -131,8 +131,8 @@ const RULESET_LABELS: Record<string, string> = {
 };
 
 const SIDE_LABELS: Record<FlipHouseSide, string> = {
-    alliance: 'Alianza',
-    horde: 'Horda',
+    alliance: 'Alliance',
+    horde: 'Horde',
     neutral: 'Blackwater (Neutral)',
 };
 
@@ -260,16 +260,16 @@ function syncNeutralFlipVisual(active: boolean) {
         if (!available) {
             delete btn.dataset.active;
             btn.dataset.unavailable = '1';
-            btn.dataset.simpleTooltip = 'Flip Neutral: solo disponible en WoW Forever (Retail tiene una sola AH unificada)';
+            btn.dataset.simpleTooltip = 'Neutral Flip: only available in WoW Forever (Retail has a single unified AH)';
         } else {
             delete btn.dataset.unavailable;
             if (effectiveActive) {
                 const cfg = readNeutralFlipFiltersFromUI();
                 btn.dataset.active = '1';
-                btn.dataset.simpleTooltip = `Flip Neutral: ACTIVO (${SIDE_LABELS[cfg.buySide]} → ${SIDE_LABELS[cfg.sellSide]})`;
+                btn.dataset.simpleTooltip = `Neutral Flip: ACTIVE (${SIDE_LABELS[cfg.buySide]} → ${SIDE_LABELS[cfg.sellSide]})`;
             } else {
                 delete btn.dataset.active;
-                btn.dataset.simpleTooltip = 'Flip Neutral: inactivo (clic para configurar)';
+                btn.dataset.simpleTooltip = 'Neutral Flip: inactive (click to configure)';
             }
         }
     }
@@ -283,7 +283,7 @@ function syncNeutralFlipVisual(active: boolean) {
     }
     const stateLabel = qs('.main .search-bar .neutral-flip-panel .nf-mode-state') as HTMLElement | null;
     if (stateLabel) {
-        stateLabel.textContent = effectiveActive ? 'Activo' : 'Inactivo';
+        stateLabel.textContent = effectiveActive ? 'Active' : 'Inactive';
         stateLabel.dataset.active = effectiveActive ? '1' : '0';
     }
 }
@@ -292,14 +292,14 @@ function renderPersonalFlipListUI() {
     const countEl = qs('.main .search-bar .neutral-flip-panel .nf-personal-count') as HTMLElement | null;
     const listEl = qs('.main .search-bar .neutral-flip-panel .nf-personal-list') as HTMLElement | null;
     if (countEl) {
-        countEl.textContent = `${cachedPersonalFlipItems.length} ${cachedPersonalFlipItems.length === 1 ? 'ítem' : 'ítems'}`;
+        countEl.textContent = `${cachedPersonalFlipItems.length} ${cachedPersonalFlipItems.length === 1 ? 'item' : 'items'}`;
     }
     if (!listEl) {
         return;
     }
     ee(listEl);
     if (cachedPersonalFlipItems.length === 0) {
-        listEl.appendChild(ce('div', {className: 'nf-personal-empty'}, ct('Sin ítems guardados. Pega IDs o nombres arriba o importa un .txt/.csv.')));
+        listEl.appendChild(ce('div', {className: 'nf-personal-empty'}, ct('No saved items. Paste IDs or names above or import a .txt/.csv file.')));
         return;
     }
     for (const entry of cachedPersonalFlipItems) {
@@ -315,7 +315,7 @@ function renderPersonalFlipListUI() {
         const removeBtn = ce('button', {
             type: 'button',
             className: 'nf-chip-remove',
-            title: `Quitar ${label}`,
+            title: `Remove ${label}`,
         }, ct('×'));
         removeBtn.addEventListener('click', event => {
             event.preventDefault();
@@ -359,7 +359,7 @@ function refreshNeutralFlipPanelContext() {
 
     const cutNote = qs('.main .search-bar .neutral-flip-panel .nf-cut-note') as HTMLElement | null;
     if (cutNote) {
-        cutNote.textContent = `Corte aplicado al vender en ${SIDE_LABELS[cfg.sellSide]}: ${cutPct}%`;
+        cutNote.textContent = `Cut applied when selling on ${SIDE_LABELS[cfg.sellSide]}: ${cutPct}%`;
     }
 
     const statusEl = qs('.main .search-bar .neutral-flip-panel .nf-route-status') as HTMLElement | null;
@@ -372,14 +372,14 @@ function refreshNeutralFlipPanelContext() {
         const buyName = buyRealm ? `${rulesetLabel} ${SIDE_LABELS[cfg.buySide]}` : SIDE_LABELS[cfg.buySide];
         const sellName = sellRealm ? `${rulesetLabel} ${SIDE_LABELS[cfg.sellSide]}` : SIDE_LABELS[cfg.sellSide];
         if (!buyRealm || !sellRealm) {
-            statusEl.textContent = `Ruleset ${rulesetLabel}: casas no disponibles.`;
+            statusEl.textContent = `Ruleset ${rulesetLabel}: auction houses unavailable.`;
             statusEl.dataset.warn = '1';
             if (scanBothBtn) scanBothBtn.style.display = 'none';
         } else if (lastStatus && (!buyScanned || !sellScanned)) {
             const missing: string[] = [];
             if (!buyScanned) missing.push(SIDE_LABELS[cfg.buySide]);
             if (!sellScanned) missing.push(SIDE_LABELS[cfg.sellSide]);
-            statusEl.textContent = `${buyName} → ${sellName} · Falta escaneo en: ${missing.join(' y ')}`;
+            statusEl.textContent = `${buyName} → ${sellName} · Missing scan for: ${missing.join(' and ')}`;
             statusEl.dataset.warn = '1';
             if (scanBothBtn) scanBothBtn.style.display = '';
         } else {
@@ -555,7 +555,7 @@ async function startScanForBothFlipHouses(buyRealm: Types.Realm, sellRealm: Type
         document.dispatchEvent(new CustomEvent('undermine:open-scan'));
     } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        alert(`No se pudo iniciar el escaneo de ambas casas: ${msg}`);
+        alert(`Could not start scan for both auction houses: ${msg}`);
     }
 }
 
@@ -572,10 +572,10 @@ function syncDealsModeVisual(active: boolean) {
     if (btn) {
         if (active) {
             btn.dataset.active = '1';
-            btn.dataset.simpleTooltip = 'Modo Deals: ACTIVO (clic para configurar)';
+            btn.dataset.simpleTooltip = 'Deals Mode: ACTIVE (click to configure)';
         } else {
             delete btn.dataset.active;
-            btn.dataset.simpleTooltip = 'Modo Deals: inactivo (clic para configurar)';
+            btn.dataset.simpleTooltip = 'Deals Mode: inactive (click to configure)';
         }
     }
     const bar = qs('.main .search-bar') as HTMLElement | null;
@@ -588,7 +588,7 @@ function syncDealsModeVisual(active: boolean) {
     }
     const stateLabel = qs('.main .search-bar .deals-panel .deals-mode-state') as HTMLElement | null;
     if (stateLabel) {
-        stateLabel.textContent = active ? 'Activo' : 'Inactivo';
+        stateLabel.textContent = active ? 'Active' : 'Inactive';
         stateLabel.dataset.active = active ? '1' : '0';
     }
 }
@@ -832,7 +832,7 @@ function showCopyToast(name: string, clientX?: number, clientY?: number, row?: H
     window.clearTimeout(copyToastTimer);
     ee(copyToastEl);
     copyToastEl.appendChild(ce('span', {className: 'copy-toast-dot'}));
-    copyToastEl.appendChild(ct(`Copiado: ${name}`));
+    copyToastEl.appendChild(ct(`Copied: ${name}`));
 
     copyToastEl.classList.remove('visible');
     // Force reflow so rapid consecutive right-clicks restart the entrance transition cleanly.
@@ -979,8 +979,8 @@ function buildTiersSummaryElement(itemName: string, tiers: Types.ItemPriceTier[]
             summary.appendChild(ct(', '));
         }
         const prefix = idx === 0
-            ? `${qty.toLocaleString()} ${itemName} a `
-            : `${qty.toLocaleString()} a `;
+            ? `${qty.toLocaleString()} ${itemName} at `
+            : `${qty.toLocaleString()} at `;
         summary.appendChild(ct(prefix));
         summary.appendChild(tierPriceElement(price));
     }
@@ -1004,7 +1004,7 @@ function renderTiersBlock(
     if (sectionTitle) {
         const head = ce('div', {className: 'tiers-section-head'});
         head.appendChild(ce('span', {className: 'tiers-section-title'}, ct(sectionTitle)));
-        head.appendChild(ce('span', {className: 'tiers-section-total'}, ct(`${totalQty.toLocaleString()} disp.`)));
+        head.appendChild(ce('span', {className: 'tiers-section-total'}, ct(`${totalQty.toLocaleString()} avail.`)));
         block.appendChild(head);
     }
 
@@ -1016,9 +1016,9 @@ function renderTiersBlock(
         const table = ce('table', {className: 'tiers-table'});
         const thead = ce('thead');
         const headRow = ce('tr');
-        headRow.appendChild(ce('th', {className: 'col-qty'}, ct('Cant.')));
-        headRow.appendChild(ce('th', {className: 'col-price'}, ct('Precio')));
-        headRow.appendChild(ce('th', {className: 'col-cum'}, ct('Acum.')));
+        headRow.appendChild(ce('th', {className: 'col-qty'}, ct('Qty')));
+        headRow.appendChild(ce('th', {className: 'col-price'}, ct('Price')));
+        headRow.appendChild(ce('th', {className: 'col-cum'}, ct('Cumul.')));
         thead.appendChild(headRow);
         table.appendChild(thead);
 
@@ -1041,22 +1041,22 @@ function renderTiersBlock(
         if (hasMorePrices) {
             const extraPrices = data.totalPriceCount - tiers.length;
             const remainingQty = Math.max(0, totalQty - cumulative);
-            const priceLabel = extraPrices === 1 ? 'precio más' : 'precios más';
+            const priceLabel = extraPrices === 1 ? 'more price' : 'more prices';
             const remainingText = remainingQty > 0
-                ? `+${extraPrices.toLocaleString()} ${priceLabel} (${remainingQty.toLocaleString()} uds. restantes)`
+                ? `+${extraPrices.toLocaleString()} ${priceLabel} (${remainingQty.toLocaleString()} units left)`
                 : `+${extraPrices.toLocaleString()} ${priceLabel}`;
             block.appendChild(ce('div', {className: 'tiers-more'}, ct(remainingText)));
         }
     } else if (data.source === 'summary-only' && (data.minPrice || fallbackPrice)) {
         const minP = data.minPrice || fallbackPrice;
         const note = ce('div', {className: 'tiers-fallback'});
-        note.appendChild(ct('Desde '));
+        note.appendChild(ct('From '));
         note.appendChild(tierPriceElement(minP));
-        note.appendChild(ct(` · ${totalQty.toLocaleString()} disponibles`));
+        note.appendChild(ct(` · ${totalQty.toLocaleString()} available`));
         block.appendChild(note);
-        block.appendChild(ce('div', {className: 'tiers-hint'}, ct('Re-escanea el reino para ver todos los escalones de precio.')));
+        block.appendChild(ce('div', {className: 'tiers-hint'}, ct('Re-scan the realm to see all price tiers.')));
     } else {
-        block.appendChild(ce('div', {className: 'tiers-empty'}, ct('Sin subastas activas')));
+        block.appendChild(ce('div', {className: 'tiers-empty'}, ct('No active auctions')));
     }
 
     container.appendChild(block);
@@ -1076,9 +1076,9 @@ function bindSingleHouseTiersHover(
 
         const header = ce('div', {className: 'tiers-header'});
         header.appendChild(ce('span', {className: `tiers-item-name q${item.quality}`}, ct(itemDisplayName)));
-        header.appendChild(ce('span', {className: 'tiers-total-badge'}, ct(`${fallbackQty.toLocaleString()} disp.`)));
+        header.appendChild(ce('span', {className: 'tiers-total-badge'}, ct(`${fallbackQty.toLocaleString()} avail.`)));
         tip.appendChild(header);
-        tip.appendChild(ce('div', {className: 'tiers-loading'}, ct('Cargando escalones…')));
+        tip.appendChild(ce('div', {className: 'tiers-loading'}, ct('Loading tiers…')));
 
         tip.classList.add('visible');
         positionTiersTooltip(triggerEl);
@@ -1091,7 +1091,7 @@ function bindSingleHouseTiersHover(
             const totalQty = data.totalQuantity > 0 ? data.totalQuantity : fallbackQty;
             const nextHeader = ce('div', {className: 'tiers-header'});
             nextHeader.appendChild(ce('span', {className: `tiers-item-name q${item.quality}`}, ct(itemDisplayName)));
-            nextHeader.appendChild(ce('span', {className: 'tiers-total-badge'}, ct(`${totalQty.toLocaleString()} disp.`)));
+            nextHeader.appendChild(ce('span', {className: 'tiers-total-badge'}, ct(`${totalQty.toLocaleString()} avail.`)));
             tiersTooltipEl.appendChild(nextHeader);
 
             renderTiersBlock(tiersTooltipEl, null, data, itemDisplayName, fallbackPrice, fallbackQty);
@@ -1132,7 +1132,7 @@ function bindNeutralFlipTiersHover(
         const header = ce('div', {className: 'tiers-header'});
         header.appendChild(ce('span', {className: `tiers-item-name q${item.quality}`}, ct(itemDisplayName)));
         tip.appendChild(header);
-        tip.appendChild(ce('div', {className: 'tiers-loading'}, ct('Cargando escalones…')));
+        tip.appendChild(ce('div', {className: 'tiers-loading'}, ct('Loading tiers…')));
 
         tip.classList.add('visible');
         positionTiersTooltip(triggerEl);
@@ -1146,8 +1146,8 @@ function bindNeutralFlipTiersHover(
             nextHeader.appendChild(ce('span', {className: `tiers-item-name q${item.quality}`}, ct(itemDisplayName)));
             tiersTooltipEl.appendChild(nextHeader);
 
-            renderTiersBlock(tiersTooltipEl, `Compra · ${buyLabel}`, buy, itemDisplayName, buyPrice, buyQty);
-            renderTiersBlock(tiersTooltipEl, `Venta · ${sellLabel}`, sell, itemDisplayName, sellPrice, sellQty);
+            renderTiersBlock(tiersTooltipEl, `Buy · ${buyLabel}`, buy, itemDisplayName, buyPrice, buyQty);
+            renderTiersBlock(tiersTooltipEl, `Sell · ${sellLabel}`, sell, itemDisplayName, sellPrice, sellQty);
             positionTiersTooltip(triggerEl);
         });
     };
@@ -2045,7 +2045,7 @@ const Search = {
                     ce('tbody', {}, ce(
                         'tr',
                         {className: 'message'},
-                        ce('td', {}, ct(`No se encontraron casas de subastas activas para el ruleset ${rulesetLabel}.`)),
+                        ce('td', {}, ct(`No active auction houses found for ruleset ${rulesetLabel}.`)),
                     )),
                 ));
                 return;
@@ -2436,7 +2436,7 @@ function renderDealsSectionRows(section: DealsSection, tbody: HTMLTableSectionEl
         const moreTr = ce(
             'tr',
             {className: 'message deals-section-more'},
-            ce('td', {colSpan}, ct(`Mostrando los primeros ${MAX_RESULTS_SHOWN.toLocaleString()} de ${section.rows.length.toLocaleString()} deals en ${section.name}.`)),
+            ce('td', {colSpan}, ct(`Showing the first ${MAX_RESULTS_SHOWN.toLocaleString()} of ${section.rows.length.toLocaleString()} deals in ${section.name}.`)),
         );
         tbody.insertBefore(moreTr, insertBeforeNode);
     }
@@ -2531,7 +2531,7 @@ function createRestricted(contents: Node): HTMLSpanElement {
 }
 
 function createOpenScanButton(): HTMLButtonElement {
-    const btn = ce('button', {type: 'button', className: 'scan-open-inline'}, ct('Abrir Scan'));
+    const btn = ce('button', {type: 'button', className: 'scan-open-inline'}, ct('Open Scan'));
     btn.addEventListener('click', event => {
         event.preventDefault();
         event.stopPropagation();
@@ -2542,7 +2542,7 @@ function createOpenScanButton(): HTMLButtonElement {
 }
 
 function createOpenDealsButton(): HTMLButtonElement {
-    const btn = ce('button', {type: 'button', className: 'scan-open-inline'}, ct('Ajustar Deals'));
+    const btn = ce('button', {type: 'button', className: 'scan-open-inline'}, ct('Adjust Deals'));
     btn.addEventListener('click', event => {
         event.preventDefault();
         event.stopPropagation();
@@ -2553,7 +2553,7 @@ function createOpenDealsButton(): HTMLButtonElement {
 }
 
 function createOpenNeutralFlipButton(): HTMLButtonElement {
-    const btn = ce('button', {type: 'button', className: 'scan-open-inline'}, ct('Ajustar Flip'));
+    const btn = ce('button', {type: 'button', className: 'scan-open-inline'}, ct('Adjust Flip'));
     btn.addEventListener('click', event => {
         event.preventDefault();
         event.stopPropagation();
@@ -2564,7 +2564,7 @@ function createOpenNeutralFlipButton(): HTMLButtonElement {
 }
 
 function createScanBothHousesButton(buyRealm: Types.Realm, sellRealm: Types.Realm): HTMLButtonElement {
-    const btn = ce('button', {type: 'button', className: 'scan-open-inline'}, ct('Escanear ambas casas'));
+    const btn = ce('button', {type: 'button', className: 'scan-open-inline'}, ct('Scan both houses'));
     btn.addEventListener('click', event => {
         event.preventDefault();
         event.stopPropagation();
@@ -2605,7 +2605,7 @@ function createNeutralFlipRow(
         const rowLink = document.createElement('a') as WowheadAnchor;
         const fixes: ((html: string, type: number, typeId: string, element: HTMLAnchorElement) => string)[] = [];
         const profitLine = `${profit >= 0 ? '+' : '-'}${formatMoneyPlain(profit)} (${formatFlipMarginPct(marginPct)})`;
-        fixes.push(html => html + `<div class="q2">Flip: Comprar ${formatMoneyPlain(buyPrice)} → Vender ${formatMoneyPlain(sellPrice)} (neto ${formatMoneyPlain(netSell)} tras ${cutPct}%) = ${profitLine}</div>`);
+        fixes.push(html => html + `<div class="q2">Flip: Buy ${formatMoneyPlain(buyPrice)} → Sell ${formatMoneyPlain(sellPrice)} (net ${formatMoneyPlain(netSell)} after ${cutPct}%) = ${profitLine}</div>`);
 
         if (canHover()) {
             if (item.id === ITEM_PET_CAGE) {
@@ -2685,7 +2685,7 @@ function createNeutralFlipRow(
     {
         const td = document.createElement('td');
         td.className = 'price flip-sell';
-        td.title = `Venta bruta: ${formatMoneyPlain(sellPrice)} · Neto tras corte ${cutPct}%: ${formatMoneyPlain(netSell)}`;
+        td.title = `Gross sell: ${formatMoneyPlain(sellPrice)} · Net after ${cutPct}% cut: ${formatMoneyPlain(netSell)}`;
         td.appendChild(priceElement(sellPrice));
         tr.appendChild(td);
     }
@@ -2716,7 +2716,7 @@ function createNeutralFlipRow(
             bindNeutralFlipTiersHover(trigger, item, displayItemName, meta, buyPrice, buyQty, sellPrice, sellQty);
             td.appendChild(trigger);
         } else {
-            td.title = `Disponible en compra: ${buyQty.toLocaleString()} · En venta: ${sellQty.toLocaleString()}`;
+            td.title = `Available to buy: ${buyQty.toLocaleString()} · Available on sell side: ${sellQty.toLocaleString()}`;
             td.appendChild(ct(stockText));
         }
 
@@ -2762,11 +2762,11 @@ async function showNeutralFlipList(
     thead.appendChild(headerTr);
 
     const colDefs: Array<{pos: SortableColumn; name: string; label: string}> = [
-        {pos: 1, name: 'flip-buy', label: 'Comprar'},
+        {pos: 1, name: 'flip-buy', label: 'Buy'},
         {pos: 2, name: 'name', label: 'Name'},
-        {pos: 3, name: 'flip-sell', label: 'Vender'},
-        {pos: 4, name: 'flip-profit', label: 'Profit neto'},
-        {pos: 5, name: 'flip-stock', label: 'Stock (C/V)'},
+        {pos: 3, name: 'flip-sell', label: 'Sell'},
+        {pos: 4, name: 'flip-profit', label: 'Net Profit'},
+        {pos: 5, name: 'flip-stock', label: 'Stock (B/S)'},
     ];
     for (const col of colDefs) {
         const td = ce('td', {dataset: {colPos: col.pos, colName: col.name}}, ct(col.label));
@@ -2830,7 +2830,7 @@ async function showNeutralFlipList(
         if (favoriteRows.length > 0) {
             sections.push({
                 key: 'favorites',
-                name: 'Favoritos',
+                name: 'Favorites',
                 isFavorites: true,
                 rows: favoriteRows,
             });
@@ -2851,7 +2851,7 @@ async function showNeutralFlipList(
             if (bucket.length > 0) {
                 sections.push({
                     key: String(cls),
-                    name: `Otros (${cls})`,
+                    name: `Other (${cls})`,
                     rows: bucket,
                 });
             }
@@ -2866,34 +2866,34 @@ async function showNeutralFlipList(
         const td = ce('td', {colSpan});
         tbody.appendChild(ce('tr', {className: 'message neutral-flip-banner'}, td));
         if (!Items.hasCatalogData()) {
-            td.appendChild(ct('Faltan los datos del catálogo de WoW Forever (frontend/json/forever/).'));
+            td.appendChild(ct('Missing WoW Forever catalog data (frontend/json/forever/).'));
         } else if (!meta.buyHasData || !meta.sellHasData) {
             const missing: string[] = [];
             if (!meta.buyHasData) missing.push(`${meta.rulesetLabel} ${buyLabel}`);
             if (!meta.sellHasData) missing.push(`${meta.rulesetLabel} ${sellLabel}`);
-            td.appendChild(ct(`Faltan datos escaneados para ${missing.join(' y ')} en la ruta ${buyLabel} → ${sellLabel}. `));
+            td.appendChild(ct(`Missing scan data for ${missing.join(' and ')} on route ${buyLabel} → ${sellLabel}. `));
             td.appendChild(createScanBothHousesButton(meta.buyRealm, meta.sellRealm));
             td.appendChild(ct(' '));
             td.appendChild(createOpenNeutralFlipButton());
         } else if (meta.usePersonalList && meta.personalCount === 0) {
-            td.appendChild(ct('Activaste "Solo mi lista personal", pero tu lista está vacía. Agrega IDs o nombres en el panel Flip Neutral. '));
+            td.appendChild(ct('You enabled "Personal list only", but your list is empty. Add IDs or names in the Neutral Flip panel. '));
             td.appendChild(createOpenNeutralFlipButton());
         } else {
-            const extra = meta.combinedWithDeals ? ' (con filtros de Modo Deals activos)' : '';
-            td.appendChild(ct(`No se encontraron flips rentables en ${meta.rulesetLabel}: ${buyLabel} → ${sellLabel} (corte ${meta.cutPct}%)${extra} con los filtros actuales. `));
+            const extra = meta.combinedWithDeals ? ' (with Deals Mode filters active)' : '';
+            td.appendChild(ct(`No profitable flips found in ${meta.rulesetLabel}: ${buyLabel} → ${sellLabel} (${meta.cutPct}% cut)${extra} with the current filters. `));
             td.appendChild(createOpenNeutralFlipButton());
         }
     } else {
         const bannerTd = ce('td', {colSpan});
         const bannerWrap = ce('div', {className: 'nf-banner-inner'});
         bannerWrap.appendChild(ce('span', {className: 'nf-banner-pill nf-banner-route'}, ct(`${meta.rulesetLabel}: ${buyLabel} → ${sellLabel}`)));
-        bannerWrap.appendChild(ce('span', {className: 'nf-banner-pill'}, ct(`Corte venta: ${meta.cutPct}%`)));
+        bannerWrap.appendChild(ce('span', {className: 'nf-banner-pill'}, ct(`Sell cut: ${meta.cutPct}%`)));
         bannerWrap.appendChild(ce('span', {className: 'nf-banner-pill'}, ct(`${my.rows.length.toLocaleString()} ${my.rows.length === 1 ? 'flip' : 'flips'}`)));
         if (meta.combinedWithDeals) {
-            bannerWrap.appendChild(ce('span', {className: 'nf-banner-pill nf-banner-deals'}, ct('Modo Deals combinado')));
+            bannerWrap.appendChild(ce('span', {className: 'nf-banner-pill nf-banner-deals'}, ct('Combined with Deals Mode')));
         }
         if (meta.usePersonalList) {
-            bannerWrap.appendChild(ce('span', {className: 'nf-banner-pill nf-banner-personal'}, ct(`Lista personal (${meta.personalCount})`)));
+            bannerWrap.appendChild(ce('span', {className: 'nf-banner-pill nf-banner-personal'}, ct(`Personal list (${meta.personalCount})`)));
         }
         bannerWrap.appendChild(createOpenNeutralFlipButton());
         bannerTd.appendChild(bannerWrap);
@@ -2901,7 +2901,7 @@ async function showNeutralFlipList(
 
         if (!groupByCategory && my.rows.length > MAX_RESULTS_SHOWN) {
             tbody.appendChild(ce('tr', {className: 'message'}, ce('td', {colSpan}, ct(
-                `${my.rows.length.toLocaleString()} flips encontrados. Mostrando los primeros ${MAX_RESULTS_SHOWN.toLocaleString()}.`,
+                `${my.rows.length.toLocaleString()} flips found. Showing the first ${MAX_RESULTS_SHOWN.toLocaleString()}.`,
             ))));
         }
 
@@ -3120,30 +3120,30 @@ function createRow(
     } else if (noData) {
         tr.appendChild(td = document.createElement('td'));
         td.className = 'quantity q0 no-data';
-        let label = 'Sin datos';
-        let tooltip = 'Sin datos. Haz un nuevo escaneo en el panel Scan.';
+        let label = 'No data';
+        let tooltip = 'No data. Run a new scan in the Scan panel.';
         if (arbitrage && !hasArbitrageData) {
             if (isCommodity) {
-                label = 'Sin datos (commodity)';
-                tooltip = 'Sin datos. Haz un nuevo escaneo con "Incluir commodities" habilitado (los commodities son regionales y no aplican a Arbitrage Mode).';
+                label = 'No data (commodity)';
+                tooltip = 'No data. Run a new scan with "Include commodities" enabled (commodities are region-wide and do not apply to Arbitrage Mode).';
             } else {
-                label = 'Sin datos (haz un escaneo)';
-                tooltip = 'Sin datos. Haz un nuevo escaneo de reinos en el panel Scan.';
+                label = 'No data (run a scan)';
+                tooltip = 'No data. Run a new realm scan in the Scan panel.';
             }
         } else if (isCommodity) {
             if (!hasCommodityData) {
-                label = 'Sin datos (activa commodities)';
-                tooltip = 'Sin datos. Haz un nuevo escaneo con "Incluir commodities" habilitado en el panel Scan.';
+                label = 'No data (enable commodities)';
+                tooltip = 'No data. Run a new scan with "Include commodities" enabled in the Scan panel.';
             } else {
-                label = 'Sin datos';
-                tooltip = 'Sin datos en el ultimo escaneo. Haz un nuevo escaneo con "Incluir commodities" habilitado si es necesario.';
+                label = 'No data';
+                tooltip = 'No data in the latest scan. Run a new scan with "Include commodities" enabled if needed.';
             }
         } else if (!hasRealmData) {
-            label = 'Sin datos (haz un escaneo)';
-            tooltip = 'Sin datos. Haz un nuevo escaneo en el panel Scan.';
+            label = 'No data (run a scan)';
+            tooltip = 'No data. Run a new scan in the Scan panel.';
         } else {
-            label = 'Sin datos';
-            tooltip = 'Sin datos en el ultimo escaneo (sin subastas activas o categoria no escaneada).';
+            label = 'No data';
+            tooltip = 'No data in the latest scan (no active auctions or category not scanned).';
         }
         td.appendChild(ce('span', {className: 'no-data-label', title: tooltip}, ct(label)));
     } else {
@@ -3262,8 +3262,8 @@ async function findDeals(
                 if (target) {
                     ee(target);
                     const msg = needsFormatUpgrade
-                        ? 'Actualizando índice de deals a precisión exacta en copper...'
-                        : `Reconstruyendo índice de deals para incluir medianas menores a ${generatedFloor}g...`;
+                        ? 'Updating deals index to exact copper precision...'
+                        : `Rebuilding deals index to include medians below ${generatedFloor}g...`;
                     target.appendChild(ce(
                         'table',
                         {},
@@ -3447,7 +3447,7 @@ async function showItemList(
     const hasCommodityData = arbitrage ? false : !!realmState?.hasCommodityData;
     const hasArbitrageData = arbitrage ? Object.keys(regionState?.arbitrage ?? {}).length > 0 : true;
     const currentRealm = Realms.getCurrentRealm();
-    const currentRealmName = currentRealm?.name ?? 'este reino';
+    const currentRealmName = currentRealm?.name ?? 'this realm';
     const currentRegion = currentRealm?.region ?? Realms.getCurrentRegion();
     const hasRegionalCommodities = Auctions.hasRegionalCommodities(currentRegion);
 
@@ -3671,7 +3671,7 @@ async function showItemList(
 
             const itemKey = Items.stringifyKeyParts(item.id, item.bonusLevel, item.bonusSuffix);
             if (dealsFavoritesSet?.has(itemKey)) {
-                // Separate row generator so the favorite row renders independently in Favoritos AND its category.
+                // Separate row generator so the favorite row renders independently in Favorites AND its category.
                 dealsFavoriteRows.push(buildSortRow());
             }
         }
@@ -3682,7 +3682,7 @@ async function showItemList(
         if (dealsFavoriteRows.length > 0) {
             sections.push({
                 key: 'favorites',
-                name: 'Favoritos',
+                name: 'Favorites',
                 isFavorites: true,
                 rows: dealsFavoriteRows,
             });
@@ -3703,7 +3703,7 @@ async function showItemList(
             if (bucket.length > 0) {
                 sections.push({
                     key: String(cls),
-                    name: `Otros (${cls})`,
+                    name: `Other (${cls})`,
                     rows: bucket,
                 });
             }
@@ -3714,34 +3714,34 @@ async function showItemList(
     if (my.rows.length === 0) {
         tbody.appendChild(ce('tr', {className: 'message'}, td = ce('td', {colSpan: colSpan})));
         if (!Items.hasCatalogData() && Realms.getCurrentProduct() === Types.Product.Forever) {
-            td.appendChild(ct('Faltan los datos del catálogo de WoW Forever (frontend/json/forever/). Copia los archivos generados de Forever y recarga la página.'));
+            td.appendChild(ct('Missing WoW Forever catalog data (frontend/json/forever/). Copy the generated Forever files and reload the page.'));
         } else if (showingDeals) {
             const totalIndexed = my.dealsMeta?.totalIndexed ?? 0;
             if (totalIndexed === 0) {
-                td.appendChild(ct('No hay ofertas disponibles: aún no hay datos de subastas escaneados. Haz un nuevo escaneo en Scan. '));
+                td.appendChild(ct('No deals available: no auction data has been scanned yet. Run a new scan in Scan. '));
                 td.appendChild(createOpenScanButton());
             } else {
                 const staleHint = my.dealsMeta?.staleFloorGold != null
-                    ? ` (el índice actual conserva el piso anterior de ${my.dealsMeta.staleFloorGold}g hasta terminar el escaneo en curso)`
+                    ? ` (the current index still uses the previous ${my.dealsMeta.staleFloorGold}g floor until the active scan finishes)`
                     : '';
-                td.appendChild(ct(`Ningún deal coincide con los filtros actuales del panel Deals${groupDeals ? '' : ' en esta categoría'} (${totalIndexed.toLocaleString()} ítems indexados en la región)${staleHint}. `));
+                td.appendChild(ct(`No deals match the current Deals panel filters${groupDeals ? '' : ' in this category'} (${totalIndexed.toLocaleString()} items indexed in the region)${staleHint}. `));
                 td.appendChild(createOpenDealsButton());
                 td.appendChild(ct(' '));
                 td.appendChild(createOpenScanButton());
             }
         } else if (arbitrage && !hasArbitrageData) {
-            td.appendChild(ct('No hay datos de arbitraje guardados. Haz un nuevo escaneo en Scan para comparar precios entre mercados. '));
+            td.appendChild(ct('No arbitrage data saved. Run a new scan in Scan to compare prices across markets. '));
             td.appendChild(createOpenScanButton());
         } else if (itemsList.length > 0) {
-            const noun = itemsList.length === 1 ? 'ítem del catálogo coincide' : 'ítems del catálogo coinciden';
+            const noun = itemsList.length === 1 ? 'catalog item matches' : 'catalog items match';
             const hint = vendorFlip
                 ? (vendorProfitMinCopper > 0
-                    ? `ninguno tiene un profit por vendor de al menos ${formatMoneyPlain(vendorProfitMinCopper)}`
-                    : 'ninguno está listado por debajo de su precio de venta a vendedor')
+                    ? `none have a vendor profit of at least ${formatMoneyPlain(vendorProfitMinCopper)}`
+                    : 'none are listed below their vendor sell price')
                 : (arbitrage
-                    ? 'ninguno tiene datos activos en Modo Arbitraje'
-                    : `ninguno tiene subastas activas en este escaneo de ${currentRealmName}`);
-            td.appendChild(ct(`${itemsList.length} ${noun} con los filtros, pero ${hint}. `));
+                    ? 'none have active data in Arbitrage Mode'
+                    : `none have active auctions in this scan of ${currentRealmName}`);
+            td.appendChild(ct(`${itemsList.length} ${noun} your filters, but ${hint}. `));
             td.appendChild(createOpenScanButton());
         } else {
             td.appendChild(ct('No results found. Double-check your category and filter settings.'));
@@ -3749,19 +3749,19 @@ async function showItemList(
     } else {
         let bannerText = '';
         if (showingDeals && my.dealsMeta?.staleFloorGold != null) {
-            bannerText = `El índice de deals actual aún usa el mínimo anterior de ${my.dealsMeta.staleFloorGold}g (hay un escaneo en curso o no se pudo reconstruir ahora). Se actualizará automáticamente al finalizar el escaneo.`;
+            bannerText = `The current deals index still uses the previous ${my.dealsMeta.staleFloorGold}g minimum (a scan is running or it could not be rebuilt right now). It will update automatically when the scan completes.`;
         } else if (arbitrage && !hasArbitrageData) {
-            bannerText = 'Sin datos de arbitraje guardados (mostrando catalogo de items). Haz un nuevo escaneo en Scan para ver precios.';
+            bannerText = 'No arbitrage data saved (showing item catalog). Run a new scan in Scan to see prices.';
         } else if (!arbitrage && currentRealm?.upcoming && !hasRealmData) {
-            bannerText = `Sin datos: ${currentRealmName} todavía no ha salido. Cuando Blizzard lo abra podrás escanearlo en Scan.`;
+            bannerText = `No data: ${currentRealmName} has not been released yet. Once Blizzard opens it, you will be able to scan it in Scan.`;
         } else if (!arbitrage && !hasRealmData && !hasCommodityData) {
             bannerText = hasRegionalCommodities
-                ? `Sin datos de subastas para ${currentRealmName} (mostrando catalogo del juego). Haz un nuevo escaneo en Scan (con "Incluir commodities" si buscas commodities).`
-                : `Sin datos de subastas para ${currentRealmName} (mostrando catalogo del juego). Haz un nuevo escaneo en Scan para descargar subastas y commodities de esta casa.`;
+                ? `No auction data for ${currentRealmName} (showing game catalog). Run a new scan in Scan (with "Include commodities" if you are looking for commodities).`
+                : `No auction data for ${currentRealmName} (showing game catalog). Run a new scan in Scan to download auctions and commodities for this house.`;
         } else if (!arbitrage && hasRegionalCommodities && !hasCommodityData && shownHasMissingCommodity) {
-            bannerText = 'Commodities sin escanear: haz un nuevo escaneo con "Incluir commodities" habilitado para ver precios de materiales apilables.';
+            bannerText = 'Commodities not scanned: run a new scan with "Include commodities" enabled to see stackable material prices.';
         } else if (!arbitrage && !hasRealmData && hasCommodityData) {
-            bannerText = `${currentRealmName} no tiene datos escaneados todavia (solo commodities). Haz un nuevo escaneo en Scan para ver items del reino.`;
+            bannerText = `${currentRealmName} has no scanned data yet (commodities only). Run a new scan in Scan to see realm items.`;
         }
 
         if (bannerText) {

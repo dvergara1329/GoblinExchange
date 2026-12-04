@@ -44,8 +44,8 @@ const FOREVER_FACTION_ORDER: Record<string, number> = {
 };
 
 const FOREVER_FACTION_LABELS: Record<string, string> = {
-    [Types.FactionSlug.Alliance]: 'Alianza',
-    [Types.FactionSlug.Horde]: 'Horda',
+    [Types.FactionSlug.Alliance]: 'Alliance',
+    [Types.FactionSlug.Horde]: 'Horde',
     [Types.FactionSlug.Neutral]: 'Blackwater (Neutral)',
 };
 
@@ -85,7 +85,7 @@ function getRulesetKey(realm: Types.Realm): string {
 
 function getForeverRulesetGroupLabel(rulesetKey: string, upcoming?: boolean): string {
     const base = FOREVER_RULESET_LABELS[rulesetKey] || rulesetKey.toUpperCase();
-    return upcoming ? `${base} (aún sin salir)` : base;
+    return upcoming ? `${base} (not yet released)` : base;
 }
 
 function getForeverFactionLabel(faction?: Types.FactionSlug): string {
@@ -572,7 +572,7 @@ function setNames(names: Record<Types.RealmID, {name: string, category: string, 
             realm.name = factionLabel ? `${rulesetLabel} — ${factionLabel}` : rulesetLabel;
             delete realm.nativeName;
             realm.category = FOREVER_RULESET_LABELS[rulesetKey] || '';
-            realm.populationName = realm.upcoming ? 'Aún sin salir' : (popNames[realm.product]?.[realm.population] || '');
+            realm.populationName = realm.upcoming ? 'Not yet released' : (popNames[realm.product]?.[realm.population] || '');
             return;
         }
 

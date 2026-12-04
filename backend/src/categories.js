@@ -69,18 +69,18 @@ function parseCategories(input) {
         tokens = trimmed.split(',').map(s => s.trim()).filter(Boolean);
     } else if (Array.isArray(input)) {
         if (input.length === 0) {
-            throw new Error('Debes seleccionar al menos una categoria para escanear.');
+            throw new Error('You must select at least one category to scan.');
         }
         tokens = input.map(v => String(v).trim().toLowerCase()).filter(Boolean);
         if (tokens.includes('all') || tokens.includes('*')) {
             return null;
         }
     } else {
-        throw new Error('Parametro "categories" invalido.');
+        throw new Error('Invalid "categories" parameter.');
     }
 
     if (!tokens.length) {
-        throw new Error('Debes seleccionar al menos una categoria para escanear.');
+        throw new Error('You must select at least one category to scan.');
     }
 
     const classSet = new Set();
@@ -103,10 +103,10 @@ function parseCategories(input) {
     }
 
     if (unknown.length) {
-        throw new Error(`Categoria(s) desconocida(s): ${unknown.join(', ')}.`);
+        throw new Error(`Unknown ${unknown.length === 1 ? 'category' : 'categories'}: ${unknown.join(', ')}.`);
     }
     if (!classSet.size) {
-        throw new Error('Debes seleccionar al menos una categoria valida.');
+        throw new Error('You must select at least one valid category.');
     }
 
     const classIds = [...classSet].sort((a, b) => a - b);

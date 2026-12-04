@@ -314,7 +314,7 @@ const Auctions = {
             ee(updatedElement);
 
             if (realmState.snapshot === 0) {
-                updatedElement.appendChild(ct(realm.name + ': sin datos de subastas escaneados.'));
+                updatedElement.appendChild(ct(realm.name + ': no auction data scanned yet.'));
             } else if (Date.now() - realmState.snapshot > 2 * MS_HOUR) {
                 updatedElement.appendChild(ct(realm.name + ' last updated '));
                 updatedElement.appendChild(ce('span', {

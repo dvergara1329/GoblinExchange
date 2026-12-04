@@ -244,7 +244,7 @@ async function initLists(onlyRegion) {
                 continue;
             }
             if (err.code === 'ENOENT') {
-                throw new Error(`Faltan los datos de juego para "${product}" (${listPath}).`);
+                throw new Error(`Missing game data for "${product}" (${listPath}).`);
             }
             throw err;
         }
@@ -572,7 +572,7 @@ async function fetchRealmList(onlyRegion, loadedProducts = null) {
         rawList = await fs.readFile(listPath, 'utf8');
     } catch (err) {
         if (err.code === 'ENOENT') {
-            throw new Error(`No se encontro ${listPath}. Ejecuta primero "node backend/src/realmList.js" o usa start.bat.`);
+            throw new Error(`Could not find ${listPath}. Run "node backend/src/realmList.js" first or use start.bat.`);
         }
         throw err;
     }
@@ -689,7 +689,7 @@ async function runScan(args) {
         finishedAt: null,
         cancelled: false,
         error: null,
-        message: cleanBeforeScan ? 'Borrando datos antiguos...' : 'Preparando escaneo...',
+        message: cleanBeforeScan ? 'Clearing old data...' : 'Preparing scan...',
         commodities: includeCommodities,
         history: includeHistory,
         clean: cleanBeforeScan,
@@ -738,7 +738,7 @@ async function runScan(args) {
     if (!regions.includes(targetRegion)) {
         status.phase = 'error';
         status.error = 'invalid-region';
-        status.message = `Region no soportada: ${targetRegion}`;
+        status.message = `Unsupported region: ${targetRegion}`;
         logMsg(status.message);
         await finish(2);
     }
@@ -758,7 +758,7 @@ async function runScan(args) {
         if (e === 'Already running') {
             status.phase = 'error';
             status.error = 'already-running';
-            status.message = 'Ya hay otro escaner (main.js) en ejecucion. Cierralo e intentalo de nuevo.';
+            status.message = 'Another scanner process (main.js) is already running. Close it and try again.';
             logMsg(status.message);
             await finish(3);
         }
@@ -787,7 +787,7 @@ async function runScan(args) {
         if (!ids.length) {
             status.phase = 'error';
             status.error = 'no-realms';
-            status.message = 'No hay reinos validos para escanear.';
+            status.message = 'No valid realms to scan.';
             logMsg(status.message);
             runOnce.finish();
             await finish(2);
@@ -795,7 +795,7 @@ async function runScan(args) {
 
         if (cleanBeforeScan) {
             status.stage = 'cleaning';
-            status.message = 'Borrando datos antiguos de los reinos seleccionados...';
+            status.message = 'Clearing old data for selected realms...';
             report();
             const cleaned = await CleanData.cleanRealmData(ids, {
                 region: targetRegion,
@@ -810,10 +810,10 @@ async function runScan(args) {
                         bytesFreed: info.bytesFreed,
                     };
                     if (info.stage === 'updating-state') {
-                        status.message = 'Actualizando estado global antes de escanear...';
+                        status.message = 'Updating global state before scanning...';
                     } else if (info.total > 0) {
                         const shown = Math.min(info.total, info.done + (info.done < info.total ? 1 : 0));
-                        status.message = `Borrando datos antiguos: reino ${shown} de ${info.total}...`;
+                        status.message = `Clearing old data: realm ${shown} of ${info.total}...`;
                     }
                     report();
                 },
@@ -824,7 +824,7 @@ async function runScan(args) {
         }
 
         status.stage = 'authenticating';
-        status.message = 'Autenticando con Battle.net...';
+        status.message = 'Authenticating with Battle.net...';
         report();
         await api.authenticate();
 
@@ -887,7 +887,7 @@ async function runScan(args) {
                     logMsg("Error while processing realm", realmId);
                     console.log(error);
 
-                    return {outcome: 'error', snapshot: null, detail: error?.message ?? (error ? String(error) : 'fallo al procesar las subastas')};
+                    return {outcome: 'error', snapshot: null, detail: error?.message ?? (error ? String(error) : 'failed to process auctions')};
                 });
 
             const at = Date.now();
@@ -944,7 +944,7 @@ async function runScan(args) {
         if (okCount > 0 || cleanBeforeScan) {
             status.phase = 'deals';
             status.stage = 'rebuilding';
-            status.message = 'Reconstruyendo region y ofertas...';
+            status.message = 'Rebuilding region and deals index...';
             report();
             await updateDeals(targetRegion);
             const dealsAt = Date.now();
@@ -966,9 +966,9 @@ async function runScan(args) {
         status.phase = cancelRequested ? 'cancelled' : (okCount === 0 ? 'error' : 'done');
         status.stage = status.phase;
         if (okCount === 0 && !cancelRequested) {
-            status.message = `Ningun reino se pudo escanear (${status.error ?? 'error desconocido'}). Revisa tus credenciales y tu conexion.`;
+            status.message = `No realms could be scanned (${status.error ?? 'unknown error'}). Check your credentials and network connection.`;
         } else if (errors.length) {
-            status.message = `${errors.length} reino(s) fallaron (${status.error}).`;
+            status.message = `${errors.length} ${errors.length === 1 ? 'realm' : 'realms'} failed (${status.error}).`;
         } else {
             status.message = '';
         }
@@ -977,7 +977,7 @@ async function runScan(args) {
         status.phase = 'error';
         status.stage = 'error';
         status.error = error?.message ?? String(error);
-        status.message = `Error durante el escaneo: ${status.error}`;
+        status.message = `Error during scan: ${status.error}`;
         console.error(error);
         runOnce.finish();
         await finish(2);
