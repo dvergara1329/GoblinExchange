@@ -2069,14 +2069,24 @@ body {
           font: $fontSizeFriz * 0.8 $fontFriz;
 
           td {
-            border: $thin solid $background40;
-            border-bottom-color: $background30;
-            border-radius: math.div($borderRadius, 2) math.div($borderRadius, 2) 0 0;
+            border: 0;
+            border-bottom: $thin solid $background30;
+            border-left: $thin solid rgba(255, 255, 255, 0.16);
+            border-top: $thin solid $background40;
+            border-radius: 0;
             cursor: pointer;
-            padding: math.div($marginStep, 2) 0 math.div($marginStep, 2) math.div($marginStep, 2);
-            &:first-child {border-left: 0}
-            &:last-child {border-right: 0}
+            padding: math.div($marginStep, 2) $marginStep;
+            &:first-child {
+              border-left: 0;
+              border-top-left-radius: math.div($borderRadius, 2);
+            }
+            &:last-child {
+              border-top-right-radius: math.div($borderRadius, 2);
+            }
 
+            &[data-col-name="price"],
+            &[data-col-name="median"],
+            &[data-col-name="quantity"],
             &[data-col-name="price-percentage"],
             &[data-col-name="vendor-profit"],
             &[data-col-name="flip-buy"],
@@ -2086,6 +2096,12 @@ body {
               padding-right: $marginStep;
               text-align: right;
               white-space: nowrap;
+            }
+
+            &[data-col-name="price-percentage"],
+            &[data-col-name="quantity"],
+            &[data-col-name="flip-stock"] {
+              padding-right: 1em;
             }
 
             &[data-sort]::after {
@@ -2130,11 +2146,18 @@ body {
             }
             body.no-row-backgrounds &.vendor-flip {background: color.adjust($rowHighlightColor, $alpha: -0.4)}
 
+            &.result > td + td {
+              border-left: $thin solid rgba(255, 255, 255, 0.09);
+            }
+
             @media (hover: hover) {
               &:hover {
                 background: linear-gradient(90deg, $rowHoverStart 0%, $rowHoverEnd 20%, $rowHoverEnd 80%, $rowHoverStart 100%);
 
                 span.favorite {visibility: visible !important}
+              }
+              &.result:hover > td + td {
+                border-left-color: rgba(255, 255, 255, 0.18);
               }
               body.no-row-backgrounds &:hover {background: $rowHoverEnd}
             }
@@ -2249,6 +2272,7 @@ body {
             padding: math.div($marginStep, 4) $marginStep;
             &.price {
               text-align: right;
+              white-space: nowrap;
               width: $priceWidth;
               .silver, .copper {display: inline-block; width: $silverWidth}
               .no-data-price {color: $text30; opacity: 0.7}
@@ -3467,11 +3491,27 @@ body[data-product="mainline"] {
         border-color: rgba(138, 100, 204, 0.32);
       }
 
-      table thead {
-        background-color: rgba(34, 22, 56, 0.96);
+      table {
+        thead {
+          background-color: rgba(34, 22, 56, 0.96);
 
-        td {
-          border-color: rgba(140, 102, 208, 0.38);
+          td {
+            border-bottom-color: rgba(140, 102, 208, 0.34);
+            border-left-color: rgba(160, 124, 228, 0.3);
+            border-top-color: rgba(140, 102, 208, 0.38);
+          }
+        }
+
+        tbody tr.result {
+          > td + td {
+            border-left-color: rgba(170, 136, 236, 0.16);
+          }
+
+          @media (hover: hover) {
+            &:hover > td + td {
+              border-left-color: rgba(202, 174, 255, 0.28);
+            }
+          }
         }
       }
     }
@@ -3589,11 +3629,27 @@ body[data-product="forever"] {
         border-color: rgba(74, 192, 224, 0.34);
       }
 
-      table thead {
-        background-color: rgba(13, 38, 56, 0.96);
+      table {
+        thead {
+          background-color: rgba(13, 38, 56, 0.96);
 
-        td {
-          border-color: rgba(76, 196, 228, 0.4);
+          td {
+            border-bottom-color: rgba(76, 196, 228, 0.34);
+            border-left-color: rgba(88, 206, 236, 0.32);
+            border-top-color: rgba(76, 196, 228, 0.4);
+          }
+        }
+
+        tbody tr.result {
+          > td + td {
+            border-left-color: rgba(102, 214, 242, 0.16);
+          }
+
+          @media (hover: hover) {
+            &:hover > td + td {
+              border-left-color: rgba(140, 228, 250, 0.3);
+            }
+          }
         }
       }
     }
