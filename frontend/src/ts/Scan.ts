@@ -152,7 +152,7 @@ type ModuleVars = {
     mode: Mode;
     autoScan: ResolvedAutoScanSettings;
     autoNotify: boolean;
-    probingManual: boolean;
+    probingRegions: Set<string>;
     lastNotifiedUpdateAt: Record<string, number>;
     lastNotifiedAutoScanAt: number;
     selected: Set<number>;
@@ -246,7 +246,7 @@ const my: ModuleVars = {
     mode: 'all',
     autoScan: getDefaultAutoScanSettings(),
     autoNotify: false,
-    probingManual: false,
+    probingRegions: new Set(),
     lastNotifiedUpdateAt: {},
     lastNotifiedAutoScanAt: 0,
     selected: new Set(),
@@ -1197,6 +1197,7 @@ function renderButton() {
 
 function renderAutoTab(
     busy: boolean,
+    sameRegionBusy: boolean,
     backendAvailable: boolean,
     forever: boolean,
     cov: ScanCoverage|undefined,
@@ -1205,9 +1206,11 @@ function renderAutoTab(
     if (!refs) {
         return;
     }
+    const regionCode = activeRegion();
     const auto = autoStatus();
     const pending = getPendingUpdate();
-    const disabled = busy || !backendAvailable;
+    const probingHere = !!auto?.probing || my.probingRegions.has(regionCode);
+    const controlsDisabled = sameRegionBusy || !backendAvailable;
     const effectiveMode: AutoScanMode = my.autoScan.mode;
     const isOff = effectiveMode === 'off';
 
@@ -1215,11 +1218,11 @@ function renderAutoTab(
 
     refs.autoModeInputs.forEach((input, mode) => {
         input.checked = effectiveMode === mode;
-        input.disabled = disabled;
+        input.disabled = controlsDisabled;
     });
 
     refs.autoInterval.value = String(my.autoScan.intervalMin);
-    refs.autoInterval.disabled = disabled || isOff;
+    refs.autoInterval.disabled = controlsDisabled || isOff;
 
     const currentRealm = Realms.getCurrentRealm();
     const currentLabel = currentRealm ? Realms.getConnectedRealmNames(Realms.getConnectedRealm(currentRealm) ?? {id: currentRealm.connectedId, canonical: currentRealm, realms: [currentRealm]}).name : '';
@@ -1232,7 +1235,7 @@ function renderAutoTab(
 
     refs.autoSentinelInputs.forEach((input, sentinel) => {
         input.checked = my.autoScan.sentinels === sentinel;
-        input.disabled = disabled || isOff;
+        input.disabled = controlsDisabled || isOff;
     });
 
     const notifSupported = typeof window !== 'undefined' && 'Notification' in window;
@@ -1267,7 +1270,7 @@ function renderAutoTab(
     const lastDataAt = lastGlobalScanAt(cov);
     if (!backendAvailable) {
         refs.autoStatusLine.textContent = 'Faltan los datos del juego para este cliente.';
-    } else if (auto?.probing || my.probingManual) {
+    } else if (probingHere) {
         refs.autoStatusLine.textContent = 'Comprobando cambios en Battle.net...';
     } else if (effectiveMode === 'off' && !(auto?.envOverrideMinutes && auto.envOverrideMinutes > 0)) {
         refs.autoStatusLine.textContent = 'Deteccion automatica desactivada.';
@@ -1295,8 +1298,8 @@ function renderAutoTab(
         refs.autoErrorLine.textContent = '';
     }
 
-    refs.autoProbeBtn.disabled = disabled || !!auto?.probing || my.probingManual || (cov !== undefined && cov.scanned === 0);
-    refs.autoProbeBtn.textContent = (auto?.probing || my.probingManual) ? 'Comprobando...' : 'Comprobar ahora';
+    refs.autoProbeBtn.disabled = controlsDisabled || probingHere || (cov !== undefined && cov.scanned === 0);
+    refs.autoProbeBtn.textContent = probingHere ? 'Comprobando...' : 'Comprobar ahora';
 }
 
 function renderPanel() {
@@ -1538,7 +1541,8 @@ function renderPanel() {
     refs.resultText.textContent = my.resultMessage || '';
     refs.errorText.textContent = my.error || '';
 
-    renderAutoTab(busy, backendAvailable, forever, cov);
+    const sameRegionBusy = (running && scan?.region === regionCode) || (clearing && clear?.region === regionCode);
+    renderAutoTab(busy, sameRegionBusy, backendAvailable, forever, cov);
 }
 
 function finalMessage(scan: ScanProgress): string {
@@ -2063,18 +2067,21 @@ function buildPanel() {
 
     const autoProbeBtn = ce('button', {type: 'button', className: 'scan-start'}, ct('Comprobar ahora'));
     autoProbeBtn.addEventListener('click', async () => {
-        if (my.probingManual || isBusy()) {
+        const regionCode = activeRegion();
+        const sameRegionBusy = (isRunning() && my.status?.scan?.region === regionCode)
+            || (isClearing() && my.status?.clear?.region === regionCode);
+        if (my.probingRegions.has(regionCode) || sameRegionBusy) {
             return;
         }
-        my.probingManual = true;
+        my.probingRegions.add(regionCode);
         my.error = '';
         renderPanel();
         try {
-            await ScanState.probe(activeRegion());
+            await ScanState.probe(regionCode);
         } catch (e) {
             my.error = e instanceof Error ? e.message : String(e);
         } finally {
-            my.probingManual = false;
+            my.probingRegions.delete(regionCode);
             await poll();
         }
     });

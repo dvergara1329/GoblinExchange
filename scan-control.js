@@ -72,6 +72,8 @@ function createAutoRegionState(region) {
         probing: false,
         sentinelIds: [],
         pendingUpdate: null,
+        deferredAutoScan: false,
+        configKey: '',
         lastProbeByHouse: {},
         timer: null,
         legacyInterval: null,
@@ -332,6 +334,7 @@ function clearPendingHousesForRegion(region, realms) {
     }
     if (realms === 'all') {
         st.pendingUpdate = null;
+        st.deferredAutoScan = false;
         return;
     }
     if (Array.isArray(realms)) {
@@ -340,6 +343,9 @@ function clearPendingHousesForRegion(region, realms) {
         st.pendingUpdate = remaining.length > 0
             ? {...st.pendingUpdate, houses: remaining}
             : null;
+        if (!st.pendingUpdate) {
+            st.deferredAutoScan = false;
+        }
     }
 }
 
@@ -478,6 +484,7 @@ async function start({region: rawRegion, realms, commodities, concurrency, histo
         console.log(`[scan] Escaneo terminado: ${current.phase}${current.message ? ' - ' + current.message : ''}`);
         if (autoStarted) {
             scheduleRegion(region).catch(() => {});
+            flushDeferredAutoScans().catch(() => {});
         }
     });
 
@@ -672,9 +679,13 @@ async function clear({region: rawRegion, realms, commodities, onFinished} = {}) 
             clearing = false;
             if (autoStateByRegion[region]) {
                 autoStateByRegion[region].pendingUpdate = null;
+                autoStateByRegion[region].deferredAutoScan = false;
                 if (autoStarted) {
                     scheduleRegion(region).catch(() => {});
                 }
+            }
+            if (autoStarted) {
+                flushDeferredAutoScans().catch(() => {});
             }
             if (typeof onFinished === 'function') {
                 try {
@@ -1008,11 +1019,12 @@ async function probeRegion(region, {manual = false} = {}) {
         return formatAutoStatus(region);
     }
 
-    if (child || clearing) {
+    const sameRegionBusy = (child && current?.region === region) || (clearing && clearOp?.region === region);
+    if (sameRegionBusy) {
         if (manual) {
             throw new ApiError(409, clearing ? 'Hay una limpieza de datos en curso.' : 'Ya hay un escaneo en curso.');
         }
-        // Re-check once current scan/clear settles.
+        // Re-check once this region's scan/clear settles.
         clearRegionTimer(st);
         const retryAt = Date.now() + 30 * 1000;
         st.nextAt = retryAt;
@@ -1082,6 +1094,7 @@ async function probeRegion(region, {manual = false} = {}) {
             const shouldAutoScan = st.mode === 'scan' && !(autoMinutes > 0 && region === api.REGION_US);
             if (shouldAutoScan && !child && !clearing) {
                 st.pendingUpdate = null;
+                st.deferredAutoScan = false;
                 const prodSettings = cachedSettings?.products?.[product] || {};
                 const categories = prodSettings.scanCategories || 'all';
                 const concurrency = cachedSettings?.scanConcurrency;
@@ -1107,6 +1120,7 @@ async function probeRegion(region, {manual = false} = {}) {
                         at: now,
                         snapshot: newestSnapshot || null,
                     };
+                    st.deferredAutoScan = true;
                 }
             } else {
                 st.pendingUpdate = {
@@ -1116,7 +1130,12 @@ async function probeRegion(region, {manual = false} = {}) {
                     at: now,
                     snapshot: newestSnapshot || null,
                 };
-                console.log(`[auto-scan] [${region.toUpperCase()}] Datos nuevos detectados en ${detectedHouses.length} casa(s) (solo aviso).`);
+                st.deferredAutoScan = shouldAutoScan;
+                console.log(
+                    shouldAutoScan
+                        ? `[auto-scan] [${region.toUpperCase()}] Datos nuevos en ${detectedHouses.length} casa(s); escaneo automatico en cola hasta que termine el escaneo actual.`
+                        : `[auto-scan] [${region.toUpperCase()}] Datos nuevos detectados en ${detectedHouses.length} casa(s) (solo aviso).`
+                );
             }
         } else if (errorCount >= scannedIds.length) {
             st.lastProbeOutcome = 'error';
@@ -1131,6 +1150,9 @@ async function probeRegion(region, {manual = false} = {}) {
                 st.pendingUpdate = stillPending.length > 0
                     ? {...st.pendingUpdate, houses: stillPending}
                     : null;
+                if (!st.pendingUpdate) {
+                    st.deferredAutoScan = false;
+                }
             }
         }
     } finally {
@@ -1143,31 +1165,96 @@ async function probeRegion(region, {manual = false} = {}) {
     return formatAutoStatus(region);
 }
 
-async function applySettingsToAutoState(settings) {
+async function flushDeferredAutoScans() {
+    if (child || clearing) {
+        return;
+    }
+    for (const region of SUPPORTED_REGIONS) {
+        const st = autoStateByRegion[region];
+        if (!st || !st.deferredAutoScan || st.mode !== 'scan' || !st.pendingUpdate?.houses?.length) {
+            continue;
+        }
+        if (autoMinutes > 0 && region === api.REGION_US) {
+            st.deferredAutoScan = false;
+            continue;
+        }
+        const product = api.getProduct(region);
+        const houses = [...st.pendingUpdate.houses];
+        const prodSettings = cachedSettings?.products?.[product] || {};
+        const categories = prodSettings.scanCategories || 'all';
+        const concurrency = cachedSettings?.scanConcurrency;
+        const history = !!cachedSettings?.scanHistory;
+        st.deferredAutoScan = false;
+        st.pendingUpdate = null;
+        console.log(`[auto-scan] [${region.toUpperCase()}] Iniciando escaneo automatico en cola (${houses.length} casa(s)).`);
+        try {
+            await start({
+                region,
+                realms: houses,
+                commodities: false,
+                concurrency,
+                history,
+                categories,
+                clean: false,
+                triggeredBy: 'auto',
+            });
+            return;
+        } catch (err) {
+            console.log(`[auto-scan] [${region.toUpperCase()}] No se pudo iniciar escaneo en cola: ${err.message}`);
+            st.pendingUpdate = {
+                product,
+                region,
+                houses,
+                at: Date.now(),
+                snapshot: null,
+            };
+            st.deferredAutoScan = true;
+        }
+    }
+}
+
+async function applySettingsToAutoState(settings, {forceReschedule = false} = {}) {
     cachedSettings = (settings && typeof settings === 'object' && !Array.isArray(settings))
         ? settings
         : await readSettingsFromDisk();
 
+    const regionsToSchedule = [];
     for (const region of SUPPORTED_REGIONS) {
         const product = api.getProduct(region);
         const st = autoStateByRegion[region];
-        const cfg = sanitizeAutoScanConfig(cachedSettings?.products?.[product]?.autoScan);
+        const prodSettings = cachedSettings?.products?.[product];
+        const cfg = sanitizeAutoScanConfig(prodSettings?.autoScan);
+        const realmId = prodSettings?.realmId ?? '';
+        const nextConfigKey = `${cfg.mode}|${cfg.intervalMin}|${cfg.sentinels}|${realmId}`;
+        const configChanged = st.configKey !== nextConfigKey;
         const prevMode = st.mode;
+
         st.mode = cfg.mode;
         st.intervalMin = cfg.intervalMin;
         st.sentinels = cfg.sentinels;
+        st.configKey = nextConfigKey;
+
         if (st.mode === 'off') {
             st.pendingUpdate = null;
+            st.deferredAutoScan = false;
             st.lastError = null;
             clearRegionTimer(st);
             st.nextAt = null;
-        } else if (prevMode === 'off') {
-            st.lastError = null;
+        } else {
+            if (prevMode === 'off') {
+                st.lastError = null;
+            }
+            if (st.mode !== 'scan') {
+                st.deferredAutoScan = false;
+            }
+            if (forceReschedule || configChanged || (!st.timer && !st.probing)) {
+                regionsToSchedule.push(region);
+            }
         }
     }
 
-    if (autoStarted) {
-        await Promise.all(SUPPORTED_REGIONS.map(r => scheduleRegion(r)));
+    if (autoStarted && regionsToSchedule.length > 0) {
+        await Promise.all(regionsToSchedule.map(r => scheduleRegion(r)));
     }
 }
 
