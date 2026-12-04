@@ -19,7 +19,14 @@ import * as Items from "./Items";
 import {getWowheadDomain, getProductGlobalStrings, GlobalString} from "./Locales";
 import Realms from "./Realms";
 import ScanState from "./ScanState";
-import Settings, {ResolvedDealsFilterSettings, getDefaultDealsSettings} from "./Settings";
+import Settings, {
+    FlipHouseSide,
+    ResolvedDealsFilterSettings,
+    ResolvedNeutralFlipSettings,
+    getDefaultDealsSettings,
+    getDefaultNeutralFlipSettings,
+    resolveNeutralFlipSettings,
+} from "./Settings";
 import Suggestions from "./Suggestions";
 import * as Types from "./Types";
 
@@ -67,6 +74,23 @@ type DealsSearchMeta = {
     staleFloorGold: number | null;
 };
 
+type NeutralFlipSearchMeta = {
+    ruleset: string;
+    rulesetLabel: string;
+    buyRealm: Types.Realm;
+    sellRealm: Types.Realm;
+    buyHasData: boolean;
+    sellHasData: boolean;
+    buySnapshot: Types.Timestamp;
+    sellSnapshot: Types.Timestamp;
+    cutPct: number;
+    usePersonalList: boolean;
+    personalCount: number;
+    combinedWithDeals: boolean;
+    categoryScoped: boolean;
+    candidateCount: number;
+};
+
 type ModuleVars = {
     clickForDetailsText: string,
     hash: string|undefined,
@@ -76,6 +100,7 @@ type ModuleVars = {
     dealsSections: DealsSection[]|undefined,
     dealsMeta: DealsSearchMeta|undefined,
     dealsFlat: boolean,
+    neutralFlipMeta: NeutralFlipSearchMeta|undefined,
 }
 const my: ModuleVars = {
     clickForDetailsText: '',
@@ -86,17 +111,445 @@ const my: ModuleVars = {
     dealsSections: undefined,
     dealsMeta: undefined,
     dealsFlat: false,
+    neutralFlipMeta: undefined,
 };
 
 let restoringFilters = false;
 let dealsPanelOpen = false;
+let neutralFlipPanelOpen = false;
 let activeSearchSeq = 0;
 let autoDealsTimer: number | undefined;
+let lastFlipBuySide: FlipHouseSide = 'alliance';
+let lastFlipSellSide: FlipHouseSide = 'neutral';
+let cachedPersonalFlipItems: string[] = [];
+
+const RULESET_LABELS: Record<string, string> = {
+    pve: 'PvE',
+    pvp: 'PvP',
+    rp: 'RP',
+    rppvp: 'RP PvP',
+};
+
+const SIDE_LABELS: Record<FlipHouseSide, string> = {
+    alliance: 'Alianza',
+    horde: 'Horda',
+    neutral: 'Blackwater (Neutral)',
+};
 
 function cancelAutoDealsSearch() {
     if (autoDealsTimer !== undefined) {
         window.clearTimeout(autoDealsTimer);
         autoDealsTimer = undefined;
+    }
+}
+
+function isNeutralFlipAvailable(): boolean {
+    return Realms.getCurrentProduct() === Types.Product.Forever;
+}
+
+function getNeutralFlipToggle(): HTMLInputElement | null {
+    return qs('.main .search-bar .neutral-flip-panel input[name="nf-enabled"]') as HTMLInputElement | null;
+}
+
+function getResolvedNeutralFlipSettings(product: Types.Product): ResolvedNeutralFlipSettings {
+    return resolveNeutralFlipSettings(Settings.getProduct(product).neutralFlip);
+}
+
+function getCurrentForeverRuleset(): string {
+    const cur = Realms.getCurrentRealm();
+    if (cur && cur.product === Types.Product.Forever && cur.ruleset && !cur.upcoming) {
+        return cur.ruleset;
+    }
+    const connected = Realms.getRegionConnectedRealms('usf');
+    const firstActive = connected.find(cr => !cr.canonical.upcoming && cr.canonical.ruleset);
+    return firstActive?.canonical.ruleset ?? 'pve';
+}
+
+function resolveNeutralFlipHouses(cfg: ResolvedNeutralFlipSettings): {
+    ruleset: string;
+    rulesetLabel: string;
+    buyRealm: Types.Realm | undefined;
+    sellRealm: Types.Realm | undefined;
+} {
+    const ruleset = getCurrentForeverRuleset();
+    return {
+        ruleset,
+        rulesetLabel: RULESET_LABELS[ruleset] ?? ruleset.toUpperCase(),
+        buyRealm: Realms.getForeverHouseForRuleset(ruleset, cfg.buySide),
+        sellRealm: Realms.getForeverHouseForRuleset(ruleset, cfg.sellSide),
+    };
+}
+
+function parsePersonalFlipTokens(raw: string): string[] {
+    const tokens = raw.split(/[\r\n,;]+/);
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const part of tokens) {
+        let s = part.trim();
+        if (!s) continue;
+        // Strip optional CSV surrounding quotes
+        if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+            s = s.slice(1, -1).trim();
+        }
+        if (!s) continue;
+        // Extract item ID from WoW/Wowhead snippets like "item=13444" or "i:13444"
+        const idMatch = /^(?:item=|i:|#)(\d+)$/i.exec(s);
+        if (idMatch) {
+            s = idMatch[1];
+        }
+        // Strip bracketed WoW item links like [Black Lotus]
+        if (s.startsWith('[') && s.endsWith(']') && s.length > 2) {
+            s = s.slice(1, -1).trim();
+        }
+        if (!s) continue;
+        const key = s.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push(s);
+    }
+    return out;
+}
+
+function matchesPersonalFlipEntry(item: Types.Item, entries: string[]): boolean {
+    if (entries.length === 0) {
+        return false;
+    }
+    const itemIdStr = String(item.id);
+    const nameLower = item.name.toLowerCase();
+    for (const entry of entries) {
+        if (/^\d+$/.test(entry)) {
+            if (itemIdStr === entry) {
+                return true;
+            }
+        } else if (nameLower.includes(entry.toLowerCase())) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function formatFlipMarginPct(marginPct: number): string {
+    if (!Number.isFinite(marginPct)) {
+        return '';
+    }
+    const rounded = Math.round(marginPct);
+    if (rounded > 999) {
+        return '>999%';
+    }
+    if (rounded < -999) {
+        return '<-999%';
+    }
+    return `${rounded >= 0 ? '+' : ''}${rounded}%`;
+}
+
+function syncNeutralFlipVisual(active: boolean) {
+    const available = isNeutralFlipAvailable();
+    const effectiveActive = available && active;
+    const toggle = getNeutralFlipToggle();
+    if (toggle && toggle.checked !== effectiveActive) {
+        toggle.checked = effectiveActive;
+    }
+    const btn = qs('.main .search-bar .neutral-flip') as HTMLElement | null;
+    if (btn) {
+        if (!available) {
+            delete btn.dataset.active;
+            btn.dataset.unavailable = '1';
+            btn.dataset.simpleTooltip = 'Flip Neutral: solo disponible en WoW Forever (Retail tiene una sola AH unificada)';
+        } else {
+            delete btn.dataset.unavailable;
+            if (effectiveActive) {
+                const cfg = readNeutralFlipFiltersFromUI();
+                btn.dataset.active = '1';
+                btn.dataset.simpleTooltip = `Flip Neutral: ACTIVO (${SIDE_LABELS[cfg.buySide]} → ${SIDE_LABELS[cfg.sellSide]})`;
+            } else {
+                delete btn.dataset.active;
+                btn.dataset.simpleTooltip = 'Flip Neutral: inactivo (clic para configurar)';
+            }
+        }
+    }
+    const bar = qs('.main .search-bar') as HTMLElement | null;
+    if (bar) {
+        if (effectiveActive) {
+            bar.dataset.neutralFlipMode = '1';
+        } else {
+            delete bar.dataset.neutralFlipMode;
+        }
+    }
+    const stateLabel = qs('.main .search-bar .neutral-flip-panel .nf-mode-state') as HTMLElement | null;
+    if (stateLabel) {
+        stateLabel.textContent = effectiveActive ? 'Activo' : 'Inactivo';
+        stateLabel.dataset.active = effectiveActive ? '1' : '0';
+    }
+}
+
+function renderPersonalFlipListUI() {
+    const countEl = qs('.main .search-bar .neutral-flip-panel .nf-personal-count') as HTMLElement | null;
+    const listEl = qs('.main .search-bar .neutral-flip-panel .nf-personal-list') as HTMLElement | null;
+    if (countEl) {
+        countEl.textContent = `${cachedPersonalFlipItems.length} ${cachedPersonalFlipItems.length === 1 ? 'ítem' : 'ítems'}`;
+    }
+    if (!listEl) {
+        return;
+    }
+    ee(listEl);
+    if (cachedPersonalFlipItems.length === 0) {
+        listEl.appendChild(ce('div', {className: 'nf-personal-empty'}, ct('Sin ítems guardados. Pega IDs o nombres arriba o importa un .txt/.csv.')));
+        return;
+    }
+    for (const entry of cachedPersonalFlipItems) {
+        let label = entry;
+        if (/^\d+$/.test(entry)) {
+            const resolved = Items.getItemByKey({itemId: parseInt(entry, 10), itemLevel: 0, itemSuffix: 0});
+            if (resolved?.name) {
+                label = `${resolved.name} (#${entry})`;
+            } else {
+                label = `#${entry}`;
+            }
+        }
+        const removeBtn = ce('button', {
+            type: 'button',
+            className: 'nf-chip-remove',
+            title: `Quitar ${label}`,
+        }, ct('×'));
+        removeBtn.addEventListener('click', event => {
+            event.preventDefault();
+            event.stopPropagation();
+            cachedPersonalFlipItems = cachedPersonalFlipItems.filter(v => v.toLowerCase() !== entry.toLowerCase());
+            renderPersonalFlipListUI();
+            if (!restoringFilters && !Settings.isApplyingHash()) {
+                persistNeutralFlipFromUI(true);
+            }
+        });
+        const chip = ce('span', {className: 'nf-chip'});
+        chip.appendChild(ce('span', {className: 'nf-chip-label', title: label}, ct(label)));
+        chip.appendChild(removeBtn);
+        listEl.appendChild(chip);
+    }
+}
+
+function refreshNeutralFlipPanelContext() {
+    const retailNotice = qs('.main .search-bar .neutral-flip-panel .nf-retail-notice') as HTMLElement | null;
+    const controls = qs('.main .search-bar .neutral-flip-panel .nf-controls') as HTMLElement | null;
+    const available = isNeutralFlipAvailable();
+    if (retailNotice) {
+        retailNotice.style.display = available ? 'none' : '';
+        const switchBtn = retailNotice.querySelector('.nf-switch-forever') as HTMLButtonElement | null;
+        if (switchBtn) {
+            const foreverOpt = qs('.main .search-bar select.product-select option[value="forever"]') as HTMLOptionElement | null;
+            switchBtn.style.display = foreverOpt && !foreverOpt.disabled ? '' : 'none';
+        }
+    }
+    if (controls) {
+        controls.style.display = available ? '' : 'none';
+    }
+    if (!available) {
+        syncNeutralFlipVisual(false);
+        return;
+    }
+
+    const cfg = readNeutralFlipFiltersFromUI();
+    const {rulesetLabel, buyRealm, sellRealm} = resolveNeutralFlipHouses(cfg);
+    const cutPct = cfg.sellSide === 'neutral' ? cfg.neutralCutPct : cfg.normalCutPct;
+
+    const cutNote = qs('.main .search-bar .neutral-flip-panel .nf-cut-note') as HTMLElement | null;
+    if (cutNote) {
+        cutNote.textContent = `Corte aplicado al vender en ${SIDE_LABELS[cfg.sellSide]}: ${cutPct}%`;
+    }
+
+    const statusEl = qs('.main .search-bar .neutral-flip-panel .nf-route-status') as HTMLElement | null;
+    const scanBothBtn = qs('.main .search-bar .neutral-flip-panel .nf-scan-both-btn') as HTMLButtonElement | null;
+    if (statusEl) {
+        const lastStatus = ScanState.getLast('usf');
+        const covRealms = lastStatus?.coverage?.realms ?? {};
+        const buyScanned = !!(buyRealm && covRealms[String(buyRealm.connectedId)]);
+        const sellScanned = !!(sellRealm && covRealms[String(sellRealm.connectedId)]);
+        const buyName = buyRealm ? `${rulesetLabel} ${SIDE_LABELS[cfg.buySide]}` : SIDE_LABELS[cfg.buySide];
+        const sellName = sellRealm ? `${rulesetLabel} ${SIDE_LABELS[cfg.sellSide]}` : SIDE_LABELS[cfg.sellSide];
+        if (!buyRealm || !sellRealm) {
+            statusEl.textContent = `Ruleset ${rulesetLabel}: casas no disponibles.`;
+            statusEl.dataset.warn = '1';
+            if (scanBothBtn) scanBothBtn.style.display = 'none';
+        } else if (lastStatus && (!buyScanned || !sellScanned)) {
+            const missing: string[] = [];
+            if (!buyScanned) missing.push(SIDE_LABELS[cfg.buySide]);
+            if (!sellScanned) missing.push(SIDE_LABELS[cfg.sellSide]);
+            statusEl.textContent = `${buyName} → ${sellName} · Falta escaneo en: ${missing.join(' y ')}`;
+            statusEl.dataset.warn = '1';
+            if (scanBothBtn) scanBothBtn.style.display = '';
+        } else {
+            statusEl.textContent = `Ruleset ${rulesetLabel}: ${SIDE_LABELS[cfg.buySide]} → ${SIDE_LABELS[cfg.sellSide]}`;
+            delete statusEl.dataset.warn;
+            if (scanBothBtn) scanBothBtn.style.display = lastStatus ? 'none' : '';
+        }
+    }
+    syncNeutralFlipVisual(cfg.enabled);
+}
+
+function readNeutralFlipFiltersFromUI(): ResolvedNeutralFlipSettings {
+    const def = getDefaultNeutralFlipSettings();
+    const panel = qs('.main .search-bar .neutral-flip-panel');
+    const enabledEl = panel?.querySelector('input[name="nf-enabled"]') as HTMLInputElement | null;
+    const buyEl = panel?.querySelector('select[name="nf-buy-side"]') as HTMLSelectElement | null;
+    const sellEl = panel?.querySelector('select[name="nf-sell-side"]') as HTMLSelectElement | null;
+    const normalCutEl = panel?.querySelector('input[name="nf-normal-cut"]') as HTMLInputElement | null;
+    const neutralCutEl = panel?.querySelector('input[name="nf-neutral-cut"]') as HTMLInputElement | null;
+    const minProfitEl = panel?.querySelector('input[name="nf-min-profit"]') as HTMLInputElement | null;
+    const minMarginEl = panel?.querySelector('input[name="nf-min-margin"]') as HTMLInputElement | null;
+    const levelMinEl = panel?.querySelector('input[name="nf-level-min"]') as HTMLInputElement | null;
+    const levelMaxEl = panel?.querySelector('input[name="nf-level-max"]') as HTMLInputElement | null;
+    const medianMinEl = panel?.querySelector('input[name="nf-median-min"]') as HTMLInputElement | null;
+    const medianMaxEl = panel?.querySelector('input[name="nf-median-max"]') as HTMLInputElement | null;
+    const rarityFromEl = panel?.querySelector('select[name="nf-rarity-from"]') as HTMLSelectElement | null;
+    const rarityToEl = panel?.querySelector('select[name="nf-rarity-to"]') as HTMLSelectElement | null;
+    const includeFavEl = panel?.querySelector('input[name="nf-include-favorites"]') as HTMLInputElement | null;
+    const usePersonalEl = panel?.querySelector('input[name="nf-use-personal"]') as HTMLInputElement | null;
+
+    const buySide = (buyEl?.value as FlipHouseSide) || def.buySide;
+    let sellSide = (sellEl?.value as FlipHouseSide) || def.sellSide;
+    if (sellSide === buySide) {
+        sellSide = buySide === 'neutral' ? 'alliance' : 'neutral';
+    }
+    const normalCutNum = parseFloat(normalCutEl?.value ?? '');
+    const neutralCutNum = parseFloat(neutralCutEl?.value ?? '');
+    const fromNum = rarityFromEl ? parseInt(rarityFromEl.value, 10) : def.rarityFrom;
+    const toNum = rarityToEl ? parseInt(rarityToEl.value, 10) : def.rarityTo;
+    const safeFrom = Number.isFinite(fromNum) ? Math.min(5, Math.max(0, fromNum)) : def.rarityFrom;
+    const safeTo = Number.isFinite(toNum) ? Math.min(5, Math.max(safeFrom, toNum)) : Math.max(safeFrom, def.rarityTo);
+
+    return {
+        enabled: !!enabledEl?.checked,
+        buySide,
+        sellSide,
+        normalCutPct: Number.isFinite(normalCutNum) ? Math.max(0, Math.min(50, Math.round(normalCutNum * 100) / 100)) : def.normalCutPct,
+        neutralCutPct: Number.isFinite(neutralCutNum) ? Math.max(0, Math.min(50, Math.round(neutralCutNum * 100) / 100)) : def.neutralCutPct,
+        minProfitGold: minProfitEl ? minProfitEl.value.trim() : def.minProfitGold,
+        minMarginPct: minMarginEl ? minMarginEl.value.trim() : def.minMarginPct,
+        levelMin: levelMinEl ? levelMinEl.value.trim() : def.levelMin,
+        levelMax: levelMaxEl ? levelMaxEl.value.trim() : def.levelMax,
+        medianMin: medianMinEl ? medianMinEl.value.trim() : def.medianMin,
+        medianMax: medianMaxEl ? medianMaxEl.value.trim() : def.medianMax,
+        rarityFrom: safeFrom,
+        rarityTo: safeTo,
+        usePersonalList: !!usePersonalEl?.checked,
+        personalItems: cachedPersonalFlipItems.slice(),
+        includeFavorites: !!includeFavEl?.checked,
+    };
+}
+
+function applyNeutralFlipFiltersFromSettings(product: Types.Product) {
+    const cfg = getResolvedNeutralFlipSettings(product);
+    const panel = qs('.main .search-bar .neutral-flip-panel');
+    if (!panel) {
+        return;
+    }
+    const enabledEl = panel.querySelector('input[name="nf-enabled"]') as HTMLInputElement | null;
+    const buyEl = panel.querySelector('select[name="nf-buy-side"]') as HTMLSelectElement | null;
+    const sellEl = panel.querySelector('select[name="nf-sell-side"]') as HTMLSelectElement | null;
+    const normalCutEl = panel.querySelector('input[name="nf-normal-cut"]') as HTMLInputElement | null;
+    const neutralCutEl = panel.querySelector('input[name="nf-neutral-cut"]') as HTMLInputElement | null;
+    const minProfitEl = panel.querySelector('input[name="nf-min-profit"]') as HTMLInputElement | null;
+    const minMarginEl = panel.querySelector('input[name="nf-min-margin"]') as HTMLInputElement | null;
+    const levelMinEl = panel.querySelector('input[name="nf-level-min"]') as HTMLInputElement | null;
+    const levelMaxEl = panel.querySelector('input[name="nf-level-max"]') as HTMLInputElement | null;
+    const medianMinEl = panel.querySelector('input[name="nf-median-min"]') as HTMLInputElement | null;
+    const medianMaxEl = panel.querySelector('input[name="nf-median-max"]') as HTMLInputElement | null;
+    const rarityFromEl = panel.querySelector('select[name="nf-rarity-from"]') as HTMLSelectElement | null;
+    const rarityToEl = panel.querySelector('select[name="nf-rarity-to"]') as HTMLSelectElement | null;
+    const includeFavEl = panel.querySelector('input[name="nf-include-favorites"]') as HTMLInputElement | null;
+    const usePersonalEl = panel.querySelector('input[name="nf-use-personal"]') as HTMLInputElement | null;
+
+    if (enabledEl) enabledEl.checked = product === Types.Product.Forever && cfg.enabled;
+    if (buyEl) selectOptionByValue(buyEl, cfg.buySide);
+    if (sellEl) selectOptionByValue(sellEl, cfg.sellSide);
+    lastFlipBuySide = cfg.buySide;
+    lastFlipSellSide = cfg.sellSide;
+    if (normalCutEl) normalCutEl.value = String(cfg.normalCutPct);
+    if (neutralCutEl) neutralCutEl.value = String(cfg.neutralCutPct);
+    if (minProfitEl) minProfitEl.value = cfg.minProfitGold;
+    if (minMarginEl) minMarginEl.value = cfg.minMarginPct;
+    if (levelMinEl) levelMinEl.value = cfg.levelMin;
+    if (levelMaxEl) levelMaxEl.value = cfg.levelMax;
+    if (medianMinEl) medianMinEl.value = cfg.medianMin;
+    if (medianMaxEl) medianMaxEl.value = cfg.medianMax;
+    if (rarityFromEl) {
+        selectOptionByValue(rarityFromEl, String(cfg.rarityFrom));
+        syncRaritySelectClass(rarityFromEl);
+    }
+    if (rarityToEl) {
+        selectOptionByValue(rarityToEl, String(cfg.rarityTo));
+        syncRaritySelectClass(rarityToEl);
+    }
+    if (includeFavEl) includeFavEl.checked = cfg.includeFavorites;
+    if (usePersonalEl) usePersonalEl.checked = cfg.usePersonalList;
+    cachedPersonalFlipItems = cfg.personalItems.slice();
+
+    renderPersonalFlipListUI();
+    refreshNeutralFlipPanelContext();
+}
+
+function persistNeutralFlipFromUI(rerunIfActive = false) {
+    if (restoringFilters || Settings.isApplyingHash() || !isNeutralFlipAvailable()) {
+        return;
+    }
+    const prod = Realms.getCurrentProduct();
+    const cfg = readNeutralFlipFiltersFromUI();
+    Settings.updateProduct(prod, {neutralFlip: cfg});
+    refreshNeutralFlipPanelContext();
+    if (rerunIfActive) {
+        triggerAutoDealsSearch(0);
+    }
+}
+
+function setNeutralFlipPanelOpen(open: boolean) {
+    const panel = qs('.main .search-bar .neutral-flip-panel') as HTMLDivElement | null;
+    const btn = qs('.main .search-bar .neutral-flip') as HTMLElement | null;
+    if (!panel || !btn) {
+        return;
+    }
+    neutralFlipPanelOpen = open;
+    panel.style.display = open ? '' : 'none';
+    if (open) {
+        btn.dataset.open = '1';
+        refreshNeutralFlipPanelContext();
+        renderPersonalFlipListUI();
+        if (isNeutralFlipAvailable()) {
+            ScanState.getStatus('usf').then(() => {
+                if (neutralFlipPanelOpen) {
+                    refreshNeutralFlipPanelContext();
+                }
+            }).catch(() => {});
+        }
+        setDealsPanelOpen(false);
+        try {
+            (window as any).WH?.Tooltips?.hide?.();
+        } catch {
+            // Ignore if Wowhead tooltips are unavailable.
+        }
+        document.dispatchEvent(new CustomEvent('undermine:close-scan'));
+    } else {
+        delete btn.dataset.open;
+    }
+}
+
+async function startScanForBothFlipHouses(buyRealm: Types.Realm, sellRealm: Types.Realm) {
+    const ids = Array.from(new Set([buyRealm.connectedId, sellRealm.connectedId]));
+    const s = Settings.get();
+    const ps = Settings.getProduct(Types.Product.Forever);
+    try {
+        await ScanState.start(
+            'usf',
+            ids,
+            false,
+            s.scanConcurrency,
+            !!s.scanHistory,
+            ps.scanCategories ?? 'all',
+            false,
+        );
+        setNeutralFlipPanelOpen(false);
+        document.dispatchEvent(new CustomEvent('undermine:open-scan'));
+    } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        alert(`No se pudo iniciar el escaneo de ambas casas: ${msg}`);
     }
 }
 
@@ -135,18 +588,19 @@ function syncDealsModeVisual(active: boolean) {
 }
 
 function triggerAutoDealsSearch(delayMs = 0) {
-    if (!Search.isDealsMode() || restoringFilters || Settings.isApplyingHash() || !Realms.getCurrentRealm()) {
+    const isAutoActive = Search.isDealsMode() || Search.isNeutralFlipMode();
+    if (!isAutoActive || restoringFilters || Settings.isApplyingHash() || !Realms.getCurrentRealm()) {
         return;
     }
     cancelAutoDealsSearch();
     if (delayMs <= 0) {
-        void Search.perform(false, true);
+        void Search.perform(false, Search.isDealsMode());
         return;
     }
     autoDealsTimer = window.setTimeout(() => {
         autoDealsTimer = undefined;
-        if (Search.isDealsMode() && !restoringFilters && !Settings.isApplyingHash() && Realms.getCurrentRealm()) {
-            void Search.perform(false, true);
+        if ((Search.isDealsMode() || Search.isNeutralFlipMode()) && !restoringFilters && !Settings.isApplyingHash() && Realms.getCurrentRealm()) {
+            void Search.perform(false, Search.isDealsMode());
         }
     }, delayMs);
 }
@@ -253,6 +707,7 @@ function applyProductFiltersFromSettings(product: Types.Product) {
         }
         syncVendorProfitFilterState();
         applyDealsFiltersFromSettings(product);
+        applyNeutralFlipFiltersFromSettings(product);
     } finally {
         restoringFilters = false;
     }
@@ -399,8 +854,9 @@ function setDealsPanelOpen(open: boolean) {
     panel.style.display = open ? '' : 'none';
     if (open) {
         btn.dataset.open = '1';
+        setNeutralFlipPanelOpen(false);
         try {
-            window.WH?.Tooltips?.hide?.();
+            (window as any).WH?.Tooltips?.hide?.();
         } catch {
             // Ignore if Wowhead tooltips are unavailable.
         }
@@ -462,28 +918,49 @@ const Search = {
             setDealsPanelOpen(!dealsPanelOpen);
         });
 
+        qs('.main .search-bar .neutral-flip')?.addEventListener('click', event => {
+            event.preventDefault();
+            event.stopPropagation();
+            setNeutralFlipPanelOpen(!neutralFlipPanelOpen);
+        });
+
         document.addEventListener('click', event => {
-            if (!dealsPanelOpen) {
-                return;
+            if (dealsPanelOpen) {
+                const wrap = qs('.main .search-bar .deals-wrap');
+                if (wrap && !wrap.contains(event.target as Node)) {
+                    setDealsPanelOpen(false);
+                }
             }
-            const wrap = qs('.main .search-bar .deals-wrap');
-            if (wrap && !wrap.contains(event.target as Node)) {
-                setDealsPanelOpen(false);
+            if (neutralFlipPanelOpen) {
+                const nfWrap = qs('.main .search-bar .neutral-flip-wrap');
+                if (nfWrap && !nfWrap.contains(event.target as Node)) {
+                    setNeutralFlipPanelOpen(false);
+                }
             }
         });
         document.addEventListener('keydown', event => {
-            if (dealsPanelOpen && event.key === 'Escape') {
-                setDealsPanelOpen(false);
+            if (event.key === 'Escape') {
+                if (dealsPanelOpen) {
+                    setDealsPanelOpen(false);
+                }
+                if (neutralFlipPanelOpen) {
+                    setNeutralFlipPanelOpen(false);
+                }
             }
         });
         document.addEventListener('undermine:open-deals', () => {
             setDealsPanelOpen(true);
         });
+        document.addEventListener('undermine:open-neutral-flip', () => {
+            setNeutralFlipPanelOpen(true);
+        });
         document.addEventListener('undermine:open-scan', () => {
             setDealsPanelOpen(false);
+            setNeutralFlipPanelOpen(false);
         });
         qs('.main .search-bar button.scan')?.addEventListener('click', () => {
             setDealsPanelOpen(false);
+            setNeutralFlipPanelOpen(false);
         });
 
         applyGlobalFiltersFromSettings();
@@ -593,6 +1070,249 @@ const Search = {
                 restoringFilters = true;
                 try {
                     applyDealsFiltersFromSettings(prod);
+                } finally {
+                    restoringFilters = false;
+                }
+                triggerAutoDealsSearch(0);
+            });
+        }
+
+        {
+            const nfPanel = qs('.main .search-bar .neutral-flip-panel') as HTMLDivElement | null;
+            const nfSwitchForever = nfPanel?.querySelector('button.nf-switch-forever') as HTMLButtonElement | null;
+            const nfEnabled = nfPanel?.querySelector('input[name="nf-enabled"]') as HTMLInputElement | null;
+            const nfBuySide = nfPanel?.querySelector('select[name="nf-buy-side"]') as HTMLSelectElement | null;
+            const nfSellSide = nfPanel?.querySelector('select[name="nf-sell-side"]') as HTMLSelectElement | null;
+            const nfSwapBtn = nfPanel?.querySelector('button.nf-swap-btn') as HTMLButtonElement | null;
+            const nfScanBothBtn = nfPanel?.querySelector('button.nf-scan-both-btn') as HTMLButtonElement | null;
+            const nfNormalCut = nfPanel?.querySelector('input[name="nf-normal-cut"]') as HTMLInputElement | null;
+            const nfNeutralCut = nfPanel?.querySelector('input[name="nf-neutral-cut"]') as HTMLInputElement | null;
+            const nfMinProfit = nfPanel?.querySelector('input[name="nf-min-profit"]') as HTMLInputElement | null;
+            const nfMinMargin = nfPanel?.querySelector('input[name="nf-min-margin"]') as HTMLInputElement | null;
+            const nfLevelMin = nfPanel?.querySelector('input[name="nf-level-min"]') as HTMLInputElement | null;
+            const nfLevelMax = nfPanel?.querySelector('input[name="nf-level-max"]') as HTMLInputElement | null;
+            const nfMedianMin = nfPanel?.querySelector('input[name="nf-median-min"]') as HTMLInputElement | null;
+            const nfMedianMax = nfPanel?.querySelector('input[name="nf-median-max"]') as HTMLInputElement | null;
+            const nfRarityFrom = nfPanel?.querySelector('select[name="nf-rarity-from"]') as HTMLSelectElement | null;
+            const nfRarityTo = nfPanel?.querySelector('select[name="nf-rarity-to"]') as HTMLSelectElement | null;
+            const nfIncludeFav = nfPanel?.querySelector('input[name="nf-include-favorites"]') as HTMLInputElement | null;
+            const nfUsePersonal = nfPanel?.querySelector('input[name="nf-use-personal"]') as HTMLInputElement | null;
+            const nfPersonalInput = nfPanel?.querySelector('textarea[name="nf-personal-input"]') as HTMLTextAreaElement | null;
+            const nfPersonalAdd = nfPanel?.querySelector('button.nf-personal-add') as HTMLButtonElement | null;
+            const nfPersonalImport = nfPanel?.querySelector('button.nf-personal-import') as HTMLButtonElement | null;
+            const nfPersonalClear = nfPanel?.querySelector('button.nf-personal-clear') as HTMLButtonElement | null;
+            const nfPersonalFile = nfPanel?.querySelector('input[name="nf-personal-file"]') as HTMLInputElement | null;
+            const nfResetBtn = nfPanel?.querySelector('button.nf-reset') as HTMLButtonElement | null;
+
+            nfSwitchForever?.addEventListener('click', () => {
+                setNeutralFlipPanelOpen(false);
+                Realms.setProduct(Types.Product.Forever).catch(e => console.error('Could not switch to WoW Forever', e));
+            });
+
+            nfEnabled?.addEventListener('change', () => {
+                if (!isNeutralFlipAvailable()) {
+                    nfEnabled.checked = false;
+                    syncNeutralFlipVisual(false);
+                    return;
+                }
+                const active = nfEnabled.checked;
+                if (canPersist()) {
+                    persistNeutralFlipFromUI(false);
+                } else {
+                    syncNeutralFlipVisual(active);
+                }
+                cancelAutoDealsSearch();
+                if (!Realms.getCurrentRealm() || Settings.isApplyingHash()) {
+                    return;
+                }
+                if (active) {
+                    void Search.perform(false, Search.isDealsMode());
+                } else if (my.hash || Search.isDealsMode()) {
+                    void Search.perform(my.lastSearch?.favoritesOnly ?? false, Search.isDealsMode());
+                }
+            });
+
+            nfBuySide?.addEventListener('change', () => {
+                const nextBuy = nfBuySide.value as FlipHouseSide;
+                if (nfSellSide && nfSellSide.value === nextBuy) {
+                    const fallback = lastFlipBuySide !== nextBuy
+                        ? lastFlipBuySide
+                        : (nextBuy === 'neutral' ? 'alliance' : 'neutral');
+                    selectOptionByValue(nfSellSide, fallback);
+                }
+                lastFlipBuySide = nextBuy;
+                lastFlipSellSide = (nfSellSide?.value as FlipHouseSide) || lastFlipSellSide;
+                persistNeutralFlipFromUI(true);
+            });
+
+            nfSellSide?.addEventListener('change', () => {
+                const nextSell = nfSellSide.value as FlipHouseSide;
+                if (nfBuySide && nfBuySide.value === nextSell) {
+                    const fallback = lastFlipSellSide !== nextSell
+                        ? lastFlipSellSide
+                        : (nextSell === 'neutral' ? 'alliance' : 'neutral');
+                    selectOptionByValue(nfBuySide, fallback);
+                }
+                lastFlipSellSide = nextSell;
+                lastFlipBuySide = (nfBuySide?.value as FlipHouseSide) || lastFlipBuySide;
+                persistNeutralFlipFromUI(true);
+            });
+
+            nfSwapBtn?.addEventListener('click', () => {
+                if (!nfBuySide || !nfSellSide) return;
+                const oldBuy = nfBuySide.value as FlipHouseSide;
+                const oldSell = nfSellSide.value as FlipHouseSide;
+                selectOptionByValue(nfBuySide, oldSell);
+                selectOptionByValue(nfSellSide, oldBuy);
+                lastFlipBuySide = oldSell;
+                lastFlipSellSide = oldBuy;
+                persistNeutralFlipFromUI(true);
+            });
+
+            nfScanBothBtn?.addEventListener('click', () => {
+                if (!isNeutralFlipAvailable()) return;
+                const cfg = readNeutralFlipFiltersFromUI();
+                const {buyRealm, sellRealm} = resolveNeutralFlipHouses(cfg);
+                if (buyRealm && sellRealm) {
+                    void startScanForBothFlipHouses(buyRealm, sellRealm);
+                }
+            });
+
+            let nfInputTimer: number | undefined;
+            const flushNfInputs = (rerunIfActive = false) => {
+                window.clearTimeout(nfInputTimer);
+                nfInputTimer = undefined;
+                if (canPersist() && isNeutralFlipAvailable()) {
+                    persistNeutralFlipFromUI(rerunIfActive);
+                }
+            };
+            const scheduleNfInputs = () => {
+                if (!canPersist() || !isNeutralFlipAvailable()) return;
+                window.clearTimeout(nfInputTimer);
+                nfInputTimer = window.setTimeout(() => flushNfInputs(true), 300);
+            };
+
+            for (const input of [nfNormalCut, nfNeutralCut, nfMinProfit, nfMinMargin, nfLevelMin, nfLevelMax, nfMedianMin, nfMedianMax]) {
+                input?.addEventListener('input', scheduleNfInputs);
+                input?.addEventListener('change', () => flushNfInputs(true));
+                input?.addEventListener('keydown', event => {
+                    if (event.key === 'Enter') {
+                        event.preventDefault();
+                        flushNfInputs(false);
+                        if (Search.isNeutralFlipMode() && Realms.getCurrentRealm()) {
+                            setNeutralFlipPanelOpen(false);
+                            void Search.perform(false, Search.isDealsMode());
+                        }
+                    }
+                });
+            }
+
+            nfRarityFrom?.addEventListener('change', () => {
+                if (nfRarityTo) {
+                    nfRarityTo.selectedIndex = Math.max(nfRarityFrom.selectedIndex, nfRarityTo.selectedIndex);
+                    syncRaritySelectClass(nfRarityTo);
+                }
+                syncRaritySelectClass(nfRarityFrom);
+                persistNeutralFlipFromUI(false);
+                triggerAutoDealsSearch(120);
+            });
+            nfRarityTo?.addEventListener('change', () => {
+                if (nfRarityFrom) {
+                    nfRarityFrom.selectedIndex = Math.min(nfRarityFrom.selectedIndex, nfRarityTo.selectedIndex);
+                    syncRaritySelectClass(nfRarityFrom);
+                }
+                syncRaritySelectClass(nfRarityTo);
+                persistNeutralFlipFromUI(false);
+                triggerAutoDealsSearch(120);
+            });
+
+            nfIncludeFav?.addEventListener('change', () => {
+                persistNeutralFlipFromUI(false);
+                triggerAutoDealsSearch(120);
+            });
+
+            nfUsePersonal?.addEventListener('change', () => {
+                persistNeutralFlipFromUI(false);
+                triggerAutoDealsSearch(120);
+            });
+
+            const addPersonalEntries = (raw: string) => {
+                const parsed = parsePersonalFlipTokens(raw);
+                if (parsed.length === 0) {
+                    return;
+                }
+                const existing = new Set(cachedPersonalFlipItems.map(v => v.toLowerCase()));
+                let added = false;
+                for (const token of parsed) {
+                    const key = token.toLowerCase();
+                    if (!existing.has(key) && cachedPersonalFlipItems.length < 500) {
+                        existing.add(key);
+                        cachedPersonalFlipItems.push(token);
+                        added = true;
+                    }
+                }
+                if (added) {
+                    renderPersonalFlipListUI();
+                    persistNeutralFlipFromUI(true);
+                }
+            };
+
+            nfPersonalAdd?.addEventListener('click', () => {
+                if (!nfPersonalInput) return;
+                const val = nfPersonalInput.value.trim();
+                if (!val) return;
+                addPersonalEntries(val);
+                nfPersonalInput.value = '';
+            });
+
+            nfPersonalInput?.addEventListener('keydown', event => {
+                if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+                    event.preventDefault();
+                    const val = nfPersonalInput.value.trim();
+                    if (val) {
+                        addPersonalEntries(val);
+                        nfPersonalInput.value = '';
+                    }
+                }
+            });
+
+            nfPersonalImport?.addEventListener('click', () => {
+                nfPersonalFile?.click();
+            });
+
+            nfPersonalFile?.addEventListener('change', () => {
+                const file = nfPersonalFile.files?.[0];
+                if (!file) return;
+                const reader = new FileReader();
+                reader.onload = () => {
+                    const text = typeof reader.result === 'string' ? reader.result : '';
+                    if (text) {
+                        addPersonalEntries(text);
+                    }
+                    nfPersonalFile.value = '';
+                };
+                reader.readAsText(file);
+            });
+
+            nfPersonalClear?.addEventListener('click', () => {
+                if (cachedPersonalFlipItems.length === 0) return;
+                cachedPersonalFlipItems = [];
+                renderPersonalFlipListUI();
+                persistNeutralFlipFromUI(true);
+            });
+
+            nfResetBtn?.addEventListener('click', () => {
+                if (!isNeutralFlipAvailable()) return;
+                const prod = Realms.getCurrentProduct();
+                const keepEnabled = !!getNeutralFlipToggle()?.checked;
+                const defaults = {
+                    ...getDefaultNeutralFlipSettings(),
+                    enabled: keepEnabled,
+                };
+                Settings.updateProduct(prod, {neutralFlip: defaults});
+                restoringFilters = true;
+                try {
+                    applyNeutralFlipFiltersFromSettings(prod);
                 } finally {
                     restoringFilters = false;
                 }
@@ -782,6 +1502,7 @@ const Search = {
         });
 
         qs('.main .search-bar select.realm-select')?.addEventListener('change', () => {
+            refreshNeutralFlipPanelContext();
             triggerAutoDealsSearch(0);
         });
 
@@ -791,6 +1512,9 @@ const Search = {
             updateFavoritesButton(Search.getFavorites().length > 0);
             applyProductFiltersFromSettings(product);
         });
+        document.addEventListener('undermine:scan-finished', () => {
+            refreshNeutralFlipPanelContext();
+        });
     },
 
     /**
@@ -798,6 +1522,16 @@ const Search = {
      */
     isDealsMode(): boolean {
         return !!Settings.getProduct(Realms.getCurrentProduct()).dealsMode;
+    },
+
+    /**
+     * Returns whether Neutral Flip Mode is active (only available on WoW Forever).
+     */
+    isNeutralFlipMode(): boolean {
+        if (!isNeutralFlipAvailable()) {
+            return false;
+        }
+        return !!Settings.getProduct(Types.Product.Forever).neutralFlip?.enabled;
     },
 
     /**
@@ -841,9 +1575,11 @@ const Search = {
             Settings.update({showRegionMedian: getRegionMedianControl().checked});
         }
 
+        const neutralFlipActive = Search.isNeutralFlipMode();
         let searchTypeName = 'search';
         if (favoritesOnly) searchTypeName = 'favorites';
         if (dealsOnly) searchTypeName = 'deals';
+        if (neutralFlipActive) searchTypeName = 'neutral-flip';
         my.hash = Hash.getSearchHash(searchTypeName);
         my.hashRealm = thisRealm;
         Search.setHash();
@@ -855,6 +1591,190 @@ const Search = {
         my.dealsSections = undefined;
         my.dealsMeta = undefined;
         my.dealsFlat = false;
+        my.neutralFlipMeta = undefined;
+
+        if (neutralFlipActive) {
+            const product = Realms.getCurrentProduct();
+            const nfCfg = readNeutralFlipFiltersFromUI();
+            const combinedWithDeals = dealsOnly || Search.isDealsMode();
+            const dealsCfg = combinedWithDeals ? readDealsFiltersFromUI(product) : undefined;
+            const {ruleset, rulesetLabel, buyRealm, sellRealm} = resolveNeutralFlipHouses(nfCfg);
+            const categoryScoped = Categories.getClassId() !== undefined;
+            my.dealsFlat = categoryScoped;
+
+            if (!buyRealm || !sellRealm) {
+                const parent = qs('.main .search-result-target') as HTMLDivElement;
+                ee(parent);
+                parent.appendChild(ce(
+                    'table',
+                    {},
+                    ce('tbody', {}, ce(
+                        'tr',
+                        {className: 'message'},
+                        ce('td', {}, ct(`No se encontraron casas de subastas activas para el ruleset ${rulesetLabel}.`)),
+                    )),
+                ));
+                return;
+            }
+
+            const [buyState, sellState, regionState] = await Promise.all([
+                Auctions.getRealmStateFor(buyRealm),
+                Auctions.getRealmStateFor(sellRealm),
+                Auctions.getRegionState().catch(() => undefined),
+            ]);
+            if (searchSeq !== activeSearchSeq) return;
+
+            const favoritesSet = new Set(Search.getFavorites());
+            const filterRarityFromEl = qs('.main .search-bar .filter select.rarity[name="rarity-from"]') as HTMLSelectElement | null;
+            const filterRarityToEl = qs('.main .search-bar .filter select.rarity[name="rarity-to"]') as HTMLSelectElement | null;
+            const parsedRarityFrom = filterRarityFromEl ? parseInt(filterRarityFromEl.value, 10) : 0;
+            const parsedRarityTo = filterRarityToEl ? parseInt(filterRarityToEl.value, 10) : 5;
+            const filterRarityFrom = Number.isFinite(parsedRarityFrom) ? parsedRarityFrom : 0;
+            const filterRarityTo = Number.isFinite(parsedRarityTo) ? parsedRarityTo : 5;
+
+            const filterLevelMin = parseOptionalNonNegativeInt((qs('.main .search-bar .filter input[name="level-min"]') as HTMLInputElement | null)?.value);
+            const filterLevelMax = parseOptionalNonNegativeInt((qs('.main .search-bar .filter input[name="level-max"]') as HTMLInputElement | null)?.value);
+            const nfLevelMin = parseOptionalNonNegativeInt(nfCfg.levelMin);
+            const nfLevelMax = parseOptionalNonNegativeInt(nfCfg.levelMax);
+            const dealsLevelMin = dealsCfg ? parseOptionalNonNegativeInt(dealsCfg.levelMin) : undefined;
+            const dealsLevelMax = dealsCfg ? parseOptionalNonNegativeInt(dealsCfg.levelMax) : undefined;
+
+            const levelMinCandidates = [filterLevelMin, nfLevelMin, dealsLevelMin].filter((v): v is number => v !== undefined);
+            const levelMaxCandidates = [filterLevelMax, nfLevelMax, dealsLevelMax].filter((v): v is number => v !== undefined);
+            const effectiveLevelMin = levelMinCandidates.length > 0 ? Math.max(...levelMinCandidates) : undefined;
+            const effectiveLevelMax = levelMaxCandidates.length > 0 ? Math.min(...levelMaxCandidates) : undefined;
+
+            const effectiveRarityFrom = Math.max(filterRarityFrom, nfCfg.rarityFrom, dealsCfg?.rarityFrom ?? 0);
+            const effectiveRarityTo = Math.min(filterRarityTo, nfCfg.rarityTo, dealsCfg?.rarityTo ?? 5);
+            const includeFavorites = nfCfg.includeFavorites || !!dealsCfg?.includeFavorites;
+
+            const nfMedianMin = parseOptionalNonNegativeInt(nfCfg.medianMin);
+            const nfMedianMax = parseOptionalNonNegativeInt(nfCfg.medianMax);
+            const dealsMedianMin = dealsCfg ? parseOptionalNonNegativeInt(dealsCfg.medianMin) : undefined;
+            const dealsMedianMax = dealsCfg ? parseOptionalNonNegativeInt(dealsCfg.medianMax) : undefined;
+            const medianMinCandidates = [nfMedianMin, dealsMedianMin].filter((v): v is number => v !== undefined);
+            const medianMaxCandidates = [nfMedianMax, dealsMedianMax].filter((v): v is number => v !== undefined);
+            const effectiveMedianMinGold = medianMinCandidates.length > 0 ? Math.max(...medianMinCandidates) : undefined;
+            const effectiveMedianMaxGold = medianMaxCandidates.length > 0 ? Math.min(...medianMaxCandidates) : undefined;
+
+            const minProfitCopper = parseOptionalNonNegativeGoldToCopper(nfCfg.minProfitGold);
+            const minMarginParsed = nfCfg.minMarginPct.trim() !== ''
+                ? parseFloat(nfCfg.minMarginPct.trim().replace(',', '.'))
+                : NaN;
+            const minMarginPct = Number.isFinite(minMarginParsed) && minMarginParsed >= 0 ? minMarginParsed : undefined;
+
+            const cutPct = nfCfg.sellSide === 'neutral' ? nfCfg.neutralCutPct : nfCfg.normalCutPct;
+            const buyHouseName = `${rulesetLabel} — ${SIDE_LABELS[nfCfg.buySide]}`;
+            const sellHouseName = `${rulesetLabel} — ${SIDE_LABELS[nfCfg.sellSide]}`;
+            const buyHasData = !!buyState.hasRealmData || buyState.snapshot > 0;
+            const sellHasData = !!sellState.hasRealmData || sellState.snapshot > 0;
+
+            let matchedItems: Types.Item[] = [];
+            if (buyHasData && sellHasData && effectiveRarityFrom <= effectiveRarityTo && (effectiveLevelMin === undefined || effectiveLevelMax === undefined || effectiveLevelMin <= effectiveLevelMax)) {
+                const overrides: Items.SearchOverrides = {
+                    ignoreCategory: !categoryScoped,
+                    ignoreText: false,
+                    ignoreEra: false,
+                    useVariants: true,
+                    variantsRealmState: buyState,
+                    rarityFrom: effectiveRarityFrom,
+                    rarityTo: effectiveRarityTo,
+                    levelMin: effectiveLevelMin,
+                    levelMax: effectiveLevelMax,
+                    alwaysIncludeKeys: includeFavorites && favoritesSet.size > 0 ? favoritesSet : undefined,
+                };
+                matchedItems = await Items.search(
+                    favoritesOnly ? Items.SearchMode.Favorites : Items.SearchMode.Normal,
+                    overrides,
+                );
+                if (searchSeq !== activeSearchSeq) return;
+            }
+
+            const personalEntries = nfCfg.personalItems;
+            const flipItems: Types.PricedItem[] = [];
+            const bonusStat = Categories.getBonusStat();
+            const bonusStatAllow = bonusStat != null ? (buyState.bonusStatItems[bonusStat] || []) : null;
+
+            for (const item of matchedItems) {
+                if (nfCfg.usePersonalList && !matchesPersonalFlipEntry(item, personalEntries)) {
+                    continue;
+                }
+                const itemKey = Items.stringifyKeyParts(item.id, item.bonusLevel, item.bonusSuffix);
+                if (bonusStatAllow !== null && !bonusStatAllow.includes(itemKey)) {
+                    continue;
+                }
+                const buyLine = buyState.summary[itemKey];
+                const sellLine = sellState.summary[itemKey];
+                if (!buyLine || buyLine.price <= 0 || buyLine.quantity <= 0) {
+                    continue;
+                }
+                if (!sellLine || sellLine.price <= 0) {
+                    continue;
+                }
+
+                const netSell = Math.floor(sellLine.price * (1 - cutPct / 100));
+                const netProfit = netSell - buyLine.price;
+                const marginPct = buyLine.price > 0 ? (netProfit / buyLine.price) * 100 : 0;
+                const regionMedian = regionState?.items?.[itemKey];
+                const medianRef = regionMedian || sellLine.price;
+                const isFavOverride = includeFavorites && favoritesSet.has(itemKey);
+
+                if (!isFavOverride) {
+                    if (minProfitCopper !== undefined) {
+                        if (netProfit < minProfitCopper) continue;
+                    } else if (netProfit <= 0) {
+                        continue;
+                    }
+                    if (minMarginPct !== undefined && marginPct < minMarginPct) {
+                        continue;
+                    }
+                    if (effectiveMedianMinGold !== undefined && medianRef < effectiveMedianMinGold * COPPER_GOLD) {
+                        continue;
+                    }
+                    if (effectiveMedianMaxGold !== undefined && medianRef > effectiveMedianMaxGold * COPPER_GOLD) {
+                        continue;
+                    }
+                }
+
+                flipItems.push({
+                    ...item,
+                    price: buyLine.price,
+                    quantity: buyLine.quantity,
+                    snapshot: buyLine.snapshot,
+                    regionMedian,
+                    flipBuyPrice: buyLine.price,
+                    flipBuyQty: buyLine.quantity,
+                    flipSellPrice: sellLine.price,
+                    flipSellQty: sellLine.quantity,
+                    flipNetSell: netSell,
+                    flipProfit: netProfit,
+                    flipMarginPct: marginPct,
+                    flipCutPct: cutPct,
+                    flipBuyHouseName: buyHouseName,
+                    flipSellHouseName: sellHouseName,
+                });
+            }
+
+            my.neutralFlipMeta = {
+                ruleset,
+                rulesetLabel,
+                buyRealm,
+                sellRealm,
+                buyHasData,
+                sellHasData,
+                buySnapshot: buyState.snapshot,
+                sellSnapshot: sellState.snapshot,
+                cutPct,
+                usePersonalList: nfCfg.usePersonalList,
+                personalCount: personalEntries.length,
+                combinedWithDeals,
+                categoryScoped,
+                candidateCount: matchedItems.length,
+            };
+
+            await showNeutralFlipList(flipItems, my.neutralFlipMeta, searchSeq);
+            return;
+        }
 
         // Grouped collapsible sections only make sense from the main menu. Inside a left-menu category,
         // Deals searches that category and shows a flat list, like the original behaviour.
@@ -1148,7 +2068,7 @@ function columnSort(headerTd: HTMLTableCellElement) {
         return;
     }
 
-    if (headerTd.dataset.colName !== 'vendor-profit' && !my.dealsFlat) {
+    if (headerTd.dataset.colName !== 'vendor-profit' && !my.dealsFlat && !my.neutralFlipMeta) {
         setPreferredSort(columnPos, dir);
     }
     sortRowsArray(my.rows, columnPos, dir, hasDetail);
@@ -1195,6 +2115,360 @@ function createOpenDealsButton(): HTMLButtonElement {
     });
 
     return btn;
+}
+
+function createOpenNeutralFlipButton(): HTMLButtonElement {
+    const btn = ce('button', {type: 'button', className: 'scan-open-inline'}, ct('Ajustar Flip'));
+    btn.addEventListener('click', event => {
+        event.preventDefault();
+        event.stopPropagation();
+        document.dispatchEvent(new CustomEvent('undermine:open-neutral-flip'));
+    });
+
+    return btn;
+}
+
+function createScanBothHousesButton(buyRealm: Types.Realm, sellRealm: Types.Realm): HTMLButtonElement {
+    const btn = ce('button', {type: 'button', className: 'scan-open-inline'}, ct('Escanear ambas casas'));
+    btn.addEventListener('click', event => {
+        event.preventDefault();
+        event.stopPropagation();
+        void startScanForBothFlipHouses(buyRealm, sellRealm);
+    });
+
+    return btn;
+}
+
+function createNeutralFlipRow(
+    item: Types.PricedItem,
+    tbody: HTMLTableSectionElement,
+    meta: NeutralFlipSearchMeta,
+    wowheadDomain: string,
+    favorites: Types.ItemKeyString[],
+): HTMLTableRowElement {
+    const suffix = item.bonusSuffix ? Items.getSuffix(item.id, item.bonusSuffix) : undefined;
+    const buyPrice = item.flipBuyPrice ?? item.price ?? 0;
+    const sellPrice = item.flipSellPrice ?? 0;
+    const netSell = item.flipNetSell ?? sellPrice;
+    const profit = item.flipProfit ?? 0;
+    const marginPct = item.flipMarginPct ?? 0;
+    const cutPct = item.flipCutPct ?? meta.cutPct;
+    const buyQty = item.flipBuyQty ?? item.quantity ?? 0;
+    const sellQty = item.flipSellQty ?? 0;
+
+    const tr: HTMLTableRowElement = document.createElement('tr');
+    tr.addEventListener('mouseenter', onRowEnter);
+    tr.addEventListener('mouseleave', onRowLeave);
+    tr.classList.add('result', 'neutral-flip-row');
+
+    // BUY PRICE
+    {
+        const td = document.createElement('td');
+        td.className = 'price flip-buy';
+        td.appendChild(priceElement(buyPrice));
+
+        const rowLink = document.createElement('a') as WowheadAnchor;
+        const fixes: ((html: string, type: number, typeId: string, element: HTMLAnchorElement) => string)[] = [];
+        const profitLine = `${profit >= 0 ? '+' : '-'}${formatMoneyPlain(profit)} (${formatFlipMarginPct(marginPct)})`;
+        fixes.push(html => html + `<div class="q2">Flip: Comprar ${formatMoneyPlain(buyPrice)} → Vender ${formatMoneyPlain(sellPrice)} (neto ${formatMoneyPlain(netSell)} tras ${cutPct}%) = ${profitLine}</div>`);
+
+        if (canHover()) {
+            if (item.id === ITEM_PET_CAGE) {
+                rowLink.dataset.wowhead = `npc=${item.npc}&domain=${wowheadDomain}`;
+            } else {
+                rowLink.dataset.wowhead = `item=${item.id}&domain=${wowheadDomain}`;
+                if (item.bonusLevel) {
+                    rowLink.dataset.wowhead += `&ilvl=${item.bonusLevel}`;
+                    fixes.push(html => html.replace(/[^<>]*<!--rlvl-->\d+[^<>]*(<br>)?/, ''));
+                }
+                if (suffix && suffix.bonus) {
+                    rowLink.dataset.wowhead += `&bonus=${suffix.bonus}`;
+                }
+            }
+        }
+        rowLink.href = '#' + Hash.getItemDetailHash(item, meta.buyRealm);
+        rowLink.addEventListener('click', event => {
+            event.preventDefault();
+            Detail.show(Auctions.strip(item), meta.buyRealm);
+        });
+        fixes.push(html => {
+            const div = ce('div', {className: 'q2'}, ce('br'));
+            div.appendChild(ct(my.clickForDetailsText));
+            return html + div.outerHTML;
+        });
+        rowLink._fixTooltip = (html: string, type: number, typeId: string, element: HTMLAnchorElement): string =>
+            fixes.reduce((acc, cb) => cb(acc, type, typeId, element), html);
+        td.appendChild(rowLink);
+        tr.appendChild(td);
+    }
+
+    // NAME
+    {
+        let itemName = item.name;
+        if (suffix) {
+            itemName += ` ${suffix.name}`;
+        }
+        tr.dataset.copyName = itemName;
+        if (item.bonusLevel && item.id !== ITEM_PET_CAGE) {
+            itemName += ` (${item.bonusLevel})`;
+        }
+        const td = document.createElement('td');
+        td.className = 'name';
+        if (item.side === Side.Alliance) {
+            const img = document.createElement('img');
+            img.loading = 'lazy';
+            img.src = Items.getIconUrl('ui_allianceicon', Items.IconSize.Large);
+            img.classList.add('icon');
+            td.appendChild(img);
+            td.dataset.sideIcon = '1';
+            tbody.dataset.sideIcon = '1';
+        } else if (item.side === Side.Horde) {
+            const img = document.createElement('img');
+            img.loading = 'lazy';
+            img.src = Items.getIconUrl('ui_hordeicon', Items.IconSize.Medium);
+            img.classList.add('icon');
+            td.appendChild(img);
+            td.dataset.sideIcon = '1';
+            tbody.dataset.sideIcon = '1';
+        }
+        const img = document.createElement('img');
+        img.loading = 'lazy';
+        img.src = Items.getIconUrl(item.icon, Items.IconSize.Medium);
+        img.classList.add('icon');
+        td.appendChild(img);
+
+        const span = document.createElement('span');
+        span.className = 'q' + item.quality;
+        span.appendChild(ct(itemName));
+        td.appendChild(span);
+        tr.appendChild(td);
+    }
+
+    // SELL PRICE
+    {
+        const td = document.createElement('td');
+        td.className = 'price flip-sell';
+        td.title = `Venta bruta: ${formatMoneyPlain(sellPrice)} · Neto tras corte ${cutPct}%: ${formatMoneyPlain(netSell)}`;
+        td.appendChild(priceElement(sellPrice));
+        tr.appendChild(td);
+    }
+
+    // NET PROFIT & MARGIN
+    {
+        const td = document.createElement('td');
+        td.className = 'flip-profit' + (profit < 0 ? ' flip-profit-neg' : '');
+        if (profit < 0) {
+            td.appendChild(ce('span', {className: 'flip-neg-sign'}, ct('-')));
+        }
+        td.appendChild(priceElement(Math.abs(profit), true));
+        const marginText = formatFlipMarginPct(marginPct);
+        if (marginText) {
+            td.appendChild(ce('span', {className: 'flip-margin-badge' + (profit < 0 ? ' neg' : '')}, ct(marginText)));
+        }
+        tr.appendChild(td);
+    }
+
+    // STOCK (Buy / Sell) + FAVORITE
+    {
+        const td = document.createElement('td');
+        td.className = 'quantity flip-stock';
+        td.title = `Disponible en compra: ${buyQty.toLocaleString()} · En venta: ${sellQty.toLocaleString()}`;
+        td.appendChild(ct(`${buyQty.toLocaleString()} / ${sellQty.toLocaleString()}`));
+
+        const itemKey = Items.stringifyKeyParts(item.id, item.bonusLevel, item.bonusSuffix);
+        const favSpan = document.createElement('span');
+        favSpan.className = 'favorite';
+        favSpan.dataset.itemKey = itemKey;
+        if (favorites.includes(itemKey)) {
+            favSpan.dataset.favorite = '1';
+        }
+        favSpan.addEventListener('click', Search.toggleFavorite.bind(self, itemKey, favSpan));
+        td.appendChild(favSpan);
+        tr.appendChild(td);
+    }
+
+    return tr;
+}
+
+async function showNeutralFlipList(
+    itemsList: Types.PricedItem[],
+    meta: NeutralFlipSearchMeta,
+    searchSeq?: number,
+) {
+    if (searchSeq !== undefined && searchSeq !== activeSearchSeq) {
+        return;
+    }
+
+    my.clickForDetailsText = getProductGlobalStrings()[GlobalString.ClickToViewDetails];
+    const wowheadDomain = getWowheadDomain();
+
+    const parent = qs('.main .search-result-target') as HTMLDivElement;
+    const searchResultTargetParent = parent.parentNode as HTMLDivElement;
+    delete searchResultTargetParent.dataset.withMedian;
+    delete searchResultTargetParent.dataset.withVendorProfit;
+    ee(parent);
+
+    const table = ce('table', {className: 'neutral-flip-table'});
+    parent.appendChild(table);
+    const thead = ce('thead');
+    table.appendChild(thead);
+
+    const headerTr = ce('tr');
+    thead.appendChild(headerTr);
+
+    const colDefs: Array<{pos: SortableColumn; name: string; label: string}> = [
+        {pos: 1, name: 'flip-buy', label: 'Comprar'},
+        {pos: 2, name: 'name', label: 'Name'},
+        {pos: 3, name: 'flip-sell', label: 'Vender'},
+        {pos: 4, name: 'flip-profit', label: 'Profit neto'},
+        {pos: 5, name: 'flip-stock', label: 'Stock (C/V)'},
+    ];
+    for (const col of colDefs) {
+        const td = ce('td', {dataset: {colPos: col.pos, colName: col.name}}, ct(col.label));
+        td.addEventListener('click', columnSort.bind(null, td));
+        headerTr.appendChild(td);
+    }
+    const colSpan = colDefs.length;
+
+    const tbody = ce('tbody');
+    table.appendChild(tbody);
+
+    my.rows = [];
+    my.dealsSections = undefined;
+
+    const groupByCategory = !meta.categoryScoped;
+    const favoritesSet = groupByCategory ? new Set(Search.getFavorites()) : undefined;
+    const favoriteRows: SortRow[] = [];
+    const rowsByClass = new Map<number, SortRow[]>();
+
+    for (const item of itemsList) {
+        const suffix = item.bonusSuffix ? Items.getSuffix(item.id, item.bonusSuffix) : undefined;
+        const buildSortRow = (): SortRow => {
+            let sortName = item.name;
+            if (suffix) {
+                sortName += ' ' + suffix.name;
+            }
+            if (item.bonusLevel && item.id !== ITEM_PET_CAGE) {
+                sortName += ' (' + item.bonusLevel.toString().padStart(4, '0') + ')';
+            }
+            return [
+                createNeutralFlipRow.bind(null, item, tbody, meta, wowheadDomain),
+                item.flipBuyPrice ?? item.price ?? 0,
+                sortName,
+                item.flipSellPrice ?? 0,
+                item.flipProfit ?? 0,
+                item.flipBuyQty ?? item.quantity ?? 0,
+            ];
+        };
+
+        const sortRow = buildSortRow();
+        my.rows.push(sortRow);
+
+        if (groupByCategory) {
+            const cls = item['class'];
+            let bucket = rowsByClass.get(cls);
+            if (!bucket) {
+                bucket = [];
+                rowsByClass.set(cls, bucket);
+            }
+            bucket.push(sortRow);
+
+            const itemKey = Items.stringifyKeyParts(item.id, item.bonusLevel, item.bonusSuffix);
+            if (favoritesSet?.has(itemKey)) {
+                favoriteRows.push(buildSortRow());
+            }
+        }
+    }
+
+    if (groupByCategory && my.rows.length > 0) {
+        const sections: DealsSection[] = [];
+        if (favoriteRows.length > 0) {
+            sections.push({
+                key: 'favorites',
+                name: 'Favoritos',
+                isFavorites: true,
+                rows: favoriteRows,
+            });
+        }
+        const topCategories = Categories.getTopLevelCategories();
+        for (const cat of topCategories) {
+            const bucket = rowsByClass.get(cat.classId);
+            if (bucket && bucket.length > 0) {
+                sections.push({
+                    key: String(cat.classId),
+                    name: cat.name,
+                    rows: bucket,
+                });
+                rowsByClass.delete(cat.classId);
+            }
+        }
+        for (const [cls, bucket] of rowsByClass.entries()) {
+            if (bucket.length > 0) {
+                sections.push({
+                    key: String(cls),
+                    name: `Otros (${cls})`,
+                    rows: bucket,
+                });
+            }
+        }
+        my.dealsSections = sections;
+    }
+
+    const buyLabel = meta.buyRealm.faction ? SIDE_LABELS[meta.buyRealm.faction as FlipHouseSide] : meta.buyRealm.name;
+    const sellLabel = meta.sellRealm.faction ? SIDE_LABELS[meta.sellRealm.faction as FlipHouseSide] : meta.sellRealm.name;
+
+    if (my.rows.length === 0) {
+        const td = ce('td', {colSpan});
+        tbody.appendChild(ce('tr', {className: 'message neutral-flip-banner'}, td));
+        if (!Items.hasCatalogData()) {
+            td.appendChild(ct('Faltan los datos del catálogo de WoW Forever (frontend/json/forever/).'));
+        } else if (!meta.buyHasData || !meta.sellHasData) {
+            const missing: string[] = [];
+            if (!meta.buyHasData) missing.push(`${meta.rulesetLabel} ${buyLabel}`);
+            if (!meta.sellHasData) missing.push(`${meta.rulesetLabel} ${sellLabel}`);
+            td.appendChild(ct(`Faltan datos escaneados para ${missing.join(' y ')} en la ruta ${buyLabel} → ${sellLabel}. `));
+            td.appendChild(createScanBothHousesButton(meta.buyRealm, meta.sellRealm));
+            td.appendChild(ct(' '));
+            td.appendChild(createOpenNeutralFlipButton());
+        } else if (meta.usePersonalList && meta.personalCount === 0) {
+            td.appendChild(ct('Activaste "Solo mi lista personal", pero tu lista está vacía. Agrega IDs o nombres en el panel Flip Neutral. '));
+            td.appendChild(createOpenNeutralFlipButton());
+        } else {
+            const extra = meta.combinedWithDeals ? ' (con filtros de Modo Deals activos)' : '';
+            td.appendChild(ct(`No se encontraron flips rentables en ${meta.rulesetLabel}: ${buyLabel} → ${sellLabel} (corte ${meta.cutPct}%)${extra} con los filtros actuales. `));
+            td.appendChild(createOpenNeutralFlipButton());
+        }
+    } else {
+        const bannerTd = ce('td', {colSpan});
+        const bannerWrap = ce('div', {className: 'nf-banner-inner'});
+        bannerWrap.appendChild(ce('span', {className: 'nf-banner-pill nf-banner-route'}, ct(`${meta.rulesetLabel}: ${buyLabel} → ${sellLabel}`)));
+        bannerWrap.appendChild(ce('span', {className: 'nf-banner-pill'}, ct(`Corte venta: ${meta.cutPct}%`)));
+        bannerWrap.appendChild(ce('span', {className: 'nf-banner-pill'}, ct(`${my.rows.length.toLocaleString()} ${my.rows.length === 1 ? 'flip' : 'flips'}`)));
+        if (meta.combinedWithDeals) {
+            bannerWrap.appendChild(ce('span', {className: 'nf-banner-pill nf-banner-deals'}, ct('Modo Deals combinado')));
+        }
+        if (meta.usePersonalList) {
+            bannerWrap.appendChild(ce('span', {className: 'nf-banner-pill nf-banner-personal'}, ct(`Lista personal (${meta.personalCount})`)));
+        }
+        bannerWrap.appendChild(createOpenNeutralFlipButton());
+        bannerTd.appendChild(bannerWrap);
+        tbody.appendChild(ce('tr', {className: 'message neutral-flip-banner'}, bannerTd));
+
+        if (!groupByCategory && my.rows.length > MAX_RESULTS_SHOWN) {
+            tbody.appendChild(ce('tr', {className: 'message'}, ce('td', {colSpan}, ct(
+                `${my.rows.length.toLocaleString()} flips encontrados. Mostrando los primeros ${MAX_RESULTS_SHOWN.toLocaleString()}.`,
+            ))));
+        }
+
+        // Default sort: Net Profit descending (colPos 4).
+        const sortTd = thead.querySelector('td[data-col-pos="4"]') as HTMLTableCellElement;
+        if (sortTd) {
+            sortTd.dataset.sort = SortDirection.Ascending; // flips to Descending on click
+            sortTd.dispatchEvent(new MouseEvent('click'));
+        }
+    }
+
+    parent.scrollTop = 0;
 }
 
 /**
@@ -1488,6 +2762,7 @@ function emptyItemList() {
     my.rows = [];
     my.dealsSections = undefined;
     my.dealsMeta = undefined;
+    my.neutralFlipMeta = undefined;
     my.hash = undefined;
     my.hashRealm = undefined;
     Search.setHash();

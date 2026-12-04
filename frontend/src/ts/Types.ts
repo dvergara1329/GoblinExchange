@@ -109,6 +109,16 @@ export type PricedItem = Item & {
     snapshot: Timestamp;
     noData?: boolean;
     isCommodity?: boolean;
+    flipBuyPrice?: Money;
+    flipBuyQty?: number;
+    flipSellPrice?: Money;
+    flipSellQty?: number;
+    flipNetSell?: Money;
+    flipProfit?: Money;
+    flipMarginPct?: number;
+    flipCutPct?: number;
+    flipBuyHouseName?: string;
+    flipSellHouseName?: string;
 }
 export type Realm = {
     category: string;

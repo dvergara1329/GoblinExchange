@@ -56,6 +56,7 @@ type ModuleVars = {
     bonusToSockets: Partial<Record<Types.Product, Record<number, number[]>>>;
     lastCommodityRealmState: CachedRealmState|undefined;
     lastRealmState: CachedRealmState|undefined;
+    realmStateCache: Record<number, CachedRealmState>;
     lastRegionState: CachedRegionState|undefined;
     lastSnapshotList: CachedSnapshotList|undefined;
 };
@@ -65,6 +66,7 @@ const my: ModuleVars = {
     bonusToSockets: {},
     lastCommodityRealmState: undefined,
     lastRealmState: undefined,
+    realmStateCache: {},
     lastRegionState: undefined,
     lastSnapshotList: undefined,
 };
@@ -93,6 +95,7 @@ const Auctions = {
     invalidateCaches() {
         my.lastCommodityRealmState = undefined;
         my.lastRealmState = undefined;
+        my.realmStateCache = {};
         my.lastRegionState = undefined;
         my.lastSnapshotList = undefined;
     },
@@ -170,6 +173,13 @@ const Auctions = {
         }
 
         return getItemState(realm, Auctions.strip(item), useCache);
+    },
+
+    /**
+     * Return a specific realm's state without altering the bottom bar.
+     */
+    async getRealmStateFor(realm: Types.Realm): Promise<Types.RealmState> {
+        return getRealmState(realm);
     },
 
     /**
@@ -652,7 +662,9 @@ async function getItemState(realm: Types.Realm, item: Types.Item, useCached: boo
  */
 async function getRealmState(realm: Types.Realm): Promise<Types.RealmState> {
     const isCommodityRealm = Object.values(COMMODITY_REALMS).includes(realm.connectedId);
-    const lastState = isCommodityRealm ? my.lastCommodityRealmState : my.lastRealmState;
+    const lastState = isCommodityRealm
+        ? my.lastCommodityRealmState
+        : (my.realmStateCache[realm.connectedId] ?? (my.lastRealmState?.id === realm.connectedId ? my.lastRealmState : undefined));
 
     if (
         lastState?.data &&
@@ -690,12 +702,14 @@ async function getRealmState(realm: Types.Realm): Promise<Types.RealmState> {
         if (commodityRealmState) {
             mergeCommodityData(emptyResult, commodityRealmState);
         }
-        my.lastRealmState = {
+        const emptyCached: CachedRealmState = {
             id: realm.connectedId,
             modified: null,
             checked: Date.now(),
             data: emptyResult,
         };
+        my.lastRealmState = emptyCached;
+        my.realmStateCache[realm.connectedId] = emptyCached;
 
         return emptyResult;
     }
@@ -805,6 +819,7 @@ async function getRealmState(realm: Types.Realm): Promise<Types.RealmState> {
         my.lastCommodityRealmState = newLastState;
     } else {
         my.lastRealmState = newLastState;
+        my.realmStateCache[realm.connectedId] = newLastState;
     }
 
     return result;

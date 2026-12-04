@@ -293,6 +293,7 @@ export type SearchOverrides = {
     ignoreText?: boolean;
     ignoreEra?: boolean;
     useVariants?: boolean;
+    variantsRealmState?: Types.RealmState;
     rarityFrom?: number;
     rarityTo?: number;
     levelMin?: number;
@@ -328,7 +329,10 @@ export async function search(searchMode: SearchMode, overrides?: SearchOverrides
 
     let itemVariants: Record<number, Types.ItemKeyString[]> = {};
     let speciesVariants: Record<number, Types.ItemKeyString[]> = {};
-    if (arbitrage) {
+    if (overrides?.variantsRealmState) {
+        itemVariants = overrides.variantsRealmState.variants;
+        speciesVariants = overrides.variantsRealmState.speciesVariants;
+    } else if (arbitrage) {
         const regionState = await Auctions.getRegionState();
         itemVariants = regionState.arbitrageVariants;
         speciesVariants = regionState.arbitrageSpeciesVariants;

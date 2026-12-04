@@ -267,6 +267,20 @@ const Realms = {
     },
 
     /**
+     * Returns the active WoW Forever auction house for the given ruleset and faction, if available.
+     */
+    getForeverHouseForRuleset(ruleset: string, faction: Types.FactionSlug | string): Types.Realm|undefined {
+        const match = Object.values(my.realms).find(
+            realm =>
+                realm.product === Types.Product.Forever &&
+                !realm.upcoming &&
+                realm.ruleset === ruleset &&
+                realm.faction === faction,
+        );
+        return match ? {...match} : undefined;
+    },
+
+    /**
      * Returns the realm matching the given hash slug, or undefined for no realm.
      */
     getRealmByHash(hashSlug: string): Types.Realm|undefined {

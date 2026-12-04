@@ -78,6 +78,143 @@
                 </div>
             </div>
         </div>
+        <div class="neutral-flip-wrap">
+            <a class="small-button neutral-flip" data-simple-tooltip="Flip Neutral: inactivo (clic para configurar)" aria-label="Flip Neutral">
+                <svg class="nf-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M4 8h15"/>
+                    <path d="M15 4l4 4-4 4"/>
+                    <path d="M20 16H5"/>
+                    <path d="M9 12l-4 4 4 4"/>
+                </svg>
+            </a>
+            <div class="neutral-flip-panel" style="display: none">
+                <div class="nf-retail-notice" style="display: none">
+                    <div class="nf-notice-title">No disponible en Retail</div>
+                    <p class="nf-notice-text">En World of Warcraft Retail todas las casas de subastas (Alianza, Horda y Neutral) están unificadas en una sola casa por reino conectado desde Warlords of Draenor, por lo que la API de Battle.net no expone una casa Neutral separada.</p>
+                    <p class="nf-notice-text">El modo <strong>Flip Neutral</strong> funciona en <strong>WoW Forever</strong>, donde existen casas independientes de Alianza, Horda y Blackwater (Neutral) por ruleset.</p>
+                    <button type="button" class="nf-switch-forever">Cambiar a WoW Forever</button>
+                </div>
+                <div class="nf-controls">
+                    <div class="nf-mode-row">
+                        <label class="deals-mode-toggle">
+                            <input type="checkbox" name="nf-enabled">
+                            <span class="deals-mode-switch" aria-hidden="true"></span>
+                            <span class="deals-mode-label">Flip Neutral</span>
+                        </label>
+                        <span class="nf-mode-state">Inactivo</span>
+                    </div>
+                    <div class="nf-mode-hint">Activo: compara compra/venta entre casas y se combina automáticamente con categorías, texto, filtros y Modo Deals.</div>
+                    <div class="nf-field nf-route-field">
+                        <span class="q">Ruta de flip</span>
+                        <div class="nf-route-grid">
+                            <label class="nf-route-side">
+                                <span>Comprar en</span>
+                                <select name="nf-buy-side">
+                                    <option value="alliance">Normal — Alianza</option>
+                                    <option value="horde">Normal — Horda</option>
+                                    <option value="neutral">Neutral (Blackwater)</option>
+                                </select>
+                            </label>
+                            <button type="button" class="nf-swap-btn" title="Invertir casa de compra y venta" aria-label="Invertir casa de compra y venta">⇄</button>
+                            <label class="nf-route-side">
+                                <span>Vender en</span>
+                                <select name="nf-sell-side">
+                                    <option value="neutral" SELECTED>Neutral (Blackwater)</option>
+                                    <option value="alliance">Normal — Alianza</option>
+                                    <option value="horde">Normal — Horda</option>
+                                </select>
+                            </label>
+                        </div>
+                        <div class="nf-route-status"></div>
+                        <button type="button" class="nf-scan-both-btn" style="display: none">Escanear ambas casas</button>
+                    </div>
+                    <div class="nf-field">
+                        <span class="q">Corte de casa (%)</span>
+                        <div class="nf-two-col">
+                            <label>
+                                <span>Normal</span>
+                                <input type="number" name="nf-normal-cut" min="0" max="50" step="0.5" value="5">
+                            </label>
+                            <label>
+                                <span>Neutral</span>
+                                <input type="number" name="nf-neutral-cut" min="0" max="50" step="0.5" value="15">
+                            </label>
+                        </div>
+                        <div class="nf-cut-note"></div>
+                    </div>
+                    <div class="nf-field">
+                        <span class="q">Ganancia mínima</span>
+                        <div class="nf-two-col">
+                            <label>
+                                <span>Profit mín (oro)</span>
+                                <input type="number" name="nf-min-profit" min="0" step="any" placeholder="1">
+                            </label>
+                            <label>
+                                <span>Margen mín (%)</span>
+                                <input type="number" name="nf-min-margin" min="0" step="1" placeholder="10">
+                            </label>
+                        </div>
+                    </div>
+                    <div class="nf-field">
+                        <span class="q">Nivel</span>
+                        <div class="deals-range">
+                            <input type="number" name="nf-level-min" min="0" max="999" placeholder="Mín">
+                            <span>-</span>
+                            <input type="number" name="nf-level-max" min="0" max="999" placeholder="Máx">
+                        </div>
+                    </div>
+                    <div class="nf-field">
+                        <span class="q">Mediana regional (oro)</span>
+                        <div class="deals-range deals-range-gold">
+                            <input type="number" name="nf-median-min" min="0" step="1" placeholder="Mín">
+                            <span>-</span>
+                            <input type="number" name="nf-median-max" min="0" step="1" placeholder="Máx">
+                        </div>
+                    </div>
+                    <div class="nf-field">
+                        <span class="q">Calidad</span>
+                        <table class="rarity">
+                            <tr><td>Desde</td>
+                                <td><select class="rarity q0" name="nf-rarity-from">
+                                <option value="0" class="q0" SELECTED>Poor</option>
+                                <option value="1" class="q1">Common</option>
+                                <option value="2" class="q2">Uncommon</option>
+                                <option value="3" class="q3">Rare</option>
+                                <option value="4" class="q4">Epic</option>
+                                <option value="5" class="q5">Legendary</option>
+                            </select></td></tr>
+                            <tr><td>Hasta</td>
+                            <td><select class="rarity q5" name="nf-rarity-to">
+                                <option value="0" class="q0">Poor</option>
+                                <option value="1" class="q1">Common</option>
+                                <option value="2" class="q2">Uncommon</option>
+                                <option value="3" class="q3">Rare</option>
+                                <option value="4" class="q4">Epic</option>
+                                <option value="5" class="q5" SELECTED>Legendary</option>
+                            </select></td></tr>
+                        </table>
+                    </div>
+                    <label class="deals-checkbox" data-simple-tooltip="Incluye tus favoritos con precio en ambas casas aunque no alcancen el profit o filtros del panel."><input type="checkbox" name="nf-include-favorites"> Incluir favoritos</label>
+                    <div class="nf-field nf-personal-box">
+                        <div class="nf-personal-head">
+                            <label class="nf-personal-toggle"><input type="checkbox" name="nf-use-personal"> Solo mi lista personal</label>
+                            <span class="nf-personal-count">0 ítems</span>
+                        </div>
+                        <textarea name="nf-personal-input" rows="2" placeholder="Pega IDs o nombres (ej: 13444, Black Lotus)..."></textarea>
+                        <div class="nf-personal-btns">
+                            <button type="button" class="nf-personal-add">Agregar</button>
+                            <button type="button" class="nf-personal-import">Importar .txt/.csv</button>
+                            <button type="button" class="nf-personal-clear">Limpiar</button>
+                            <input type="file" name="nf-personal-file" accept=".txt,.csv,text/plain,text/csv" style="display: none">
+                        </div>
+                        <div class="nf-personal-list"></div>
+                    </div>
+                    <div class="deals-actions">
+                        <button type="button" class="nf-reset">Restablecer</button>
+                    </div>
+                </div>
+            </div>
+        </div>
         <div class="text-container">
             <input type="text" placeholder="Search">
             <div class="text-reset"></div>

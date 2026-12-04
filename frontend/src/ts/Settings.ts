@@ -163,6 +163,123 @@ export function getDefaultDealsSettings(product: Types.Product): ResolvedDealsFi
     };
 }
 
+export type FlipHouseSide = 'alliance' | 'horde' | 'neutral';
+
+export type NeutralFlipSettings = {
+    enabled?: boolean;
+    buySide?: FlipHouseSide;
+    sellSide?: FlipHouseSide;
+    normalCutPct?: number;
+    neutralCutPct?: number;
+    minProfitGold?: string;
+    minMarginPct?: string;
+    levelMin?: string;
+    levelMax?: string;
+    medianMin?: string;
+    medianMax?: string;
+    rarityFrom?: number;
+    rarityTo?: number;
+    usePersonalList?: boolean;
+    personalItems?: string[];
+    includeFavorites?: boolean;
+};
+
+export type ResolvedNeutralFlipSettings = Required<NeutralFlipSettings>;
+
+export function getDefaultNeutralFlipSettings(): ResolvedNeutralFlipSettings {
+    return {
+        enabled: false,
+        buySide: 'alliance',
+        sellSide: 'neutral',
+        normalCutPct: 5,
+        neutralCutPct: 15,
+        minProfitGold: '1',
+        minMarginPct: '10',
+        levelMin: '',
+        levelMax: '',
+        medianMin: '',
+        medianMax: '',
+        rarityFrom: 0,
+        rarityTo: 5,
+        usePersonalList: false,
+        personalItems: [],
+        includeFavorites: false,
+    };
+}
+
+function sanitizeFlipHouseSide(value: unknown): FlipHouseSide | undefined {
+    if (value === 'alliance' || value === 'horde' || value === 'neutral') {
+        return value;
+    }
+    return undefined;
+}
+
+function sanitizeFlipCutPct(value: unknown): number | undefined {
+    const num = typeof value === 'number' ? value : parseFloat(String(value ?? ''));
+    if (Number.isFinite(num) && num >= 0 && num <= 50) {
+        return Math.round(num * 100) / 100;
+    }
+    return undefined;
+}
+
+function sanitizePersonalFlipItems(raw: unknown): string[] | undefined {
+    if (!Array.isArray(raw)) {
+        return undefined;
+    }
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const item of raw) {
+        const clean = String(item ?? '').trim();
+        if (!clean) {
+            continue;
+        }
+        const key = clean.toLowerCase();
+        if (seen.has(key)) {
+            continue;
+        }
+        seen.add(key);
+        out.push(clean);
+        if (out.length >= 500) {
+            break;
+        }
+    }
+    return out;
+}
+
+export function resolveNeutralFlipSettings(raw?: NeutralFlipSettings): ResolvedNeutralFlipSettings {
+    const def = getDefaultNeutralFlipSettings();
+    if (!raw) {
+        return def;
+    }
+    const buySide = sanitizeFlipHouseSide(raw.buySide) ?? def.buySide;
+    let sellSide = sanitizeFlipHouseSide(raw.sellSide) ?? def.sellSide;
+    if (sellSide === buySide) {
+        sellSide = buySide === 'neutral' ? 'alliance' : 'neutral';
+    }
+    const rarityFrom = (typeof raw.rarityFrom === 'number' && Number.isInteger(raw.rarityFrom) && raw.rarityFrom >= 0 && raw.rarityFrom <= 5)
+        ? raw.rarityFrom : def.rarityFrom;
+    const rarityTo = (typeof raw.rarityTo === 'number' && Number.isInteger(raw.rarityTo) && raw.rarityTo >= 0 && raw.rarityTo <= 5)
+        ? raw.rarityTo : def.rarityTo;
+    return {
+        enabled: typeof raw.enabled === 'boolean' ? raw.enabled : def.enabled,
+        buySide,
+        sellSide,
+        normalCutPct: sanitizeFlipCutPct(raw.normalCutPct) ?? def.normalCutPct,
+        neutralCutPct: sanitizeFlipCutPct(raw.neutralCutPct) ?? def.neutralCutPct,
+        minProfitGold: typeof raw.minProfitGold === 'string' ? raw.minProfitGold : def.minProfitGold,
+        minMarginPct: typeof raw.minMarginPct === 'string' ? raw.minMarginPct : def.minMarginPct,
+        levelMin: typeof raw.levelMin === 'string' ? raw.levelMin : def.levelMin,
+        levelMax: typeof raw.levelMax === 'string' ? raw.levelMax : def.levelMax,
+        medianMin: typeof raw.medianMin === 'string' ? raw.medianMin : def.medianMin,
+        medianMax: typeof raw.medianMax === 'string' ? raw.medianMax : def.medianMax,
+        rarityFrom,
+        rarityTo: Math.max(rarityFrom, rarityTo),
+        usePersonalList: typeof raw.usePersonalList === 'boolean' ? raw.usePersonalList : def.usePersonalList,
+        personalItems: sanitizePersonalFlipItems(raw.personalItems) ?? def.personalItems,
+        includeFavorites: typeof raw.includeFavorites === 'boolean' ? raw.includeFavorites : def.includeFavorites,
+    };
+}
+
 export type ProductSettings = {
     realmId?: number;
     favorites?: string[];
@@ -174,6 +291,7 @@ export type ProductSettings = {
     dealsMode?: boolean;
     deals?: DealsFilterSettings;
     dealsCollapsed?: string[];
+    neutralFlip?: NeutralFlipSettings;
     scanMode?: ScanModeSetting;
     scanManualRealms?: number[];
     scanCategories?: 'all' | string[];
@@ -288,6 +406,67 @@ function sanitizeDealsSettings(raw: unknown): DealsFilterSettings | undefined {
     return Object.keys(out).length > 0 ? out : undefined;
 }
 
+function sanitizeNeutralFlipSettings(raw: unknown): NeutralFlipSettings | undefined {
+    if (!isPlainObject(raw)) {
+        return undefined;
+    }
+    const out: NeutralFlipSettings = {};
+    if (typeof raw.enabled === 'boolean') {
+        out.enabled = raw.enabled;
+    }
+    const buySide = sanitizeFlipHouseSide(raw.buySide);
+    if (buySide) {
+        out.buySide = buySide;
+    }
+    const sellSide = sanitizeFlipHouseSide(raw.sellSide);
+    if (sellSide) {
+        out.sellSide = sellSide;
+    }
+    const normalCutPct = sanitizeFlipCutPct(raw.normalCutPct);
+    if (normalCutPct !== undefined) {
+        out.normalCutPct = normalCutPct;
+    }
+    const neutralCutPct = sanitizeFlipCutPct(raw.neutralCutPct);
+    if (neutralCutPct !== undefined) {
+        out.neutralCutPct = neutralCutPct;
+    }
+    if (typeof raw.minProfitGold === 'string') {
+        out.minProfitGold = raw.minProfitGold;
+    }
+    if (typeof raw.minMarginPct === 'string') {
+        out.minMarginPct = raw.minMarginPct;
+    }
+    if (typeof raw.levelMin === 'string') {
+        out.levelMin = raw.levelMin;
+    }
+    if (typeof raw.levelMax === 'string') {
+        out.levelMax = raw.levelMax;
+    }
+    if (typeof raw.medianMin === 'string') {
+        out.medianMin = raw.medianMin;
+    }
+    if (typeof raw.medianMax === 'string') {
+        out.medianMax = raw.medianMax;
+    }
+    if (typeof raw.rarityFrom === 'number' && Number.isInteger(raw.rarityFrom) && raw.rarityFrom >= 0 && raw.rarityFrom <= 5) {
+        out.rarityFrom = raw.rarityFrom;
+    }
+    if (typeof raw.rarityTo === 'number' && Number.isInteger(raw.rarityTo) && raw.rarityTo >= 0 && raw.rarityTo <= 5) {
+        out.rarityTo = raw.rarityTo;
+    }
+    if (typeof raw.usePersonalList === 'boolean') {
+        out.usePersonalList = raw.usePersonalList;
+    }
+    const personalItems = sanitizePersonalFlipItems(raw.personalItems);
+    if (personalItems !== undefined) {
+        out.personalItems = personalItems;
+    }
+    if (typeof raw.includeFavorites === 'boolean') {
+        out.includeFavorites = raw.includeFavorites;
+    }
+    return Object.keys(out).length > 0 ? out : undefined;
+}
+
 function sanitizeAutoScanSettings(raw: unknown): AutoScanSettings | undefined {
     if (!isPlainObject(raw)) {
         return undefined;
@@ -395,6 +574,10 @@ function sanitizeProductSettings(raw: unknown): ProductSettings {
     }
     if (Array.isArray(raw.dealsCollapsed)) {
         out.dealsCollapsed = sanitizeStringArray(raw.dealsCollapsed) ?? [];
+    }
+    const neutralFlip = sanitizeNeutralFlipSettings(raw.neutralFlip);
+    if (neutralFlip) {
+        out.neutralFlip = neutralFlip;
     }
     const scanMode = sanitizeScanMode(raw.scanMode);
     if (scanMode) {
@@ -594,6 +777,12 @@ function mergeProductSettings(primary: ProductSettings, secondary: ProductSettin
         merged.autoScan = {
             ...secondary.autoScan,
             ...primary.autoScan,
+        };
+    }
+    if (primary.neutralFlip || secondary.neutralFlip) {
+        merged.neutralFlip = {
+            ...secondary.neutralFlip,
+            ...primary.neutralFlip,
         };
     }
     return merged;

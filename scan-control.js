@@ -49,6 +49,22 @@ const FOREVER_HOUSE_RULESET_BY_ID = (() => {
     }
     return map;
 })();
+const FOREVER_HOUSES_BY_RULESET_FACTION = (() => {
+    const map = {};
+    for (const r of Constants.FOREVER_RULESETS) {
+        if (r.upcoming) {
+            continue;
+        }
+        const byFaction = {};
+        for (const h of r.houses || []) {
+            if (h.faction) {
+                byFaction[h.faction] = api.encodeForeverHouseId(h.houseId);
+            }
+        }
+        map[r.slug] = byFaction;
+    }
+    return map;
+})();
 const DEFAULT_AUTO_SCAN = {
     mode: 'notify',
     intervalMin: 15,
@@ -905,11 +921,29 @@ async function resolveSentinels(region, sentinelsMode, settings, rulesets = ACTI
         }
 
         if (preferredConnectedId) {
-            const state = await loadShortState(preferredConnectedId);
-            return {
-                ids: [preferredConnectedId],
-                states: state ? {[preferredConnectedId]: state} : {},
-            };
+            const ids = [preferredConnectedId];
+            if (api.isForeverRegion(region) && settings?.products?.[product]?.neutralFlip?.enabled) {
+                const nf = settings.products[product].neutralFlip;
+                const ruleset = rulesetByConnectedId[preferredConnectedId] || FOREVER_HOUSE_RULESET_BY_ID[preferredConnectedId];
+                const byFaction = ruleset ? FOREVER_HOUSES_BY_RULESET_FACTION[ruleset] : null;
+                if (byFaction) {
+                    const sides = [nf.buySide || 'alliance', nf.sellSide || 'neutral'];
+                    for (const side of sides) {
+                        const sideId = byFaction[side];
+                        if (sideId && activeSet.has(sideId) && !ids.includes(sideId)) {
+                            ids.push(sideId);
+                        }
+                    }
+                }
+            }
+            const states = {};
+            for (const id of ids) {
+                const state = await loadShortState(id);
+                if (state) {
+                    states[id] = state;
+                }
+            }
+            return {ids, states};
         }
 
         // No saved realmId yet: pick the most recently scanned active house in this region, if any.
@@ -1376,6 +1410,10 @@ async function applySettingsToAutoState(settings, {forceReschedule = false} = {}
         const prodSettings = cachedSettings?.products?.[product];
         const cfg = sanitizeAutoScanConfig(prodSettings?.autoScan, product);
         const realmId = prodSettings?.realmId ?? '';
+        const nf = api.isForeverRegion(region) ? prodSettings?.neutralFlip : null;
+        const neutralFlipKey = nf && nf.enabled
+            ? `1:${nf.buySide || 'alliance'}:${nf.sellSide || 'neutral'}`
+            : '0';
         const nextConfigKey = [
             cfg.mode,
             cfg.intervalMin,
@@ -1386,6 +1424,7 @@ async function applySettingsToAutoState(settings, {forceReschedule = false} = {}
             cfg.probeIntervalSec,
             cfg.maxWindowMin,
             realmId,
+            neutralFlipKey,
         ].join('|');
         const configChanged = st.configKey !== nextConfigKey;
         const prevMode = st.mode;
