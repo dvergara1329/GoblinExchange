@@ -784,6 +784,127 @@ function tierPriceElement(coppers: Types.Money): HTMLSpanElement {
     return wrap;
 }
 
+const COPY_TOAST_DURATION_MS = 1600;
+let copyToastEl: HTMLDivElement | null = null;
+let copyToastTimer: number | undefined;
+
+async function writeTextToClipboard(text: string): Promise<boolean> {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        try {
+            await navigator.clipboard.writeText(text);
+            return true;
+        } catch {
+            // Fall back to execCommand for non-secure origins (e.g. http://localhost or LAN).
+        }
+    }
+
+    try {
+        const textarea = document.createElement('textarea');
+        textarea.value = text;
+        textarea.setAttribute('readonly', '');
+        textarea.style.position = 'fixed';
+        textarea.style.left = '-9999px';
+        textarea.style.top = '0';
+        textarea.style.opacity = '0';
+        document.body.appendChild(textarea);
+        textarea.focus({preventScroll: true});
+        textarea.select();
+        textarea.setSelectionRange(0, text.length);
+        const copied = document.execCommand('copy');
+        textarea.remove();
+        return !!copied;
+    } catch {
+        return false;
+    }
+}
+
+function showCopyToast(name: string, clientX?: number, clientY?: number, row?: HTMLTableRowElement | null) {
+    if (!copyToastEl) {
+        copyToastEl = ce('div', {
+            id: 'copy-name-toast',
+            className: 'copy-name-toast',
+        }) as HTMLDivElement;
+        copyToastEl.setAttribute('role', 'status');
+        copyToastEl.setAttribute('aria-live', 'polite');
+        document.body.appendChild(copyToastEl);
+    }
+
+    window.clearTimeout(copyToastTimer);
+    ee(copyToastEl);
+    copyToastEl.appendChild(ce('span', {className: 'copy-toast-dot'}));
+    copyToastEl.appendChild(ct(`Copiado: ${name}`));
+
+    copyToastEl.classList.remove('visible');
+    // Force reflow so rapid consecutive right-clicks restart the entrance transition cleanly.
+    void copyToastEl.offsetWidth;
+    copyToastEl.classList.add('visible');
+
+    const margin = 10;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const tipRect = copyToastEl.getBoundingClientRect();
+
+    let left: number;
+    let top: number;
+    if (typeof clientX === 'number' && typeof clientY === 'number' && (clientX > 0 || clientY > 0)) {
+        left = clientX + 12;
+        top = clientY - tipRect.height - 10;
+        if (top < margin) {
+            top = clientY + 14;
+        }
+    } else if (row) {
+        const rect = row.getBoundingClientRect();
+        left = rect.left + Math.min(rect.width * 0.35, 160);
+        top = rect.top - tipRect.height - 8;
+        if (top < margin) {
+            top = rect.bottom + 8;
+        }
+    } else {
+        left = Math.round((vw - tipRect.width) / 2);
+        top = 24;
+    }
+
+    if (left + tipRect.width > vw - margin) {
+        left = vw - tipRect.width - margin;
+    }
+    if (left < margin) {
+        left = margin;
+    }
+    if (top + tipRect.height > vh - margin) {
+        top = vh - tipRect.height - margin;
+    }
+    if (top < margin) {
+        top = margin;
+    }
+
+    copyToastEl.style.left = `${Math.round(left)}px`;
+    copyToastEl.style.top = `${Math.round(top)}px`;
+
+    copyToastTimer = window.setTimeout(() => {
+        copyToastEl?.classList.remove('visible');
+        copyToastTimer = undefined;
+    }, COPY_TOAST_DURATION_MS);
+}
+
+async function copyItemNameWithToast(
+    name: string,
+    clientX?: number,
+    clientY?: number,
+    row?: HTMLTableRowElement | null,
+) {
+    const ok = await writeTextToClipboard(name);
+    if (!ok) {
+        return;
+    }
+    if (row) {
+        row.classList.remove('row-copied');
+        void row.offsetWidth;
+        row.classList.add('row-copied');
+        window.setTimeout(() => row.classList.remove('row-copied'), 450);
+    }
+    showCopyToast(name, clientX, clientY, row);
+}
+
 const MAX_DISPLAY_TIERS = 6;
 let tiersTooltipEl: HTMLDivElement | null = null;
 let tiersHoverSeq = 0;
@@ -1769,11 +1890,27 @@ const Search = {
             if (event.ctrlKey && event.key.toLowerCase() === 'c') {
                 const hoveredRow = qs('.main .search-result-target tr[data-hover][data-copy-name]') as HTMLTableRowElement;
                 if (hoveredRow?.dataset.copyName) {
-                    navigator.clipboard.writeText(hoveredRow.dataset.copyName);
+                    void copyItemNameWithToast(hoveredRow.dataset.copyName, undefined, undefined, hoveredRow);
                 }
             }
         };
         document.addEventListener('keyup', copyNameToClipboard);
+
+        /**
+         * Right-clicking an auction result row copies the item name (without item-level parentheses)
+         * and suppresses the browser context menu only on item rows.
+         */
+        const searchResultTarget = qs('.main .search-result-target') as HTMLDivElement | null;
+        searchResultTarget?.addEventListener('contextmenu', event => {
+            const target = event.target as HTMLElement | null;
+            const row = target?.closest('tr.result[data-copy-name]') as HTMLTableRowElement | null;
+            const copyName = row?.dataset.copyName?.trim();
+            if (!row || !copyName) {
+                return;
+            }
+            event.preventDefault();
+            void copyItemNameWithToast(copyName, event.clientX, event.clientY, row);
+        });
 
         qs('.main .search-bar button.search')?.addEventListener('click', () => {
             Search.perform(false, Search.isDealsMode());
@@ -2895,7 +3032,9 @@ function createRow(
         if (suffix) {
             itemName += ` ${suffix.name}`;
         }
-        tr.dataset.copyName = itemName;
+        if (!restrictedName) {
+            tr.dataset.copyName = itemName;
+        }
         if (item.bonusLevel && item.id !== ITEM_PET_CAGE && !(detailColumn && detailColumn.prop === 'itemLevel')) {
             itemName += ` (${item.bonusLevel})`;
         }
