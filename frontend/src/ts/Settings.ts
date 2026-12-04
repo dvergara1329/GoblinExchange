@@ -1,6 +1,44 @@
 import * as Types from "./Types";
 
 export type ScanModeSetting = 'all' | 'current' | 'unscanned' | 'stale' | 'manual';
+export type AutoScanMode = 'off' | 'notify' | 'scan';
+export type AutoScanSentinels = 'current' | 'all';
+
+export const AUTO_SCAN_INTERVALS = [5, 10, 15, 30, 60] as const;
+
+export type AutoScanSettings = {
+    mode?: AutoScanMode;
+    intervalMin?: number;
+    sentinels?: AutoScanSentinels;
+};
+
+export type ResolvedAutoScanSettings = {
+    mode: AutoScanMode;
+    intervalMin: number;
+    sentinels: AutoScanSentinels;
+};
+
+export function getDefaultAutoScanSettings(): ResolvedAutoScanSettings {
+    return {
+        mode: 'notify',
+        intervalMin: 15,
+        sentinels: 'current',
+    };
+}
+
+export function resolveAutoScanSettings(raw?: AutoScanSettings): ResolvedAutoScanSettings {
+    const def = getDefaultAutoScanSettings();
+    if (!raw) {
+        return def;
+    }
+    return {
+        mode: (raw.mode === 'off' || raw.mode === 'notify' || raw.mode === 'scan') ? raw.mode : def.mode,
+        intervalMin: (typeof raw.intervalMin === 'number' && (AUTO_SCAN_INTERVALS as readonly number[]).includes(raw.intervalMin))
+            ? raw.intervalMin
+            : def.intervalMin,
+        sentinels: (raw.sentinels === 'current' || raw.sentinels === 'all') ? raw.sentinels : def.sentinels,
+    };
+}
 
 export type DealsFilterSettings = {
     levelMin?: string;
@@ -39,6 +77,7 @@ export type ProductSettings = {
     scanMode?: ScanModeSetting;
     scanManualRealms?: number[];
     scanCategories?: 'all' | string[];
+    autoScan?: AutoScanSettings;
 };
 
 export type UserSettings = {
@@ -63,6 +102,7 @@ export type UserSettings = {
     scanHistory?: boolean;
     scanCommodities?: boolean;
     scanClean?: boolean;
+    autoScanNotify?: boolean;
     // Per-client settings
     products: {
         mainline: ProductSettings;
@@ -148,6 +188,24 @@ function sanitizeDealsSettings(raw: unknown): DealsFilterSettings | undefined {
     return Object.keys(out).length > 0 ? out : undefined;
 }
 
+function sanitizeAutoScanSettings(raw: unknown): AutoScanSettings | undefined {
+    if (!isPlainObject(raw)) {
+        return undefined;
+    }
+    const out: AutoScanSettings = {};
+    if (raw.mode === 'off' || raw.mode === 'notify' || raw.mode === 'scan') {
+        out.mode = raw.mode;
+    }
+    const interval = typeof raw.intervalMin === 'number' ? raw.intervalMin : parseInt(String(raw.intervalMin ?? ''), 10);
+    if ((AUTO_SCAN_INTERVALS as readonly number[]).includes(interval)) {
+        out.intervalMin = interval;
+    }
+    if (raw.sentinels === 'current' || raw.sentinels === 'all') {
+        out.sentinels = raw.sentinels;
+    }
+    return Object.keys(out).length > 0 ? out : undefined;
+}
+
 function sanitizeProductSettings(raw: unknown): ProductSettings {
     if (!isPlainObject(raw)) {
         return {};
@@ -192,6 +250,10 @@ function sanitizeProductSettings(raw: unknown): ProductSettings {
         out.scanCategories = 'all';
     } else if (Array.isArray(raw.scanCategories)) {
         out.scanCategories = raw.scanCategories.map(v => String(v));
+    }
+    const autoScan = sanitizeAutoScanSettings(raw.autoScan);
+    if (autoScan) {
+        out.autoScan = autoScan;
     }
     return out;
 }
@@ -259,6 +321,9 @@ function sanitizeSettings(raw: unknown): UserSettings | null {
     }
     if (typeof raw.scanClean === 'boolean') {
         out.scanClean = raw.scanClean;
+    }
+    if (typeof raw.autoScanNotify === 'boolean') {
+        out.autoScanNotify = raw.autoScanNotify;
     }
     if (isPlainObject(raw.products)) {
         out.products.mainline = sanitizeProductSettings(raw.products.mainline);
@@ -364,10 +429,17 @@ function readLegacyLocalStorage(): UserSettings {
 }
 
 function mergeProductSettings(primary: ProductSettings, secondary: ProductSettings): ProductSettings {
-    return {
+    const merged: ProductSettings = {
         ...secondary,
         ...primary,
     };
+    if (primary.autoScan || secondary.autoScan) {
+        merged.autoScan = {
+            ...secondary.autoScan,
+            ...primary.autoScan,
+        };
+    }
+    return merged;
 }
 
 function mergeSettings(primary: UserSettings, secondary: UserSettings): UserSettings {
@@ -449,18 +521,18 @@ function writeLocalStorage(snapshot: UserSettings) {
     }
 }
 
-function sendRemoteSave(keepalive = false) {
+function sendRemoteSave(keepalive = false): Promise<void> {
     if (!remoteDirty) {
-        return;
+        return Promise.resolve();
     }
     remoteDirty = false;
     const body = JSON.stringify(state);
-    fetch('/api/settings', {
+    return fetch('/api/settings', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body,
         keepalive,
-    }).catch(() => {
+    }).then(() => undefined).catch(() => {
         // Backend unreachable; localStorage still holds the latest state.
     });
 }
@@ -494,7 +566,7 @@ function scheduleLocalSave(debounceLocal: boolean) {
     }, LOCAL_INPUT_DEBOUNCE_MS);
 }
 
-function flushPending(keepalive = false) {
+function flushPending(keepalive = false): Promise<void> {
     if (localSaveTimer !== undefined) {
         window.clearTimeout(localSaveTimer);
         localSaveTimer = undefined;
@@ -504,7 +576,7 @@ function flushPending(keepalive = false) {
         window.clearTimeout(remoteSaveTimer);
         remoteSaveTimer = undefined;
     }
-    sendRemoteSave(keepalive);
+    return sendRemoteSave(keepalive);
 }
 
 const Settings = {
@@ -618,7 +690,11 @@ const Settings = {
     },
 
     flush() {
-        flushPending(false);
+        void flushPending(false);
+    },
+
+    flushAsync(): Promise<void> {
+        return flushPending(false);
     },
 
     setApplyingHash(value: boolean) {

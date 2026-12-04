@@ -9,9 +9,16 @@ import {MS_HOUR, MS_MINUTE, MS_SEC} from "./constants";
 import Auctions from "./Auctions";
 import Categories from "./Categories";
 import Realms from "./Realms";
-import ScanState, {ClearProgress, FINISHED_PHASES, ScanCoverage, ScanProgress, ScanStatus} from "./ScanState";
+import ScanState, {AutoScanPendingUpdate, AutoScanStatus, ClearProgress, FINISHED_PHASES, ScanCoverage, ScanProgress, ScanStatus} from "./ScanState";
 import Search from "./Search";
-import Settings from "./Settings";
+import Settings, {
+    AUTO_SCAN_INTERVALS,
+    AutoScanMode,
+    AutoScanSentinels,
+    getDefaultAutoScanSettings,
+    ResolvedAutoScanSettings,
+    resolveAutoScanSettings,
+} from "./Settings";
 import * as Types from "./Types";
 
 const COMMODITY_REALM_ID = 0x7F00;
@@ -104,6 +111,13 @@ function getAvailableCategories(): ScanCategoryDef[] {
 }
 
 type Mode = 'all'|'current'|'unscanned'|'stale'|'manual';
+type PanelTab = 'manual'|'auto';
+
+const AUTO_MODES: {mode: AutoScanMode, label: string}[] = [
+    {mode: 'off', label: 'Off (no comprobar automaticamente)'},
+    {mode: 'notify', label: 'Solo avisar cuando haya datos nuevos'},
+    {mode: 'scan', label: 'Avisar y escanear automaticamente'},
+];
 
 const MODES: {mode: Mode, label: () => string}[] = [
     {mode: 'all', label: () => {
@@ -134,7 +148,13 @@ type ModuleVars = {
     wasClearing: boolean;
     clearStarting: boolean;
     lastHandledClearFinishedAt: number|null;
+    tab: PanelTab;
     mode: Mode;
+    autoScan: ResolvedAutoScanSettings;
+    autoNotify: boolean;
+    probingManual: boolean;
+    lastNotifiedUpdateAt: Record<string, number>;
+    lastNotifiedAutoScanAt: number;
     selected: Set<number>;
     commodities: boolean;
     history: boolean;
@@ -162,6 +182,11 @@ type ModuleVars = {
     refs: {
         title: HTMLElement,
         lastRun: HTMLElement,
+        tabManualBtn: HTMLButtonElement,
+        tabAutoBtn: HTMLButtonElement,
+        tabAutoDot: HTMLElement,
+        tabManual: HTMLElement,
+        tabAuto: HTMLElement,
         modeLabels: Map<Mode, HTMLElement>,
         manualBox: HTMLElement,
         realmList: HTMLElement,
@@ -191,7 +216,23 @@ type ModuleVars = {
         filter: HTMLInputElement,
         selectCurrent: HTMLElement,
         threads: HTMLSelectElement,
+        threadsLabel: HTMLElement,
+        barRow: HTMLElement,
         note: HTMLElement,
+        autoModeInputs: Map<AutoScanMode, HTMLInputElement>,
+        autoInterval: HTMLSelectElement,
+        autoSentinelInputs: Map<AutoScanSentinels, HTMLInputElement>,
+        autoSentinelCurrentText: HTMLElement,
+        autoSentinelAllText: HTMLElement,
+        autoNotifyCheck: HTMLInputElement,
+        autoNotifyHint: HTMLElement,
+        autoEnvOverride: HTMLElement,
+        autoStatusLine: HTMLElement,
+        autoErrorLine: HTMLElement,
+        autoPendingBox: HTMLElement,
+        autoPendingText: HTMLElement,
+        autoScanNowBtn: HTMLButtonElement,
+        autoProbeBtn: HTMLButtonElement,
     }|undefined;
 };
 
@@ -201,7 +242,13 @@ const my: ModuleVars = {
     wasClearing: false,
     clearStarting: false,
     lastHandledClearFinishedAt: null,
+    tab: 'manual',
     mode: 'all',
+    autoScan: getDefaultAutoScanSettings(),
+    autoNotify: false,
+    probingManual: false,
+    lastNotifiedUpdateAt: {},
+    lastNotifiedAutoScanAt: 0,
     selected: new Set(),
     commodities: false,
     history: false,
@@ -383,6 +430,26 @@ function loadScanSettings(product: Types.Product) {
     }
     my.mode = ps.scanMode ?? 'all';
     my.selected = new Set(ps.scanManualRealms ?? []);
+    my.autoScan = resolveAutoScanSettings(ps.autoScan);
+    my.autoNotify = !!s.autoScanNotify;
+}
+
+async function persistAutoScan(patch: Partial<ResolvedAutoScanSettings>) {
+    my.autoScan = resolveAutoScanSettings({...my.autoScan, ...patch});
+    Settings.updateProduct(activeProduct(), {
+        autoScan: {
+            mode: my.autoScan.mode,
+            intervalMin: my.autoScan.intervalMin,
+            sentinels: my.autoScan.sentinels,
+        },
+    });
+    renderPanel();
+    try {
+        await Settings.flushAsync();
+    } catch {
+        // Ignore transient network errors; next poll will reconcile.
+    }
+    await poll();
 }
 
 function saveManualRealms() {
@@ -542,12 +609,21 @@ const localShortFormatter = new Intl.DateTimeFormat(undefined, {
     minute: '2-digit',
 });
 
+const localTimeFormatter = new Intl.DateTimeFormat(undefined, {
+    hour: '2-digit',
+    minute: '2-digit',
+});
+
 function formatLocalDateTime(timestamp: number): string {
     return localDateTimeFormatter.format(new Date(timestamp));
 }
 
 function formatLocalShort(timestamp: number): string {
     return localShortFormatter.format(new Date(timestamp));
+}
+
+function formatLocalTime(timestamp: number): string {
+    return localTimeFormatter.format(new Date(timestamp));
 }
 
 function ago(timestamp: number): string {
@@ -568,6 +644,106 @@ function ago(timestamp: number): string {
 function coverage(): ScanCoverage|undefined {
     const region = activeRegion();
     return my.status?.coverageByRegion?.[region] ?? (my.status?.region === region ? my.status?.coverage : undefined);
+}
+
+function autoStatus(): AutoScanStatus|undefined {
+    const region = activeRegion();
+    return my.status?.autoByRegion?.[region] ?? (my.status?.region === region ? my.status?.auto : undefined);
+}
+
+function getPendingUpdate(): AutoScanPendingUpdate|null {
+    const pending = autoStatus()?.pendingUpdate;
+    if (!pending || !Array.isArray(pending.houses) || pending.houses.length === 0) {
+        return null;
+    }
+    if (pending.region !== activeRegion()) {
+        return null;
+    }
+
+    return pending;
+}
+
+function describePendingHouses(pending: AutoScanPendingUpdate): string {
+    const names = pending.houses.slice(0, 2).map(id => realmLabelById(id)).filter(Boolean);
+    if (names.length === 0) {
+        return `${pending.houses.length} ${pending.houses.length === 1 ? unitSingular() : unitPlural()}`;
+    }
+    if (pending.houses.length > 2) {
+        return `${names.join(', ')} +${pending.houses.length - 2}`;
+    }
+
+    return names.join(', ');
+}
+
+function isAutoActiveAnyRegion(): boolean {
+    const byReg = my.status?.autoByRegion;
+    if (byReg) {
+        return Object.values(byReg).some(a => a && (a.mode !== 'off' || (a.minutes ?? 0) > 0));
+    }
+    const auto = my.status?.auto;
+    return !!auto && (auto.mode !== 'off' || (auto.minutes ?? 0) > 0);
+}
+
+async function startPendingScan() {
+    const pending = getPendingUpdate();
+    if (!pending || !pending.houses.length || isBusy() || !isProductBackendAvailable()) {
+        return;
+    }
+    my.error = '';
+    my.resultMessage = '';
+    resetEta();
+    try {
+        await ScanState.start(
+            pending.region,
+            pending.houses,
+            false,
+            my.concurrency,
+            my.history,
+            getCategoryPayload(),
+            false,
+        );
+    } catch (e) {
+        my.error = e instanceof Error ? e.message : String(e);
+    }
+    await poll();
+}
+
+function maybeNotifyBrowser(status: ScanStatus, wasRunning: boolean) {
+    if (!my.autoNotify || typeof window === 'undefined' || !('Notification' in window)) {
+        return;
+    }
+    if (Notification.permission !== 'granted') {
+        return;
+    }
+
+    const region = activeRegion();
+    const auto = status.autoByRegion?.[region] ?? (status.region === region ? status.auto : undefined);
+    const pending = auto?.pendingUpdate;
+    if (pending && pending.houses.length > 0 && my.lastNotifiedUpdateAt[region] !== pending.at) {
+        my.lastNotifiedUpdateAt[region] = pending.at;
+        const label = describePendingHouses(pending);
+        try {
+            new Notification('Goblin Exchange — Datos nuevos', {
+                body: `Blizzard publico datos nuevos en ${label}.`,
+            });
+        } catch {
+            // Ignore browser Notification restrictions.
+        }
+    }
+
+    if (status.scan && status.scan.triggeredBy === 'auto' && wasRunning && !status.running) {
+        const finishedAt = status.scan.finishedAt ?? Date.now();
+        if (my.lastNotifiedAutoScanAt !== finishedAt) {
+            my.lastNotifiedAutoScanAt = finishedAt;
+            try {
+                new Notification('Goblin Exchange — Escaneo automatico', {
+                    body: finalMessage(status.scan),
+                });
+            } catch {
+                // Ignore browser Notification restrictions.
+            }
+        }
+    }
 }
 
 function isProductBackendAvailable(): boolean {
@@ -924,8 +1100,12 @@ function renderStrip() {
 
     const scan = my.status?.scan;
     const clear = my.status?.clear;
+    const pending = getPendingUpdate();
+    const busy = isBusy();
+
     if (isClearing()) {
         strip.dataset.running = '1';
+        delete strip.dataset.pending;
         strip.appendChild(ce('span', {className: 'scan-spinner scan-spinner-inline'}));
         if (clear) {
             strip.appendChild(ct(' ' + describeActiveClear(clear).stripLine));
@@ -934,10 +1114,33 @@ function renderStrip() {
         }
     } else if (isRunning() && scan) {
         strip.dataset.running = '1';
+        delete strip.dataset.pending;
         strip.appendChild(ce('span', {className: 'scan-spinner scan-spinner-inline'}));
         strip.appendChild(ct(' ' + describeActiveScanStage(scan).stripLine));
     } else {
         delete strip.dataset.running;
+        if (pending && isProductBackendAvailable()) {
+            strip.dataset.pending = '1';
+            const badge = ce('span', {
+                className: 'scan-new-badge',
+                title: `Datos nuevos detectados en ${describePendingHouses(pending)} (${formatLocalTime(pending.at)})`,
+            }, ct('Datos nuevos'));
+            strip.appendChild(badge);
+            strip.appendChild(ct(` (${describePendingHouses(pending)}) `));
+            const nowBtn = ce('button', {
+                type: 'button',
+                className: 'scan-strip-now',
+                disabled: busy,
+            }, ct('Escanear ahora'));
+            nowBtn.addEventListener('click', event => {
+                event.stopPropagation();
+                startPendingScan();
+            });
+            strip.appendChild(nowBtn);
+            strip.appendChild(ct(' · '));
+        } else {
+            delete strip.dataset.pending;
+        }
     }
     strip.appendChild(ct(scanSummaryText() + ' '));
     strip.appendChild(ce('b', {}, ct(
@@ -954,16 +1157,146 @@ function renderButton() {
     }
     const scan = my.status?.scan;
     const clear = my.status?.clear;
+    const pending = getPendingUpdate();
+    const wrap = button.parentElement;
+
+    ee(button);
     if (isClearing()) {
         button.textContent = clear && clear.total > 0 ? `Borrando ${clear.done}/${clear.total}` : 'Borrando...';
         button.dataset.running = '1';
+        delete button.dataset.pending;
+        if (wrap) {
+            delete wrap.dataset.pending;
+        }
     } else if (isRunning() && scan) {
         button.textContent = scan.total > 0 ? `Scan ${scan.done}/${scan.total}` : 'Scan...';
         button.dataset.running = '1';
+        delete button.dataset.pending;
+        if (wrap) {
+            delete wrap.dataset.pending;
+        }
     } else {
-        button.textContent = 'Scan';
         delete button.dataset.running;
+        button.appendChild(ct('Scan'));
+        if (pending && isProductBackendAvailable()) {
+            button.dataset.pending = '1';
+            if (wrap) {
+                wrap.dataset.pending = '1';
+            }
+            button.appendChild(ce('span', {className: 'scan-btn-badge'}, ct('Datos nuevos')));
+            button.title = `Datos nuevos detectados en ${describePendingHouses(pending)} (${formatLocalTime(pending.at)})`;
+        } else {
+            delete button.dataset.pending;
+            if (wrap) {
+                delete wrap.dataset.pending;
+            }
+            button.title = 'Escanear subastas desde Battle.net';
+        }
     }
+}
+
+function renderAutoTab(
+    busy: boolean,
+    backendAvailable: boolean,
+    forever: boolean,
+    cov: ScanCoverage|undefined,
+) {
+    const refs = my.refs;
+    if (!refs) {
+        return;
+    }
+    const auto = autoStatus();
+    const pending = getPendingUpdate();
+    const disabled = busy || !backendAvailable;
+    const effectiveMode: AutoScanMode = my.autoScan.mode;
+    const isOff = effectiveMode === 'off';
+
+    refs.tabAutoDot.style.display = pending && backendAvailable ? '' : 'none';
+
+    refs.autoModeInputs.forEach((input, mode) => {
+        input.checked = effectiveMode === mode;
+        input.disabled = disabled;
+    });
+
+    refs.autoInterval.value = String(my.autoScan.intervalMin);
+    refs.autoInterval.disabled = disabled || isOff;
+
+    const currentRealm = Realms.getCurrentRealm();
+    const currentLabel = currentRealm ? Realms.getConnectedRealmNames(Realms.getConnectedRealm(currentRealm) ?? {id: currentRealm.connectedId, canonical: currentRealm, realms: [currentRealm]}).name : '';
+    refs.autoSentinelCurrentText.textContent = forever
+        ? (currentLabel ? `Mi mercado actual (${currentLabel})` : 'Mi mercado actual')
+        : (currentLabel ? `Mi reino actual (${currentLabel})` : 'Mi reino actual');
+    refs.autoSentinelAllText.textContent = forever
+        ? 'Todos los mercados escaneados'
+        : 'Todos los reinos escaneados';
+
+    refs.autoSentinelInputs.forEach((input, sentinel) => {
+        input.checked = my.autoScan.sentinels === sentinel;
+        input.disabled = disabled || isOff;
+    });
+
+    const notifSupported = typeof window !== 'undefined' && 'Notification' in window;
+    refs.autoNotifyCheck.checked = my.autoNotify && notifSupported && Notification.permission !== 'denied';
+    refs.autoNotifyCheck.disabled = !notifSupported || Notification.permission === 'denied';
+    if (!notifSupported) {
+        refs.autoNotifyHint.textContent = 'No soportado en este navegador.';
+    } else if (Notification.permission === 'denied') {
+        refs.autoNotifyHint.textContent = 'Bloqueadas en el navegador.';
+    } else if (my.autoNotify && Notification.permission === 'granted') {
+        refs.autoNotifyHint.textContent = 'Activas.';
+    } else {
+        refs.autoNotifyHint.textContent = '';
+    }
+
+    if (auto?.envOverrideMinutes && auto.envOverrideMinutes > 0) {
+        refs.autoEnvOverride.style.display = '';
+        refs.autoEnvOverride.textContent = `Override activo por variable de entorno AUTO_SCAN_MINUTES=${auto.envOverrideMinutes} min.`;
+    } else {
+        refs.autoEnvOverride.style.display = 'none';
+        refs.autoEnvOverride.textContent = '';
+    }
+
+    if (pending && backendAvailable) {
+        refs.autoPendingBox.style.display = '';
+        refs.autoPendingText.textContent = `Datos nuevos detectados en ${describePendingHouses(pending)} (${formatLocalTime(pending.at)}).`;
+        refs.autoScanNowBtn.disabled = busy;
+    } else {
+        refs.autoPendingBox.style.display = 'none';
+    }
+
+    const lastDataAt = lastGlobalScanAt(cov);
+    if (!backendAvailable) {
+        refs.autoStatusLine.textContent = 'Faltan los datos del juego para este cliente.';
+    } else if (auto?.probing || my.probingManual) {
+        refs.autoStatusLine.textContent = 'Comprobando cambios en Battle.net...';
+    } else if (effectiveMode === 'off' && !(auto?.envOverrideMinutes && auto.envOverrideMinutes > 0)) {
+        refs.autoStatusLine.textContent = 'Deteccion automatica desactivada.';
+    } else {
+        const probeText = auto?.lastProbeAt
+            ? `${formatLocalTime(auto.lastProbeAt)} (${ago(auto.lastProbeAt)})`
+            : 'nunca';
+        let nextText = '—';
+        if (auto?.nextAt) {
+            nextText = formatLocalTime(auto.nextAt);
+        } else if (auto && auto.credentialsConfigured === false) {
+            nextText = 'faltan credenciales';
+        } else if (auto?.lastProbeOutcome === 'no-data' || (cov && cov.scanned === 0)) {
+            nextText = 'haz un primer escaneo';
+        }
+        const dataText = lastDataAt ? ago(lastDataAt) : 'sin datos';
+        refs.autoStatusLine.textContent = `Último sondeo: ${probeText} — Próximo: ${nextText} — Datos: ${dataText}`;
+    }
+
+    if (auto?.lastError) {
+        refs.autoErrorLine.style.display = '';
+        refs.autoErrorLine.textContent = `Ultimo error de sondeo: ${auto.lastError}`;
+    } else {
+        refs.autoErrorLine.style.display = 'none';
+        refs.autoErrorLine.textContent = '';
+    }
+
+    refs.autoProbeBtn.disabled = disabled || !!auto?.probing || my.probingManual || (cov !== undefined && cov.scanned === 0);
+    refs.autoProbeBtn.textContent = (auto?.probing || my.probingManual) ? 'Comprobando...' : 'Comprobar ahora';
 }
 
 function renderPanel() {
@@ -985,6 +1318,11 @@ function renderPanel() {
     refs.title.textContent = forever
         ? 'Escanear subastas (US — WoW Forever)'
         : 'Escanear subastas (US — Retail)';
+    refs.tabManualBtn.classList.toggle('active', my.tab === 'manual');
+    refs.tabAutoBtn.classList.toggle('active', my.tab === 'auto');
+    refs.tabManual.style.display = my.tab === 'manual' ? '' : 'none';
+    refs.tabAuto.style.display = my.tab === 'auto' ? '' : 'none';
+
     refs.filter.placeholder = forever ? 'Buscar ruleset o faccion...' : 'Buscar reino...';
     refs.selectCurrent.textContent = forever ? 'Mi mercado' : 'Mi reino';
 
@@ -1150,6 +1488,8 @@ function renderPanel() {
     const showProgress = showActiveClear || showActiveScan || showFinishedScan;
 
     refs.bar.style.display = showProgress ? '' : 'none';
+    refs.threadsLabel.style.display = my.tab === 'manual' ? '' : 'none';
+    refs.barRow.style.display = (my.tab === 'manual' || showProgress) ? '' : 'none';
     refs.progressRow.style.display = showProgress ? '' : 'none';
     refs.spinner.style.display = (showActiveClear || showActiveScan) ? '' : 'none';
     refs.barFill.classList.remove('indeterminate');
@@ -1197,6 +1537,8 @@ function renderPanel() {
     refs.resultText.style.display = my.resultMessage ? '' : 'none';
     refs.resultText.textContent = my.resultMessage || '';
     refs.errorText.textContent = my.error || '';
+
+    renderAutoTab(busy, backendAvailable, forever, cov);
 }
 
 function finalMessage(scan: ScanProgress): string {
@@ -1210,14 +1552,15 @@ function finalMessage(scan: ScanProgress): string {
     const base = `${results.length - errors} ${unit} escaneado(s)` +
         (unchanged ? ` (${unchanged} sin cambios: ya estaban al dia)` : '') +
         (errors ? `, ${errors} con error` : '') + ` en ${formatDuration(durationMs)}${catTag}.`;
+    const prefix = scan.triggeredBy === 'auto' ? 'Escaneo automatico' : 'Escaneo';
 
     switch (scan.phase) {
         case 'cancelled':
-            return `Escaneo cancelado. ${base}` + (scan.message ? ` ${scan.message}` : '');
+            return `${prefix} cancelado. ${base}` + (scan.message ? ` ${scan.message}` : '');
         case 'error':
             return scan.message || 'El escaneo fallo.';
         default:
-            return `Escaneo completado. ${base}` + (scan.message ? ` ${scan.message}` : '');
+            return `${prefix} completado. ${base}` + (scan.message ? ` ${scan.message}` : '');
     }
 }
 
@@ -1262,7 +1605,7 @@ function scheduleNextPoll(delayOverride?: number) {
         my.pollTimer = window.setTimeout(poll, POLL_ACTIVE);
     } else if (isPanelOpen()) {
         my.pollTimer = window.setTimeout(poll, POLL_IDLE_OPEN);
-    } else if ((my.status?.auto?.minutes ?? 0) > 0) {
+    } else if (isAutoActiveAnyRegion()) {
         my.pollTimer = window.setTimeout(poll, POLL_IDLE_AUTO);
     }
 }
@@ -1584,26 +1927,198 @@ function buildPanel() {
     const lastRun = ce('div', {className: 'scan-last-run'});
     const title = ce('h3', {}, ct('Escanear subastas (US)'));
 
+    const tabManualBtn = ce('button', {type: 'button', className: 'scan-tab-btn active'}, ct('Escanear'));
+    tabManualBtn.addEventListener('click', () => {
+        my.tab = 'manual';
+        renderPanel();
+    });
+    const tabAutoDot = ce('span', {className: 'scan-tab-dot'});
+    tabAutoDot.style.display = 'none';
+    const tabAutoBtn = ce('button', {type: 'button', className: 'scan-tab-btn'}, ct('Automático'));
+    tabAutoBtn.appendChild(tabAutoDot);
+    tabAutoBtn.addEventListener('click', () => {
+        my.tab = 'auto';
+        renderPanel();
+    });
+    const tabsBar = ce('div', {className: 'scan-tabs'}, tabManualBtn);
+    tabsBar.appendChild(tabAutoBtn);
+
+    const tabManual = ce('div', {className: 'scan-tab scan-tab-manual'});
+    tabManual.appendChild(modeList);
+    tabManual.appendChild(manualBox);
+    tabManual.appendChild(optionsBox);
+    tabManual.appendChild(summary);
+    tabManual.appendChild(actions);
+    tabManual.appendChild(note);
+
+    const tabAuto = ce('div', {className: 'scan-tab scan-tab-auto'});
+    tabAuto.style.display = 'none';
+
+    const autoEnvOverride = ce('div', {className: 'scan-auto-override'});
+    autoEnvOverride.style.display = 'none';
+
+    const autoPendingText = ce('span', {className: 'scan-auto-pending-text'});
+    const autoScanNowBtn = ce('button', {type: 'button', className: 'scan-start scan-auto-now'}, ct('Escanear ahora'));
+    autoScanNowBtn.addEventListener('click', () => {
+        startPendingScan();
+    });
+    const autoPendingBox = ce('div', {className: 'scan-auto-pending'}, autoPendingText);
+    autoPendingBox.appendChild(autoScanNowBtn);
+    autoPendingBox.style.display = 'none';
+
+    const autoModeBox = ce('div', {className: 'scan-auto-group'});
+    autoModeBox.appendChild(ce('div', {className: 'scan-options-title'}, ct('Comportamiento')));
+    const autoModeInputs = new Map<AutoScanMode, HTMLInputElement>();
+    const autoModeList = ce('div', {className: 'scan-modes scan-auto-modes'});
+    AUTO_MODES.forEach(({mode, label}) => {
+        const input = ce('input', {type: 'radio', name: 'scan-auto-mode', value: mode});
+        input.addEventListener('change', () => {
+            persistAutoScan({mode});
+        });
+        autoModeInputs.set(mode, input);
+        const row = ce('label', {}, input);
+        row.appendChild(ct(label));
+        autoModeList.appendChild(row);
+    });
+    autoModeBox.appendChild(autoModeList);
+
+    const autoInterval = ce('select', {className: 'scan-auto-select'});
+    AUTO_SCAN_INTERVALS.forEach(min => {
+        autoInterval.appendChild(ce('option', {value: String(min)}, ct(`Cada ${min} min`)));
+    });
+    autoInterval.addEventListener('change', () => {
+        const parsed = parseInt(autoInterval.value, 10);
+        if ((AUTO_SCAN_INTERVALS as readonly number[]).includes(parsed)) {
+            persistAutoScan({intervalMin: parsed as ResolvedAutoScanSettings['intervalMin']});
+        }
+    });
+    const autoIntervalRow = ce('label', {className: 'scan-auto-row'}, ce('span', {}, ct('Intervalo de comprobacion')));
+    autoIntervalRow.appendChild(autoInterval);
+
+    const autoSentinelBox = ce('div', {className: 'scan-auto-group'});
+    autoSentinelBox.appendChild(ce('div', {className: 'scan-options-title'}, ct('Casa centinela')));
+    const autoSentinelInputs = new Map<AutoScanSentinels, HTMLInputElement>();
+    const autoSentinelList = ce('div', {className: 'scan-modes scan-auto-modes'});
+
+    const sentinelCurrentInput = ce('input', {type: 'radio', name: 'scan-auto-sentinels', value: 'current'});
+    sentinelCurrentInput.addEventListener('change', () => {
+        persistAutoScan({sentinels: 'current'});
+    });
+    const autoSentinelCurrentText = ce('span', {}, ct('Mi reino actual'));
+    const sentinelCurrentLabel = ce('label', {}, sentinelCurrentInput);
+    sentinelCurrentLabel.appendChild(autoSentinelCurrentText);
+    autoSentinelInputs.set('current', sentinelCurrentInput);
+
+    const sentinelAllInput = ce('input', {type: 'radio', name: 'scan-auto-sentinels', value: 'all'});
+    sentinelAllInput.addEventListener('change', () => {
+        persistAutoScan({sentinels: 'all'});
+    });
+    const autoSentinelAllText = ce('span', {}, ct('Todos los reinos escaneados'));
+    const sentinelAllLabel = ce('label', {}, sentinelAllInput);
+    sentinelAllLabel.appendChild(autoSentinelAllText);
+    autoSentinelInputs.set('all', sentinelAllInput);
+
+    autoSentinelList.appendChild(sentinelCurrentLabel);
+    autoSentinelList.appendChild(sentinelAllLabel);
+    autoSentinelBox.appendChild(autoSentinelList);
+
+    const autoNotifyCheck = ce('input', {type: 'checkbox'});
+    const autoNotifyHint = ce('small', {className: 'scan-auto-notify-hint'});
+    autoNotifyCheck.addEventListener('change', async () => {
+        if (autoNotifyCheck.checked && typeof window !== 'undefined' && 'Notification' in window) {
+            if (Notification.permission === 'default') {
+                try {
+                    const perm = await Notification.requestPermission();
+                    if (perm !== 'granted') {
+                        autoNotifyCheck.checked = false;
+                        my.autoNotify = false;
+                        Settings.update({autoScanNotify: false});
+                        renderPanel();
+                        return;
+                    }
+                } catch {
+                    autoNotifyCheck.checked = false;
+                    my.autoNotify = false;
+                    renderPanel();
+                    return;
+                }
+            } else if (Notification.permission === 'denied') {
+                autoNotifyCheck.checked = false;
+                my.autoNotify = false;
+                renderPanel();
+                return;
+            }
+        }
+        my.autoNotify = autoNotifyCheck.checked;
+        Settings.update({autoScanNotify: my.autoNotify});
+        renderPanel();
+    });
+    const autoNotifyLabel = ce('label', {className: 'scan-auto-notify'}, autoNotifyCheck);
+    autoNotifyLabel.appendChild(ct('Notificacion del navegador al detectar cambios'));
+    autoNotifyLabel.appendChild(autoNotifyHint);
+
+    const autoStatusLine = ce('div', {className: 'scan-auto-status'});
+    const autoErrorLine = ce('div', {className: 'scan-error scan-auto-error'});
+    autoErrorLine.style.display = 'none';
+
+    const autoProbeBtn = ce('button', {type: 'button', className: 'scan-start'}, ct('Comprobar ahora'));
+    autoProbeBtn.addEventListener('click', async () => {
+        if (my.probingManual || isBusy()) {
+            return;
+        }
+        my.probingManual = true;
+        my.error = '';
+        renderPanel();
+        try {
+            await ScanState.probe(activeRegion());
+        } catch (e) {
+            my.error = e instanceof Error ? e.message : String(e);
+        } finally {
+            my.probingManual = false;
+            await poll();
+        }
+    });
+    const autoCloseBtn = ce('button', {type: 'button', className: 'scan-close'}, ct('Cerrar'));
+    autoCloseBtn.addEventListener('click', () => togglePanel(false));
+    const autoActions = ce('div', {className: 'scan-actions'}, autoProbeBtn);
+    autoActions.appendChild(autoCloseBtn);
+
+    const autoNote = ce('div', {className: 'scan-note'}, ct(
+        'Usa sondeo condicional (If-Modified-Since) sobre la casa centinela sin descargar ni parsear los datos si Blizzard no publico cambios. Funciona en segundo plano incluso con la pestana cerrada.'
+    ));
+
+    tabAuto.appendChild(autoEnvOverride);
+    tabAuto.appendChild(autoPendingBox);
+    tabAuto.appendChild(autoModeBox);
+    tabAuto.appendChild(autoIntervalRow);
+    tabAuto.appendChild(autoSentinelBox);
+    tabAuto.appendChild(autoNotifyLabel);
+    tabAuto.appendChild(autoStatusLine);
+    tabAuto.appendChild(autoErrorLine);
+    tabAuto.appendChild(autoActions);
+    tabAuto.appendChild(autoNote);
+
     panel.appendChild(title);
     panel.appendChild(lastRun);
+    panel.appendChild(tabsBar);
     panel.appendChild(missingDataNotice);
-    panel.appendChild(modeList);
-    panel.appendChild(manualBox);
-    panel.appendChild(optionsBox);
-    panel.appendChild(summary);
-    panel.appendChild(actions);
+    panel.appendChild(tabManual);
+    panel.appendChild(tabAuto);
     panel.appendChild(barRow);
     panel.appendChild(progressRow);
     panel.appendChild(resultText);
     panel.appendChild(errorText);
-    panel.appendChild(note);
 
     my.refs = {
-        title, lastRun, modeLabels, manualBox, realmList, categoryList, categoriesHint, lastCategoriesText,
+        title, lastRun, tabManualBtn, tabAutoBtn, tabAutoDot, tabManual, tabAuto,
+        modeLabels, manualBox, realmList, categoryList, categoriesHint, lastCategoriesText,
         catOnlyPets, commoditiesLabel, foreverCommoditiesNote, missingDataNotice,
         clean, cleanWarning, summary, start, clear, cancel, bar, barFill,
         spinner, progressRow, progressText, progressMeta, resultText, errorText,
-        history, commodities, filter, selectCurrent, threads, note,
+        history, commodities, filter, selectCurrent, threads, threadsLabel, barRow, note,
+        autoModeInputs, autoInterval, autoSentinelInputs, autoSentinelCurrentText, autoSentinelAllText,
+        autoNotifyCheck, autoNotifyHint, autoEnvOverride, autoStatusLine, autoErrorLine,
+        autoPendingBox, autoPendingText, autoScanNowBtn, autoProbeBtn,
     };
     rebuildRealmList();
     syncCategoryList();
@@ -1685,6 +2200,7 @@ async function poll() {
         if (status.clear && wasClearing && !status.clearing) {
             onClearFinished(status.clear);
         }
+        maybeNotifyBrowser(status, wasRunning);
     } catch (e) {
         my.status = undefined;
         my.wasRunning = false;
@@ -1750,14 +2266,17 @@ export function init() {
             syncElapsedTimer();
         } else {
             syncElapsedTimer();
-            if (isBusy() || isPanelOpen()) {
+            if (isBusy() || isPanelOpen() || isAutoActiveAnyRegion()) {
                 poll();
             } else {
                 scheduleNextPoll();
             }
         }
     });
-    qs('.main .search-bar select.realm-select')?.addEventListener('change', () => renderPanel());
+    qs('.main .search-bar select.realm-select')?.addEventListener('change', () => {
+        renderPanel();
+        Settings.flushAsync().then(() => poll()).catch(() => {});
+    });
     Realms.registerProductCallback(product => {
         my.categoriesTouched = false;
         my.categoriesSignature = '';

@@ -4,12 +4,14 @@ const path = require('path');
 const zlib = require('zlib');
 const {promisify} = require('util');
 const {fork} = require('child_process');
-const {getCpuCount, getDefaultConcurrency} = require('./backend/src/pool');
+const {getCpuCount, getDefaultConcurrency, mapPool} = require('./backend/src/pool');
 const BNet = require('./backend/src/battlenet');
 const Categories = require('./backend/src/categories');
 const CleanData = require('./backend/src/cleanData');
 const CommodityRealm = require('./backend/src/commodityRealm');
 const Constants = require('./backend/src/constants');
+const RealmState = require('./backend/src/realmState');
+const {computeNextCheckTimestamp} = require('./backend/src/scheduleMath');
 
 const gunzipAsync = promisify(zlib.gunzip);
 const api = new BNet();
@@ -18,22 +20,68 @@ const ROOT_DIR = __dirname;
 const MAIN_JS = path.join(ROOT_DIR, 'backend', 'src', 'main.js');
 const REALMS_FILE = path.join(ROOT_DIR, 'backend', 'realms', 'realm-list.json');
 const DATA_DIR = path.join(ROOT_DIR, 'backend', 'data');
+const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json');
 const HISTORY_FILE = path.join(ROOT_DIR, 'backend', 'scan-history.json');
 const SUPPORTED_REGIONS = [api.REGION_US, api.REGION_US_FOREVER];
 
 const CANCEL_GRACE_MS = 90 * 1000;
 const CPU_COUNT = getCpuCount();
 const DEFAULT_CONCURRENCY = getDefaultConcurrency();
+const PROBE_CONCURRENCY = 3;
+const ALLOWED_INTERVAL_MINS = [5, 10, 15, 30, 60];
+const DEFAULT_AUTO_SCAN = {mode: 'notify', intervalMin: 15, sentinels: 'current'};
 
 const autoMinutes = Math.max(0, parseInt(process.env.AUTO_SCAN_MINUTES || '0', 10) || 0);
+
+function getMinProbeIntervalMs() {
+    const raw = parseInt(process.env.AUTO_PROBE_MIN_DELAY_MS || '', 10);
+    if (Number.isFinite(raw) && raw >= 50) {
+        return raw;
+    }
+    return 60 * 1000;
+}
+
+function getStartupProbeDelayMs() {
+    const raw = parseInt(process.env.AUTO_PROBE_STARTUP_DELAY_MS || '', 10);
+    if (Number.isFinite(raw) && raw >= 50) {
+        return raw;
+    }
+    return 2500;
+}
 
 let child = null;
 let clearing = false;
 let rebuildingDealsByRegion = {};
 let current = null;
 let clearOp = null;
-let nextAutoAt = null;
 let realmListCache = {mtime: 0, byRegion: {}};
+let autoStarted = false;
+let cachedSettings = {};
+
+function createAutoRegionState(region) {
+    return {
+        region,
+        product: api.getProduct(region),
+        mode: DEFAULT_AUTO_SCAN.mode,
+        intervalMin: DEFAULT_AUTO_SCAN.intervalMin,
+        sentinels: DEFAULT_AUTO_SCAN.sentinels,
+        nextAt: null,
+        lastProbeAt: null,
+        lastProbeOutcome: null,
+        lastError: null,
+        probing: false,
+        sentinelIds: [],
+        pendingUpdate: null,
+        lastProbeByHouse: {},
+        timer: null,
+        legacyInterval: null,
+    };
+}
+
+const autoStateByRegion = {
+    [api.REGION_US]: createAutoRegionState(api.REGION_US),
+    [api.REGION_US_FOREVER]: createAutoRegionState(api.REGION_US_FOREVER),
+};
 
 class ApiError extends Error {
     constructor(status, message) {
@@ -71,7 +119,7 @@ async function getRegionRealmMeta(region) {
     try {
         stat = await fsp.stat(REALMS_FILE);
     } catch (e) {
-        return {ids: [], activeIds: []};
+        return {ids: [], activeIds: [], byRealmId: {}};
     }
     if (stat.mtimeMs !== realmListCache.mtime) {
         try {
@@ -79,25 +127,30 @@ async function getRegionRealmMeta(region) {
             const byRegion = {};
             for (const reg of SUPPORTED_REGIONS) {
                 const seen = new Map();
+                const byRealmId = {};
                 for (const realm of Object.values(list)) {
                     if (!realm || realm.region !== reg) {
                         continue;
                     }
+                    byRealmId[realm.id] = {
+                        connectedId: realm.connectedId,
+                        upcoming: !!realm.upcoming,
+                    };
                     if (!seen.has(realm.connectedId)) {
                         seen.set(realm.connectedId, !!realm.upcoming);
                     }
                 }
                 const ids = [...seen.keys()];
                 const activeIds = ids.filter(id => !seen.get(id));
-                byRegion[reg] = {ids, activeIds};
+                byRegion[reg] = {ids, activeIds, byRealmId};
             }
             realmListCache = {mtime: stat.mtimeMs, byRegion};
         } catch (e) {
-            return {ids: [], activeIds: []};
+            return {ids: [], activeIds: [], byRealmId: {}};
         }
     }
 
-    return realmListCache.byRegion[region] || {ids: [], activeIds: []};
+    return realmListCache.byRegion[region] || {ids: [], activeIds: [], byRealmId: {}};
 }
 
 async function getConnectedRealmIds(region = api.REGION_US) {
@@ -209,6 +262,30 @@ function isRunning() {
     return !!child;
 }
 
+function formatAutoStatus(region) {
+    const st = autoStateByRegion[region];
+    const isEnvOverride = autoMinutes > 0 && region === api.REGION_US;
+    const effectiveMode = isEnvOverride ? 'scan' : st.mode;
+    const effectiveIntervalMin = isEnvOverride ? autoMinutes : st.intervalMin;
+    const effectiveSentinels = isEnvOverride ? 'all' : st.sentinels;
+
+    return {
+        mode: effectiveMode,
+        intervalMin: effectiveIntervalMin,
+        sentinels: effectiveSentinels,
+        minutes: isEnvOverride ? autoMinutes : (effectiveMode !== 'off' ? effectiveIntervalMin : 0),
+        envOverrideMinutes: isEnvOverride ? autoMinutes : 0,
+        nextAt: st.nextAt,
+        lastProbeAt: st.lastProbeAt,
+        lastProbeOutcome: st.lastProbeOutcome,
+        lastError: st.lastError,
+        probing: st.probing,
+        sentinelIds: [...st.sentinelIds],
+        pendingUpdate: st.pendingUpdate ? {...st.pendingUpdate, houses: [...st.pendingUpdate.houses]} : null,
+        credentialsConfigured: api.hasCredentials(),
+    };
+}
+
 async function getStatus(rawRegion = api.REGION_US) {
     const region = normalizeRegion(rawRegion);
     const [usCoverage, usfCoverage] = await Promise.all([
@@ -218,6 +295,10 @@ async function getStatus(rawRegion = api.REGION_US) {
     const coverageByRegion = {
         [api.REGION_US]: usCoverage,
         [api.REGION_US_FOREVER]: usfCoverage,
+    };
+    const autoByRegion = {
+        [api.REGION_US]: formatAutoStatus(api.REGION_US),
+        [api.REGION_US_FOREVER]: formatAutoStatus(api.REGION_US_FOREVER),
     };
 
     return {
@@ -229,7 +310,8 @@ async function getStatus(rawRegion = api.REGION_US) {
         coverage: coverageByRegion[region],
         coverageByRegion,
         products: getProductAvailability(),
-        auto: {minutes: autoMinutes, nextAt: nextAutoAt},
+        auto: autoByRegion[region],
+        autoByRegion,
         defaults: {concurrency: DEFAULT_CONCURRENCY, cpus: CPU_COUNT},
     };
 }
@@ -243,7 +325,25 @@ function normalizeConcurrency(value) {
     return Math.min(12, Math.max(1, parsed));
 }
 
-async function start({region: rawRegion, realms, commodities, concurrency, history, categories, clean}) {
+function clearPendingHousesForRegion(region, realms) {
+    const st = autoStateByRegion[region];
+    if (!st || !st.pendingUpdate) {
+        return;
+    }
+    if (realms === 'all') {
+        st.pendingUpdate = null;
+        return;
+    }
+    if (Array.isArray(realms)) {
+        const scannedSet = new Set(realms.map(id => Number(id)));
+        const remaining = st.pendingUpdate.houses.filter(id => !scannedSet.has(id));
+        st.pendingUpdate = remaining.length > 0
+            ? {...st.pendingUpdate, houses: remaining}
+            : null;
+    }
+}
+
+async function start({region: rawRegion, realms, commodities, concurrency, history, categories, clean, triggeredBy = 'manual'}) {
     if (child || clearing) {
         throw new ApiError(409, clearing ? 'Hay una limpieza de datos en curso.' : 'Ya hay un escaneo en curso.');
     }
@@ -308,10 +408,12 @@ async function start({region: rawRegion, realms, commodities, concurrency, histo
     }
 
     clearOp = null;
+    clearPendingHousesForRegion(region, realms);
     current = {
         phase: 'starting',
         stage: clean ? 'cleaning' : 'authenticating',
         region,
+        triggeredBy: triggeredBy === 'auto' ? 'auto' : 'manual',
         total: 0,
         done: 0,
         current: [],
@@ -336,7 +438,7 @@ async function start({region: rawRegion, realms, commodities, concurrency, histo
     let killTimer = null;
 
     console.log(
-        `[scan] Iniciando escaneo [${region.toUpperCase()}] (${realms === 'all' ? 'todos los mercados activos' : realmsArg.split(',').filter(Boolean).length + ' mercados'}` +
+        `[scan] Iniciando escaneo${triggeredBy === 'auto' ? ' automatico' : ''} [${region.toUpperCase()}] (${realms === 'all' ? 'todos los mercados activos' : realmsArg.split(',').filter(Boolean).length + ' mercados'}` +
         `${includeCommodities ? ' + commodities' : ''}, ${history ? 'con historial por item' : 'modo rapido'}` +
         `${clean ? ', borrando datos antiguos' : ''}, ` +
         `categorias: ${categorySpec === 'all' ? 'todas' : categorySpec.join(',')}, ${resolvedConcurrency} hilos).`
@@ -344,7 +446,7 @@ async function start({region: rawRegion, realms, commodities, concurrency, histo
 
     proc.on('message', m => {
         if (m && m.type === 'scan-status' && child === proc) {
-            current = m.status;
+            current = {...m.status, triggeredBy: triggeredBy === 'auto' ? 'auto' : 'manual'};
         }
     });
 
@@ -374,6 +476,9 @@ async function start({region: rawRegion, realms, commodities, concurrency, histo
         }
         current.running = false;
         console.log(`[scan] Escaneo terminado: ${current.phase}${current.message ? ' - ' + current.message : ''}`);
+        if (autoStarted) {
+            scheduleRegion(region).catch(() => {});
+        }
     });
 
     proc.cancel = () => {
@@ -565,6 +670,12 @@ async function clear({region: rawRegion, realms, commodities, onFinished} = {}) 
             console.error('[scan] Error borrando datos guardados:', err);
         } finally {
             clearing = false;
+            if (autoStateByRegion[region]) {
+                autoStateByRegion[region].pendingUpdate = null;
+                if (autoStarted) {
+                    scheduleRegion(region).catch(() => {});
+                }
+            }
             if (typeof onFinished === 'function') {
                 try {
                     onFinished();
@@ -596,27 +707,524 @@ function cancel() {
     return {cancelling: true};
 }
 
-function startAutoScan() {
-    if (!autoMinutes) {
-        return;
+async function readSettingsFromDisk() {
+    try {
+        const raw = await fsp.readFile(SETTINGS_FILE, 'utf8');
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            return parsed;
+        }
+    } catch (err) {
+        if (err && err.code !== 'ENOENT') {
+            console.error('[auto-scan] No se pudo leer settings.json:', err.message);
+        }
     }
-    const tick = async () => {
-        nextAutoAt = Date.now() + autoMinutes * 60 * 1000;
-        if (child || clearing) {
-            return;
+    return {};
+}
+
+function sanitizeAutoScanConfig(raw) {
+    const out = {...DEFAULT_AUTO_SCAN};
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        return out;
+    }
+    if (raw.mode === 'off' || raw.mode === 'notify' || raw.mode === 'scan') {
+        out.mode = raw.mode;
+    }
+    const interval = Number(raw.intervalMin);
+    if (ALLOWED_INTERVAL_MINS.includes(interval)) {
+        out.intervalMin = interval;
+    }
+    if (raw.sentinels === 'current' || raw.sentinels === 'all') {
+        out.sentinels = raw.sentinels;
+    }
+    return out;
+}
+
+function parseLastModified(response) {
+    const raw = response?.headers?.['last-modified'];
+    if (!raw) {
+        return 0;
+    }
+    const ts = new Date(raw).valueOf();
+    return Number.isFinite(ts) && ts > 0 ? ts : 0;
+}
+
+function clearRegionTimer(st) {
+    if (st.timer) {
+        clearTimeout(st.timer);
+        st.timer = null;
+    }
+}
+
+async function resolveSentinels(region, sentinelsMode, settings) {
+    const product = api.getProduct(region);
+    const {activeIds, byRealmId} = await getRegionRealmMeta(region);
+    if (!activeIds.length) {
+        return {ids: [], states: {}};
+    }
+    const activeSet = new Set(activeIds);
+
+    const loadShortState = async (connectedId) => {
+        const statePath = path.join(DATA_DIR, String(connectedId), 'state.bin');
+        if (!fs.existsSync(statePath)) {
+            return null;
         }
         try {
-            await start({realms: 'all', commodities: false});
+            const state = await RealmState.get(connectedId, true);
+            return state && state.snapshot > 0 ? state : null;
         } catch (e) {
-            console.log(`[scan] Escaneo automatico omitido: ${e.message}`);
+            return null;
         }
     };
-    console.log(`[scan] Modo automatico: escaneo de todos los reinos cada ${autoMinutes} minutos.`);
-    setTimeout(tick, 1500);
-    setInterval(tick, autoMinutes * 60 * 1000).unref();
+
+    if (sentinelsMode === 'current') {
+        const savedRealmId = Number(settings?.products?.[product]?.realmId);
+        let preferredConnectedId = null;
+        if (Number.isInteger(savedRealmId) && savedRealmId > 0) {
+            const mapped = byRealmId[savedRealmId];
+            if (mapped && !mapped.upcoming && activeSet.has(mapped.connectedId)) {
+                preferredConnectedId = mapped.connectedId;
+            } else if (activeSet.has(savedRealmId)) {
+                preferredConnectedId = savedRealmId;
+            }
+        }
+
+        if (preferredConnectedId) {
+            const state = await loadShortState(preferredConnectedId);
+            return {
+                ids: [preferredConnectedId],
+                states: state ? {[preferredConnectedId]: state} : {},
+            };
+        }
+
+        // No saved realmId yet: pick the most recently scanned active house in this region, if any.
+        let newestId = null;
+        let newestState = null;
+        for (const id of activeIds) {
+            const state = await loadShortState(id);
+            if (state && (!newestState || state.snapshot > newestState.snapshot)) {
+                newestId = id;
+                newestState = state;
+            }
+        }
+        if (newestId && newestState) {
+            return {ids: [newestId], states: {[newestId]: newestState}};
+        }
+        return {ids: [], states: {}};
+    }
+
+    // sentinelsMode === 'all': watch all active houses that have a saved snapshot.
+    const states = {};
+    const ids = [];
+    for (const id of activeIds) {
+        const state = await loadShortState(id);
+        if (state) {
+            ids.push(id);
+            states[id] = state;
+        }
+    }
+    return {ids, states};
+}
+
+async function probeHouse(region, houseId, snapshotMs) {
+    const headers = {};
+    if (snapshotMs > 0) {
+        headers['if-modified-since'] = new Date(snapshotMs).toUTCString();
+    }
+
+    if (api.isForeverRegion(region)) {
+        const primaryPaths = CommodityRealm.getApiPaths(houseId, region);
+        const fallbackPaths = CommodityRealm.getApiPaths(houseId, region, {useDefaultRuleset: true});
+        const probeIndex = async (idx) => {
+            try {
+                return await api.probe(region, primaryPaths[idx], {}, headers);
+            } catch (err) {
+                if (err?.response?.status === 404 && fallbackPaths[idx] !== primaryPaths[idx]) {
+                    return await api.probe(region, fallbackPaths[idx], {}, headers);
+                }
+                throw err;
+            }
+        };
+
+        const mainRes = await probeIndex(0);
+        if (mainRes.status === 200) {
+            return {updated: true, status: 200, snapshotMs: parseLastModified(mainRes) || Date.now()};
+        }
+        const commRes = await probeIndex(1);
+        if (commRes.status === 200) {
+            return {updated: true, status: 200, snapshotMs: parseLastModified(commRes) || Date.now()};
+        }
+        return {updated: false, status: 304, snapshotMs: Math.max(parseLastModified(mainRes), parseLastModified(commRes)) || snapshotMs};
+    }
+
+    const res = await api.probe(region, CommodityRealm.getApiPath(houseId, region), {}, headers);
+    if (res.status === 200) {
+        return {updated: true, status: 200, snapshotMs: parseLastModified(res) || Date.now()};
+    }
+    return {updated: false, status: 304, snapshotMs: parseLastModified(res) || snapshotMs};
+}
+
+function computeRegionNextProbeAt(st, scannedIds, states, now) {
+    const capMs = st.intervalMin * 60 * 1000;
+    const minDelayMs = getMinProbeIntervalMs();
+
+    // If notify mode already flagged all currently watched houses, back off to intervalMin
+    // instead of re-downloading 200 headers every minute until the user scans.
+    if (st.mode === 'notify' && st.pendingUpdate && st.pendingUpdate.houses.length > 0) {
+        const pendingSet = new Set(st.pendingUpdate.houses);
+        if (scannedIds.every(id => pendingSet.has(id))) {
+            const base = st.lastProbeAt || st.pendingUpdate.at || now;
+            return Math.max(now + minDelayMs, base + capMs);
+        }
+    }
+
+    let earliest = Infinity;
+    for (const id of scannedIds) {
+        const state = states[id];
+        if (!state || !state.snapshot) {
+            continue;
+        }
+        const effectiveLastCheck = Math.max(state.lastCheck || 0, st.lastProbeByHouse[id] || 0);
+        let houseNext;
+        if (effectiveLastCheck > 0) {
+            const adaptiveNext = computeNextCheckTimestamp({
+                snapshot: state.snapshot,
+                lastCheck: effectiveLastCheck,
+                snapshots: state.snapshots || [],
+            });
+            const ceilingNext = effectiveLastCheck + capMs;
+            houseNext = adaptiveNext > 0 ? Math.min(adaptiveNext, ceilingNext) : ceilingNext;
+            houseNext = Math.max(houseNext, effectiveLastCheck + minDelayMs);
+        } else {
+            const adaptiveNext = computeNextCheckTimestamp({
+                snapshot: state.snapshot,
+                lastCheck: state.snapshot,
+                snapshots: state.snapshots || [],
+            });
+            const ceilingNext = state.snapshot + capMs;
+            houseNext = adaptiveNext > 0 ? Math.min(adaptiveNext, ceilingNext) : ceilingNext;
+        }
+        if (houseNext < earliest) {
+            earliest = houseNext;
+        }
+    }
+
+    if (!Number.isFinite(earliest)) {
+        return null;
+    }
+
+    return Math.max(now + getStartupProbeDelayMs(), earliest);
+}
+
+async function scheduleRegion(region) {
+    const st = autoStateByRegion[region];
+    if (!st) {
+        return;
+    }
+    clearRegionTimer(st);
+
+    // AUTO_SCAN_MINUTES env override handles US via its own legacy interval timer.
+    if (autoMinutes > 0 && region === api.REGION_US) {
+        return;
+    }
+
+    if (st.mode === 'off') {
+        st.nextAt = null;
+        st.sentinelIds = [];
+        return;
+    }
+
+    const product = api.getProduct(region);
+    if (!getProductAvailability()[product]?.available) {
+        st.nextAt = null;
+        st.sentinelIds = [];
+        st.lastProbeOutcome = 'no-data';
+        return;
+    }
+
+    const {ids, states} = await resolveSentinels(region, st.sentinels, cachedSettings);
+    st.sentinelIds = ids;
+    const scannedIds = ids.filter(id => !!states[id]);
+
+    if (!api.hasCredentials()) {
+        st.nextAt = null;
+        st.lastProbeOutcome = 'no-credentials';
+        return;
+    }
+
+    if (!scannedIds.length) {
+        st.nextAt = null;
+        st.lastProbeOutcome = 'no-data';
+        return;
+    }
+
+    const now = Date.now();
+    const nextAt = computeRegionNextProbeAt(st, scannedIds, states, now);
+    st.nextAt = nextAt;
+    if (!nextAt) {
+        return;
+    }
+
+    const delayMs = Math.max(50, nextAt - now);
+    st.timer = setTimeout(() => {
+        st.timer = null;
+        probeRegion(region, {manual: false}).catch(err => {
+            console.error(`[auto-scan] Error inesperado en sondeo [${region.toUpperCase()}]:`, err?.message ?? err);
+        });
+    }, delayMs);
+    if (typeof st.timer.unref === 'function') {
+        st.timer.unref();
+    }
+}
+
+async function probeRegion(region, {manual = false} = {}) {
+    const st = autoStateByRegion[region];
+    if (!st) {
+        return null;
+    }
+    if (st.probing) {
+        if (manual) {
+            throw new ApiError(409, 'Ya hay una comprobacion automatica en curso.');
+        }
+        return formatAutoStatus(region);
+    }
+
+    const product = api.getProduct(region);
+    if (!getProductAvailability()[product]?.available) {
+        st.lastProbeOutcome = 'no-data';
+        st.nextAt = null;
+        if (manual) {
+            throw new ApiError(400, `Faltan los datos de catalogo para ${product}.`);
+        }
+        return formatAutoStatus(region);
+    }
+
+    if (!api.hasCredentials()) {
+        st.lastProbeOutcome = 'no-credentials';
+        st.nextAt = null;
+        if (manual) {
+            throw new ApiError(400, 'Faltan credenciales de Battle.net (BATTLE_NET_KEY / BATTLE_NET_SECRET).');
+        }
+        return formatAutoStatus(region);
+    }
+
+    if (child || clearing) {
+        if (manual) {
+            throw new ApiError(409, clearing ? 'Hay una limpieza de datos en curso.' : 'Ya hay un escaneo en curso.');
+        }
+        // Re-check once current scan/clear settles.
+        clearRegionTimer(st);
+        const retryAt = Date.now() + 30 * 1000;
+        st.nextAt = retryAt;
+        st.timer = setTimeout(() => {
+            st.timer = null;
+            probeRegion(region, {manual: false}).catch(() => {});
+        }, 30 * 1000);
+        if (typeof st.timer.unref === 'function') {
+            st.timer.unref();
+        }
+        return formatAutoStatus(region);
+    }
+
+    const {ids, states} = await resolveSentinels(region, st.sentinels, cachedSettings);
+    st.sentinelIds = ids;
+    const scannedIds = ids.filter(id => !!states[id]);
+    if (!scannedIds.length) {
+        st.lastProbeOutcome = 'no-data';
+        st.nextAt = null;
+        if (manual) {
+            throw new ApiError(400, 'Todavia no hay datos escaneados en el centinela para comparar.');
+        }
+        return formatAutoStatus(region);
+    }
+
+    st.probing = true;
+    clearRegionTimer(st);
+
+    const detectedHouses = [];
+    let newestSnapshot = 0;
+    let errorCount = 0;
+    let firstError = null;
+
+    try {
+        await mapPool(scannedIds, async (houseId) => {
+            const state = states[houseId];
+            try {
+                const res = await probeHouse(region, houseId, state.snapshot);
+                st.lastProbeByHouse[houseId] = Date.now();
+                if (res.updated) {
+                    detectedHouses.push(houseId);
+                    if (res.snapshotMs > newestSnapshot) {
+                        newestSnapshot = res.snapshotMs;
+                    }
+                }
+            } catch (err) {
+                errorCount++;
+                st.lastProbeByHouse[houseId] = Date.now();
+                const msg = err?.response?.status
+                    ? `HTTP ${err.response.status}`
+                    : (err?.message ?? String(err));
+                if (!firstError) {
+                    firstError = msg;
+                }
+                console.log(`[auto-scan] [${region.toUpperCase()}] Error sondeando casa ${houseId}: ${msg}`);
+            }
+        }, () => PROBE_CONCURRENCY);
+
+        const now = Date.now();
+        st.lastProbeAt = now;
+
+        if (detectedHouses.length > 0) {
+            detectedHouses.sort((a, b) => a - b);
+            st.lastProbeOutcome = 'updated';
+            st.lastError = null;
+
+            const shouldAutoScan = st.mode === 'scan' && !(autoMinutes > 0 && region === api.REGION_US);
+            if (shouldAutoScan && !child && !clearing) {
+                st.pendingUpdate = null;
+                const prodSettings = cachedSettings?.products?.[product] || {};
+                const categories = prodSettings.scanCategories || 'all';
+                const concurrency = cachedSettings?.scanConcurrency;
+                const history = !!cachedSettings?.scanHistory;
+                console.log(`[auto-scan] [${region.toUpperCase()}] Datos nuevos en ${detectedHouses.length} casa(s); iniciando escaneo automatico.`);
+                try {
+                    await start({
+                        region,
+                        realms: detectedHouses,
+                        commodities: false,
+                        concurrency,
+                        history,
+                        categories,
+                        clean: false,
+                        triggeredBy: 'auto',
+                    });
+                } catch (err) {
+                    console.log(`[auto-scan] [${region.toUpperCase()}] No se pudo iniciar escaneo automatico: ${err.message}`);
+                    st.pendingUpdate = {
+                        product,
+                        region,
+                        houses: detectedHouses,
+                        at: now,
+                        snapshot: newestSnapshot || null,
+                    };
+                }
+            } else {
+                st.pendingUpdate = {
+                    product,
+                    region,
+                    houses: detectedHouses,
+                    at: now,
+                    snapshot: newestSnapshot || null,
+                };
+                console.log(`[auto-scan] [${region.toUpperCase()}] Datos nuevos detectados en ${detectedHouses.length} casa(s) (solo aviso).`);
+            }
+        } else if (errorCount >= scannedIds.length) {
+            st.lastProbeOutcome = 'error';
+            st.lastError = firstError;
+        } else {
+            st.lastProbeOutcome = 'unchanged';
+            st.lastError = null;
+            // If all previously pending houses returned 304, clear stale pending flag.
+            if (st.pendingUpdate) {
+                const checkedSet = new Set(scannedIds);
+                const stillPending = st.pendingUpdate.houses.filter(id => !checkedSet.has(id));
+                st.pendingUpdate = stillPending.length > 0
+                    ? {...st.pendingUpdate, houses: stillPending}
+                    : null;
+            }
+        }
+    } finally {
+        st.probing = false;
+        if (autoStarted) {
+            await scheduleRegion(region);
+        }
+    }
+
+    return formatAutoStatus(region);
+}
+
+async function applySettingsToAutoState(settings) {
+    cachedSettings = (settings && typeof settings === 'object' && !Array.isArray(settings))
+        ? settings
+        : await readSettingsFromDisk();
+
+    for (const region of SUPPORTED_REGIONS) {
+        const product = api.getProduct(region);
+        const st = autoStateByRegion[region];
+        const cfg = sanitizeAutoScanConfig(cachedSettings?.products?.[product]?.autoScan);
+        const prevMode = st.mode;
+        st.mode = cfg.mode;
+        st.intervalMin = cfg.intervalMin;
+        st.sentinels = cfg.sentinels;
+        if (st.mode === 'off') {
+            st.pendingUpdate = null;
+            st.lastError = null;
+            clearRegionTimer(st);
+            st.nextAt = null;
+        } else if (prevMode === 'off') {
+            st.lastError = null;
+        }
+    }
+
+    if (autoStarted) {
+        await Promise.all(SUPPORTED_REGIONS.map(r => scheduleRegion(r)));
+    }
+}
+
+function reloadAutoConfig(settings) {
+    return applySettingsToAutoState(settings).catch(err => {
+        console.error('[auto-scan] Error recargando configuracion:', err?.message ?? err);
+    });
+}
+
+async function probeNow(rawRegion = api.REGION_US) {
+    const region = normalizeRegion(rawRegion);
+    cachedSettings = await readSettingsFromDisk();
+    return probeRegion(region, {manual: true});
+}
+
+function startAutoScan() {
+    autoStarted = true;
+
+    if (autoMinutes > 0) {
+        const usState = autoStateByRegion[api.REGION_US];
+        const tick = async () => {
+            usState.nextAt = Date.now() + autoMinutes * 60 * 1000;
+            if (child || clearing) {
+                return;
+            }
+            try {
+                await start({region: api.REGION_US, realms: 'all', commodities: false, triggeredBy: 'auto'});
+            } catch (e) {
+                console.log(`[scan] Escaneo automatico omitido: ${e.message}`);
+            }
+        };
+        console.log(`[scan] Modo automatico (AUTO_SCAN_MINUTES): escaneo de todos los reinos US cada ${autoMinutes} minutos.`);
+        usState.nextAt = Date.now() + 1500;
+        usState.timer = setTimeout(tick, 1500);
+        if (typeof usState.timer.unref === 'function') {
+            usState.timer.unref();
+        }
+        usState.legacyInterval = setInterval(tick, autoMinutes * 60 * 1000);
+        if (typeof usState.legacyInterval.unref === 'function') {
+            usState.legacyInterval.unref();
+        }
+    }
+
+    applySettingsToAutoState().catch(err => {
+        console.error('[auto-scan] Error al inicializar scheduler:', err?.message ?? err);
+    });
 }
 
 function stopForShutdown() {
+    for (const region of SUPPORTED_REGIONS) {
+        const st = autoStateByRegion[region];
+        clearRegionTimer(st);
+        if (st.legacyInterval) {
+            clearInterval(st.legacyInterval);
+            st.legacyInterval = null;
+        }
+    }
     if (child) {
         try {
             child.kill();
@@ -626,4 +1234,16 @@ function stopForShutdown() {
     }
 }
 
-module.exports = {ApiError, getStatus, start, clear, cancel, rebuildDealsNow, isRunning, startAutoScan, stopForShutdown};
+module.exports = {
+    ApiError,
+    getStatus,
+    start,
+    clear,
+    cancel,
+    rebuildDealsNow,
+    isRunning,
+    startAutoScan,
+    reloadAutoConfig,
+    probeNow,
+    stopForShutdown,
+};

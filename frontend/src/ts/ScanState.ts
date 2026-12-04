@@ -21,6 +21,7 @@ export type ScanCleanProgress = {
 
 export type ScanProgress = {
     region?: Types.Region;
+    triggeredBy?: 'manual'|'auto';
     phase: 'starting'|'realms'|'deals'|'done'|'cancelled'|'error';
     stage?: 'cleaning'|'authenticating'|'scanning'|'rebuilding'|'done'|'cancelled'|'error';
     total: number;
@@ -72,6 +73,30 @@ export type ScanCoverage = {
     lastCategories?: 'all'|string[]|null;
 };
 
+export type AutoScanPendingUpdate = {
+    product: Types.Product;
+    region: Types.Region;
+    houses: number[];
+    at: number;
+    snapshot?: number|null;
+};
+
+export type AutoScanStatus = {
+    mode: 'off'|'notify'|'scan';
+    intervalMin: number;
+    sentinels: 'current'|'all';
+    minutes: number;
+    envOverrideMinutes?: number;
+    nextAt: number|null;
+    lastProbeAt: number|null;
+    lastProbeOutcome?: 'unchanged'|'updated'|'error'|'no-data'|'no-credentials'|null;
+    lastError?: string|null;
+    probing?: boolean;
+    sentinelIds?: number[];
+    pendingUpdate: AutoScanPendingUpdate|null;
+    credentialsConfigured?: boolean;
+};
+
 export type ScanStatus = {
     region?: Types.Region;
     running: boolean;
@@ -81,7 +106,8 @@ export type ScanStatus = {
     coverage: ScanCoverage;
     coverageByRegion?: Record<string, ScanCoverage>;
     products?: Record<string, {available: boolean}>;
-    auto: {minutes: number; nextAt: number|null};
+    auto: AutoScanStatus;
+    autoByRegion?: Record<string, AutoScanStatus>;
     defaults?: {concurrency: number; cpus: number};
 };
 
@@ -151,6 +177,11 @@ const ScanState = {
         region: Types.Region,
     ): Promise<{ok: boolean; region: Types.Region; dealsMinMedianGold: number}> =>
         call('api/deals/rebuild', {region}),
+
+    probe: (
+        region: Types.Region,
+    ): Promise<{ok: boolean; auto: AutoScanStatus}> =>
+        call('api/scan/probe', {region}),
 
     cancel: (): Promise<void> => call('api/scan/cancel', {}),
 };

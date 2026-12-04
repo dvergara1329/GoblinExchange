@@ -138,12 +138,79 @@ module.exports = function () {
     };
 
     /**
+     * Returns true when Battle.net client credentials are available (env or credentials file).
+     *
+     * @return {boolean}
+     */
+    this.hasCredentials = function () {
+        loadCredentialsFileIfNeeded();
+        return Boolean(process.env.BATTLE_NET_KEY && process.env.BATTLE_NET_SECRET);
+    };
+
+    /**
      * Ensures an OAuth client-credentials token is acquired before starting batch requests.
      *
      * @return {Promise<string>}
      */
     this.authenticate = async function () {
         return getClientCredentials();
+    };
+
+    /**
+     * Lightweight conditional GET probe: inspects status and headers (e.g. 304 vs 200 + Last-Modified)
+     * and immediately aborts the response stream on 200 so large auction bodies are not buffered/parsed.
+     *
+     * @param {string} region
+     * @param {string} path
+     * @param {object} [params]
+     * @param {object} [headers]
+     * @return {Promise<{status: number, headers: object}>}
+     */
+    this.probe = async function (region, path, params, headers) {
+        let token = await getClientCredentials();
+
+        if (path.substr(0, 1) !== '/') {
+            path = '/' + path;
+        }
+
+        params = {...(params || {})};
+        params.namespace = params.namespace || ('dynamic-' + getRegionNamespace(region));
+        if (params.locale !== null) {
+            params.locale = params.locale || 'en_US';
+        }
+
+        headers = {...(headers || {})};
+        const defaultHeaders = {
+            accept: 'application/json',
+            'accept-encoding': 'gzip',
+            authorization: 'Bearer ' + token,
+        };
+        for (let k in defaultHeaders) {
+            if (defaultHeaders.hasOwnProperty(k) && !headers.hasOwnProperty(k)) {
+                headers[k] = defaultHeaders[k];
+            }
+        }
+
+        const base = process.env.BATTLE_NET_API_BASE;
+        const url = base
+            ? base.replace(/\/$/, '') + path
+            : 'https://' + getRegionSubdomain(region) + '.api.blizzard.com' + path;
+
+        const response = await requestWithRetry({
+            headers,
+            params,
+            url,
+            responseType: 'stream',
+            validateStatus: (status) => status < 400,
+            ...(url.startsWith('https:') ? {httpsAgent} : {}),
+        });
+        const status = response.status;
+        const resHeaders = response.headers || {};
+        if (response.data && typeof response.data.destroy === 'function') {
+            response.data.destroy();
+        }
+
+        return {status, headers: resHeaders};
     };
 
     /**

@@ -21,6 +21,7 @@ const TokenState = require('./tokenState');
 const GlobalState = require('./globalState');
 const Constants = require('./constants');
 const CommodityRealm = require('./commodityRealm');
+const {computeNextCheckTimestamp} = require('./scheduleMath');
 
 // Strip milliseconds from JSON representations of dates, since we always deal in whole seconds.
 Date.prototype.toJSON = function () {
@@ -524,47 +525,10 @@ function logQueueStatus() {
 }
 
 function nextCheckTimestamp(realmState) {
-    if (!realmState.lastCheck) {
-        return 0;
-    }
-
-    let minInterval;
-    {
-        const snapshots = realmState.snapshots || [];
-        const intervals = snapshots
-            .slice(-1 * SNAPSHOTS_FOR_INTERVAL)
-            .map((value, index, array) => index === 0 ? null : (value - array[index - 1]));
-        intervals[0] = MAX_SNAPSHOT_INTERVAL;
-
-        const windows = intervals
-            .map((value, index, array) => Math.max(...array.slice(index, index + 3)));
-
-        minInterval = Math.min(MAX_SNAPSHOT_INTERVAL, ...windows);
-    }
-
-    const expectedUpdate = (realmState.snapshot || realmState.lastCheck) + minInterval;
-    const overdue = realmState.lastCheck - expectedUpdate;
-
-    if (overdue < 0) {
-        return Math.max(
-            expectedUpdate - 45 * Constants.MS_SEC,
-            realmState.lastCheck + Constants.MS_MINUTE,
-        );
-    }
-
-    if (overdue < 5 * Constants.MS_MINUTE) {
-        return realmState.lastCheck + Constants.MS_MINUTE;
-    }
-
-    if (overdue < 30 * Constants.MS_MINUTE) {
-        return realmState.lastCheck + 5 * Constants.MS_MINUTE;
-    }
-
-    if (overdue < 120 * Constants.MS_MINUTE) {
-        return realmState.lastCheck + 15 * Constants.MS_MINUTE;
-    }
-
-    return realmState.lastCheck + 30 * Constants.MS_MINUTE;
+    return computeNextCheckTimestamp(realmState, {
+        snapshotsForInterval: SNAPSHOTS_FOR_INTERVAL,
+        maxSnapshotInterval: MAX_SNAPSHOT_INTERVAL,
+    });
 }
 
 function setPendingTimer(connectedRealmId, realmState) {

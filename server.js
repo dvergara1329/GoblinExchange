@@ -501,9 +501,19 @@ async function handleApi(req, res, pathname) {
                 }
                 const body = await readJsonBody(req);
                 await writeSettingsFile(body);
+                await Scan.reloadAutoConfig(body);
                 return sendJson(res, 200, {ok: true});
             }
             throw new Scan.ApiError(405, 'Metodo no permitido.');
+        }
+
+        if (pathname === '/api/scan/probe' && req.method === 'POST') {
+            if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) {
+                throw new Scan.ApiError(415, 'Se requiere Content-Type: application/json.');
+            }
+            const body = await readJsonBody(req);
+            const auto = await Scan.probeNow(body.region);
+            return sendJson(res, 200, {ok: true, auto});
         }
 
         if (pathname === '/api/deals/rebuild' && req.method === 'POST') {
@@ -716,6 +726,7 @@ function ensureInitialData() {
         .then(updated => {
             if (updated) {
                 console.log('[realms] Se agregaron los mercados de WoW Forever (usf) a backend/realms/realm-list.json.');
+                Scan.reloadAutoConfig();
             }
         })
         .catch(err => {
