@@ -1,5 +1,5 @@
 /**
- * Local-only Goblin Craft Forever character storage.
+ * Local-only Goblin Craft Forever character + settings storage.
  * Uses a dedicated localStorage key — never Settings /api/settings.
  */
 
@@ -8,6 +8,11 @@ import {
     CraftExport,
     mergeCharactersByName,
 } from './CraftExport';
+import {
+    CraftUserSettings,
+    getDefaultCraftSettings,
+    sanitizeCraftSettings,
+} from './CraftSettings';
 
 export const CRAFT_STORAGE_KEY = 'goblin-craft-forever';
 
@@ -17,6 +22,7 @@ export type CraftStoredState = {
     importedAt: string;
     lastExportAt?: string;
     characters: CraftCharacter[];
+    settings: CraftUserSettings;
 };
 
 function emptyState(nowIso: string): CraftStoredState {
@@ -25,6 +31,7 @@ function emptyState(nowIso: string): CraftStoredState {
         game: 'forever',
         importedAt: nowIso,
         characters: [],
+        settings: getDefaultCraftSettings(),
     };
 }
 
@@ -51,6 +58,7 @@ export function loadCraftState(): CraftStoredState {
             importedAt: typeof parsed.importedAt === 'string' ? parsed.importedAt : nowIso(),
             lastExportAt: typeof parsed.lastExportAt === 'string' ? parsed.lastExportAt : undefined,
             characters: parsed.characters as CraftCharacter[],
+            settings: sanitizeCraftSettings(parsed.settings),
         };
     } catch {
         return emptyState(nowIso());
@@ -73,13 +81,31 @@ export function importCraftExport(data: CraftExport): CraftStoredState {
         importedAt: nowIso(),
         lastExportAt: data.exportedAt,
         characters: merged,
+        settings: current.settings,
     };
     saveCraftState(next);
     return next;
 }
 
 /**
- * Wipe all Craft character data from this browser/instance. Local only.
+ * Persist Craft settings (local only). Returns the full updated state.
+ */
+export function saveCraftSettings(settings: CraftUserSettings): CraftStoredState {
+    const current = loadCraftState();
+    const next: CraftStoredState = {
+        ...current,
+        settings: sanitizeCraftSettings(settings),
+    };
+    saveCraftState(next);
+    return next;
+}
+
+export function loadCraftSettings(): CraftUserSettings {
+    return loadCraftState().settings;
+}
+
+/**
+ * Wipe all Craft character data and settings from this browser/instance. Local only.
  */
 export function clearCraftData(): void {
     localStorage.removeItem(CRAFT_STORAGE_KEY);
