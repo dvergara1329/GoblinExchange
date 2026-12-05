@@ -17,6 +17,10 @@ import Hash from "./Hash";
 import * as Items from "./Items";
 import {getWowheadDomain, getWowheadPathPrefix} from "./Locales";
 import Realms from "./Realms";
+import {
+    collectRegionalPricesByAuctionKind,
+    meanCopper,
+} from "./regionAuctionStats";
 import Search from "./Search";
 import Settings from "./Settings";
 import * as Types from "./Types";
@@ -945,6 +949,29 @@ async function populateDetails(item: Types.Item, itemState: Types.ItemState) {
             let statistics = getStatistics(prices);
             realmElements.median.appendChild(priceElement(statistics.median));
             realmElements.mean.appendChild(priceElement(statistics.mean));
+        }
+
+        // Forever has separate normal (Alliance/Horde) and neutral (Blackwater) houses.
+        // Surface regional averages for each auction type next to the combined Mean.
+        const showForeverRegionAvgs = itemState.realm.product === Types.Product.Forever && !isRegionalCommodity;
+        if (showForeverRegionAvgs) {
+            table.appendChild(tr = ce('tr', {className: 'region-avg-split'}));
+            tr.appendChild(ce('td', {}, ct('Region Avg (Normal)')));
+            tr.appendChild(ce('td'));
+            tr.appendChild(regionElements.avgNormal = ce('td', {
+                dataset: {
+                    simpleTooltip: 'Mean current price across Alliance and Horde auction houses in this region that have stock right now.',
+                },
+            }));
+
+            table.appendChild(tr = ce('tr', {className: 'region-avg-split'}));
+            tr.appendChild(ce('td', {}, ct('Region Avg (Neutral)')));
+            tr.appendChild(ce('td'));
+            tr.appendChild(regionElements.avgNeutral = ce('td', {
+                dataset: {
+                    simpleTooltip: 'Mean current price across Blackwater (Neutral) auction houses in this region that have stock right now.',
+                },
+            }));
         }
 
         const vendorSell = Items.getVendorSellPrice(item);
@@ -1980,6 +2007,19 @@ async function populateDetails(item: Types.Item, itemState: Types.ItemState) {
             let statistics = getStatistics(prices);
             regionElements.median.appendChild(priceElement(statistics.median));
             regionElements.mean.appendChild(priceElement(statistics.mean));
+        }
+
+        // Forever: fill Region Avg (Normal) / Region Avg (Neutral) from current house prices.
+        if (regionElements.avgNormal || regionElements.avgNeutral) {
+            const buckets = collectRegionalPricesByAuctionKind(otherRealms);
+            const avgNormal = meanCopper(buckets.normal);
+            const avgNeutral = meanCopper(buckets.neutral);
+            if (avgNormal !== undefined && regionElements.avgNormal) {
+                regionElements.avgNormal.appendChild(priceElement(avgNormal));
+            }
+            if (avgNeutral !== undefined && regionElements.avgNeutral) {
+                regionElements.avgNeutral.appendChild(priceElement(avgNeutral));
+            }
         }
 
         // Fill out the Regional Daily History chart.
