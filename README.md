@@ -184,7 +184,22 @@ Tambien puedes ejecutarlo directamente con `node tools/check-item.js --help`. En
 - `docs/plan.md`: plan tecnico del proyecto.
 - `backend/`: (`backend/game/` se genera localmente) logica de escaneo para regiones `us` (Retail) y `usf` (WoW Forever). `node backend\src\main.js scan --region us|usf --realms all|id1,id2 [--commodities] [--history] [--clean] [--categories pets,tradegoods] [--concurrency N]` hace una pasada y termina (es lo que usa el boton Scan; `POST /api/scan` y `POST /api/scan/clear` aceptan `region: 'us' | 'usf'`, manteniendo `region-us.bin`/`deals-us.bin` y `region-usf.bin`/`deals-usf.bin` completamente aislados). Sin `--history` corre en **modo rapido** (solo estado actual, sin escribir archivos por item). `--categories` acepta slugs (`pets`, `armor`, `weapons`, `housing`, `tradegoods`, `consumables`, `gems`, `recipes`, `containers`, `projectile`, `quiver`, `enhancements`, `profession`, `glyphs`, `quest`, `miscellaneous`, o `all`) o IDs numericos de clase de WoW. `--concurrency` vale de 1 a 12 (por defecto `min(6, max(1, os.cpus().length - 1))`). Sin argumentos `main.js` sigue siendo el escaner continuo original (ya no lo usa `start.bat`). Crea `backend/realms/`, `backend/data/` y `backend/scan-history.json`.
 
-## 7. Notas
+## 7. Goblin Craft (Forever)
+
+Craft mode is **Forever only**: paste JSON from the separate Goblin Craft Forever addon (or `frontend/public/craft-sample-export.json`), rank recipes against your local Forever AH scans, build a cart, and copy Auctionator shopping strings (caret `List^Item` and classic `***` lists) per buy house.
+
+English workflow guide: **[`docs/goblin-craft-forever.md`](docs/goblin-craft-forever.md)**.
+
+Smoke checks:
+
+```
+node tools/test-craft-profit.js
+node tools/smoke-craft-forever.js
+```
+
+---
+
+## 8. Notas
 
 - Los iconos y tooltips de items/mascotas se cargan desde Wowhead (`wowhead.com` / `wow.zamimg.com`) si tienes internet.
 - Este paquete mantiene ~48 horas de historial minimo en disco y omite el generador de addons LUA, pingbacks externos y otras regiones (EU/KR/TW/Classic).
