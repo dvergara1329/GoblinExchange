@@ -1931,7 +1931,7 @@ body {
       > select.product-select {order: 0}
       > select.realm-select {order: 1}
       > a.filter, > div.filter.filter {order: 2}
-      > a.small-button, > div.small-button, > .deals-wrap, > .neutral-flip-wrap {order: 3}
+      > a.small-button, > div.small-button, > .deals-wrap, > .neutral-flip-wrap, > .craft-wrap {order: 3}
       > .watch-status-wrap {order: 4}
       > .scan-wrap {order: 5}
       > div.text-container {order: 6; min-width: 50%}
@@ -3250,7 +3250,167 @@ body {
     &[data-detail-mode] {
       .item {display: flex}
       .search-result {display: none}
+      .craft-result {display: none}
     }
+
+    &[data-craft-mode] {
+      .craft-result {display: flex}
+      .search-result {display: none}
+      .item {display: none}
+      .categories-parent {display: none}
+    }
+
+    .craft-result {
+      display: none;
+      flex: 7 1;
+      font: $fontSizeArial $fontArial;
+      position: relative;
+      background-color: $background10;
+      background: linear-gradient(180deg, $background10 0%, $background15 100%);
+      border: $bevel solid;
+      border-color: $background00 $background10 $background40;
+      border-radius: $borderRadius;
+      overflow: auto;
+
+      .craft-panel {
+        display: flex;
+        flex-direction: column;
+        gap: $marginStep;
+        margin: 0 auto;
+        max-width: 820px;
+        padding: $marginStep * 1.2;
+        width: calc(100% - #{$marginStep * 2});
+      }
+
+      .craft-header {
+        h1 {
+          color: $text10;
+          font-size: 1.45em;
+          margin: 0 0 0.25em;
+        }
+
+        .craft-lede {
+          color: $text30;
+          margin: 0;
+          line-height: 1.35;
+        }
+      }
+
+      .craft-import-meta {
+        color: $text30;
+        font-size: 90%;
+      }
+
+      .craft-character-list {
+        display: flex;
+        flex-direction: column;
+        gap: $marginStep * 0.7;
+      }
+
+      .craft-empty {
+        color: $text30;
+        font-style: italic;
+        padding: $marginStep * 0.5 0;
+      }
+
+      .craft-character-row {
+        background: $background15;
+        border: 1px solid $background30;
+        border-radius: $borderRadius;
+        padding: $marginStep * 0.75 $marginStep;
+      }
+
+      .craft-character-name {
+        font-weight: 700;
+        font-size: 1.05em;
+      }
+
+      .craft-character-sub,
+      .craft-character-profs,
+      .craft-character-bags {
+        color: $text30;
+        font-size: 90%;
+        margin-top: 0.2em;
+      }
+
+      .craft-paste-label {
+        color: $text20;
+        font-weight: 600;
+      }
+
+      textarea[name="craft-paste"] {
+        background: $background00;
+        border: 1px solid $background30;
+        border-radius: $borderRadius;
+        color: $text10;
+        font: 90% ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        min-height: 10em;
+        padding: $marginStep * 0.7;
+        resize: vertical;
+        width: 100%;
+      }
+
+      .craft-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: $marginStep * 0.6;
+
+        button {
+          cursor: pointer;
+          font-size: 95%;
+          padding: 0.4em 0.9em;
+        }
+
+        .craft-import {
+          background: #6b1d1d;
+          border: 1px solid #9a3030;
+          color: #fff;
+        }
+
+        .craft-sample,
+        .craft-clear {
+          background: $background20;
+          border: 1px solid $background40;
+          color: $text10;
+        }
+      }
+
+      .craft-status {
+        font-size: 90%;
+        line-height: 1.35;
+
+        &[data-kind="ok"] { color: #7dcea0; }
+        &[data-kind="err"] { color: #f5a6a6; }
+        &[data-kind="info"] { color: $text30; }
+      }
+
+      .craft-hint {
+        color: $textDisabled;
+        font-size: 85%;
+        margin: 0;
+
+        code {
+          background: $background20;
+          border-radius: 3px;
+          padding: 0.1em 0.35em;
+        }
+      }
+    }
+  }
+
+  .search-bar > .craft-wrap {
+    flex: 0 0 auto;
+
+    button.craft {
+      &[data-active] {
+        background-color: $background20;
+        box-shadow: none;
+      }
+    }
+  }
+
+  &.product-retail .search-bar > .craft-wrap {
+    display: none !important;
   }
 
   .bottom-bar {

@@ -282,6 +282,9 @@
                 <span class="watch-state-badge">OFF</span>
             </button>
         </div>
+        <div class="craft-wrap" hidden>
+            <div class="button-border"><button type="button" class="craft" title="Goblin Craft (Forever) — paste profession export">Craft</button></div>
+        </div>
         <div class="scan-wrap">
             <div class="button-border"><button class="scan" data-simple-tooltip="Scan realm auctions">Scan</button></div>
             <div class="scan-panel" style="display: none"></div>
@@ -441,6 +444,25 @@
                         </svg>
                     </div>
                 </div>
+            </div>
+        </div>
+        <div class="craft-result" aria-label="Goblin Craft Forever">
+            <div class="craft-panel">
+                <header class="craft-header">
+                    <h1>Goblin Craft</h1>
+                    <p class="craft-lede">Forever only. Paste a JSON export from the <strong>Goblin Craft Forever</strong> addon. Character data stays in this browser — never uploaded.</p>
+                </header>
+                <div class="craft-import-meta">No characters imported yet.</div>
+                <div class="craft-character-list"></div>
+                <label class="craft-paste-label" for="craft-paste">Paste export JSON</label>
+                <textarea id="craft-paste" name="craft-paste" rows="10" spellcheck="false" placeholder='{"schemaVersion":1,"exportedAt":"...","game":"forever","characters":[...]}'></textarea>
+                <div class="craft-actions">
+                    <button type="button" class="craft-import">Import</button>
+                    <button type="button" class="craft-sample">Load sample</button>
+                    <button type="button" class="craft-clear">Clear Craft data</button>
+                </div>
+                <div class="craft-status" data-kind="info">Local paste only — character data never leaves this Goblin Exchange instance.</div>
+                <p class="craft-hint">Tip: in-game run <code>/gcf</code>, open each profession once, then copy the export. Merges by character name (last paste wins).</p>
             </div>
         </div>
         <div class="search-result">

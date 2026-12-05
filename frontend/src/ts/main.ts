@@ -4,6 +4,7 @@ import {MS_MINUTE} from "./constants";
 import * as Account from "./Account";
 import Auctions from "./Auctions";
 import Categories from "./Categories";
+import Craft from "./Craft";
 import Detail from "./Detail";
 import Hash from "./Hash";
 import {init as ItemsInit} from "./Items";
@@ -132,6 +133,7 @@ async function init() {
 
     qs('.main .bottom-bar .links a.home')?.addEventListener('click', event => {
         event.preventDefault();
+        Craft.hide();
         Detail.hide();
         Search.hide();
         welcome && (welcome.style.display = '');
@@ -142,7 +144,9 @@ async function init() {
 
     Search.init();
     ScanInit();
+    Craft.init();
     Realms.registerProductCallback(product => {
+        Craft.hide();
         Detail.hide();
         Search.hide();
         Auctions.invalidateCaches();
