@@ -3,7 +3,7 @@
  * Mutually exclusive with Search/Detail. No network uploads of character data.
  */
 
-import {createElement as ce, querySelector as qs} from './utils';
+import {createElement as ce, priceElement, querySelector as qs} from './utils';
 import {parseCraftExport, type CraftCharacter, type CraftProfession} from './CraftExport';
 import {
     formatHouseLabel,
@@ -25,6 +25,7 @@ import {
     saveCraftSettings,
     type CraftStoredState,
 } from './CraftStorage';
+import {computeCraftOpportunities, type CraftOpportunity} from './CraftProfit';
 import Auctions from './Auctions';
 import Detail from './Detail';
 import Realms from './Realms';
@@ -49,6 +50,9 @@ const CLASS_COLORS: Record<string, string> = {
 
 let craftOpen = false;
 let contextRefreshSeq = 0;
+let opportunitiesSeq = 0;
+
+const CLASS_COLORS_FALLBACK = '#cccccc';
 
 function getMainResult(): HTMLDivElement | null {
     return qs('.main .main-result') as HTMLDivElement | null;
@@ -67,7 +71,167 @@ function isForever(): boolean {
 }
 
 function classColor(classFile: string): string {
-    return CLASS_COLORS[classFile?.toUpperCase?.() ?? ''] ?? '#cccccc';
+    return CLASS_COLORS[classFile?.toUpperCase?.() ?? ''] ?? CLASS_COLORS_FALLBACK;
+}
+
+function moneyCell(value: Types.Money | null, missing = false): HTMLElement {
+    const td = ce('td', {className: 'craft-money'});
+    if (value === null || missing) {
+        td.classList.add('craft-missing');
+        td.textContent = 'no price';
+        return td;
+    }
+    const wrap = ce('span', {className: value < 0 ? 'craft-loss' : 'craft-gain'});
+    if (value < 0) {
+        wrap.appendChild(document.createTextNode('-'));
+    }
+    wrap.appendChild(priceElement(Math.abs(value)));
+    td.appendChild(wrap);
+    return td;
+}
+
+function formatMargin(value: number | null, missing: boolean): string {
+    if (missing || value === null || !Number.isFinite(value)) {
+        return '—';
+    }
+    const rounded = Math.round(value * 10) / 10;
+    return `${rounded}%`;
+}
+
+function renderOpportunityRow(opp: CraftOpportunity, optimize: CraftProfitTarget): HTMLTableRowElement {
+    const tr = ce('tr', {className: opp.missingPrices ? 'craft-opp-missing' : 'craft-opp-row'}) as HTMLTableRowElement;
+    const itemTd = ce('td', {className: 'craft-opp-item'});
+    const title = ce('div', {className: 'craft-opp-name'});
+    title.textContent = opp.itemCount > 1 ? `${opp.itemName} ×${opp.itemCount}` : opp.itemName;
+    itemTd.appendChild(title);
+    if (opp.name !== opp.itemName) {
+        const sub = ce('div', {className: 'craft-opp-sub'});
+        sub.textContent = opp.name;
+        itemTd.appendChild(sub);
+    }
+
+    const profTd = ce('td');
+    profTd.textContent = opp.profession;
+
+    const charTd = ce('td', {className: 'craft-opp-char'});
+    charTd.textContent = opp.characterName;
+    charTd.style.color = classColor(opp.characterClass);
+
+    const marginValue = optimize === 'gross' ? opp.marginGrossPct : opp.marginAfterFeesPct;
+    const stockTd = ce('td', {className: 'craft-opp-stock'});
+    if (opp.bagCovered) {
+        stockTd.textContent = 'bags cover mats';
+    } else if (opp.missingPrices) {
+        stockTd.textContent = opp.missingParts.length
+            ? `missing: ${opp.missingParts.slice(0, 3).join(', ')}${opp.missingParts.length > 3 ? '…' : ''}`
+            : 'missing prices';
+    } else {
+        stockTd.textContent = 'need AH mats';
+    }
+
+    tr.append(
+        itemTd,
+        profTd,
+        charTd,
+        moneyCell(opp.craftCost, opp.craftCost === null),
+        moneyCell(opp.sellPrice, opp.sellPrice === null),
+        moneyCell(opp.profitGross, opp.profitGross === null),
+        moneyCell(opp.profitAfterFees, opp.profitAfterFees === null),
+        ce('td', {className: 'craft-opp-margin'}, document.createTextNode(formatMargin(marginValue, opp.missingPrices))),
+        stockTd,
+    );
+    return tr;
+}
+
+async function refreshOpportunities(state?: CraftStoredState) {
+    const body = qs('.main .craft-result .craft-opportunities-body') as HTMLElement | null;
+    const meta = qs('.main .craft-result .craft-opportunities-meta') as HTMLElement | null;
+    const empty = qs('.main .craft-result .craft-opportunities-empty') as HTMLElement | null;
+    const wrap = qs('.main .craft-result .craft-opportunities-table-wrap') as HTMLElement | null;
+    if (!body || !meta) {
+        return;
+    }
+
+    const seq = ++opportunitiesSeq;
+    const current = state ?? loadCraftState();
+    body.replaceChildren();
+    meta.textContent = 'Calculating craft profits from Forever scan prices…';
+    if (empty) {
+        empty.style.display = 'none';
+    }
+    if (wrap) {
+        wrap.style.display = '';
+    }
+
+    if (!current.characters.length) {
+        meta.textContent = 'Import characters to rank known crafts.';
+        if (empty) {
+            empty.style.display = '';
+            empty.textContent = 'Profit rankings appear here from your known recipes and Forever AH scan prices for the selected buy/sell houses.';
+        }
+        if (wrap) {
+            wrap.style.display = 'none';
+        }
+        return;
+    }
+
+    try {
+        const result = await computeCraftOpportunities(current);
+        if (seq !== opportunitiesSeq) {
+            return;
+        }
+        const optimize = current.settings.profitTarget;
+        const priced = result.opportunities.filter(o => !o.missingPrices).length;
+        const rankLabel = optimize === 'gross' ? 'gross profit' : 'profit after AH fees';
+        meta.textContent = [
+            `${result.matchedRecipeCount} matched crafts`,
+            `${priced} with full prices`,
+            `ranked by ${rankLabel}`,
+            result.skippedNoItem ? `${result.skippedNoItem} unknown/no-item recipes skipped` : null,
+        ].filter(Boolean).join(' · ');
+
+        if (!result.opportunities.length) {
+            if (empty) {
+                empty.style.display = '';
+                empty.textContent = 'No craftable recipes matched the Forever catalog for enabled characters/professions.';
+            }
+            if (wrap) {
+                wrap.style.display = 'none';
+            }
+            return;
+        }
+
+        if (wrap) {
+            wrap.style.display = '';
+        }
+        if (empty) {
+            empty.style.display = 'none';
+        }
+        // Show priced first already sorted; keep a reasonable list length for UI.
+        const rows = result.opportunities.slice(0, 250);
+        for (const opp of rows) {
+            body.appendChild(renderOpportunityRow(opp, optimize));
+        }
+        if (result.opportunities.length > rows.length) {
+            const note = ce('tr');
+            const td = ce('td', {colSpan: 9, className: 'craft-opp-more'});
+            td.textContent = `Showing top ${rows.length} of ${result.opportunities.length} crafts.`;
+            note.appendChild(td);
+            body.appendChild(note);
+        }
+    } catch (err) {
+        if (seq !== opportunitiesSeq) {
+            return;
+        }
+        meta.textContent = 'Could not calculate opportunities.';
+        if (empty) {
+            empty.style.display = '';
+            empty.textContent = err instanceof Error ? err.message : 'Opportunity calculation failed.';
+        }
+        if (wrap) {
+            wrap.style.display = 'none';
+        }
+    }
 }
 
 function formatUpdated(iso?: string): string {
@@ -410,6 +574,7 @@ function refreshFromStorage() {
     renderProfessionList(state);
     renderCharacterList(state);
     void refreshContextPanel(state.settings);
+    void refreshOpportunities(state);
 }
 
 function persistSettingsFromForm() {
@@ -418,6 +583,7 @@ function persistSettingsFromForm() {
     renderProfessionList(state);
     renderCharacterList(state);
     void refreshContextPanel(state.settings);
+    void refreshOpportunities(state);
     return state;
 }
 
@@ -551,6 +717,7 @@ const Craft = {
             renderProfessionList(state);
             renderCharacterList(state);
             void refreshContextPanel(state.settings);
+            void refreshOpportunities(state);
             if (textarea) {
                 textarea.value = '';
             }
@@ -567,6 +734,10 @@ const Craft = {
             clearCraftData();
             refreshFromStorage();
             setStatus('Craft character data and settings cleared (local only).', 'ok');
+        });
+
+        qs('.main .craft-result button.craft-refresh-opps')?.addEventListener('click', () => {
+            void refreshOpportunities();
         });
 
         qs('.main .craft-result button.craft-sample')?.addEventListener('click', async () => {

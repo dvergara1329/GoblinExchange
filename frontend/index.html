@@ -510,8 +510,30 @@
                 </section>
 
                 <section class="craft-opportunities" aria-label="Craft opportunities">
-                    <h2>Opportunities</h2>
-                    <p class="craft-placeholder">Profit rankings will appear here after the recipe engine lands. Import characters and set buy/sell houses above — prices come from your Forever AH scans for this ruleset.</p>
+                    <div class="craft-opportunities-head">
+                        <h2>Opportunities</h2>
+                        <button type="button" class="craft-refresh-opps">Recalculate</button>
+                    </div>
+                    <div class="craft-opportunities-meta">Import characters and scan Forever houses to rank crafts.</div>
+                    <div class="craft-opportunities-table-wrap">
+                        <table class="craft-opportunities-table">
+                            <thead>
+                                <tr>
+                                    <th>Item</th>
+                                    <th>Profession</th>
+                                    <th>Character</th>
+                                    <th>Craft cost</th>
+                                    <th>Sell</th>
+                                    <th>Profit</th>
+                                    <th>After fees</th>
+                                    <th>Margin</th>
+                                    <th>Stock</th>
+                                </tr>
+                            </thead>
+                            <tbody class="craft-opportunities-body"></tbody>
+                        </table>
+                    </div>
+                    <p class="craft-placeholder craft-opportunities-empty">Profit rankings appear here from your known recipes and Forever AH scan prices for the selected buy/sell houses.</p>
                 </section>
             </div>
         </div>
