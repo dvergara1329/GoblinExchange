@@ -453,6 +453,8 @@
                     <p class="craft-lede">Forever only. Configure houses and paste a JSON export from the <strong>Goblin Craft Forever</strong> addon. Character data stays in this browser — never uploaded.</p>
                 </header>
 
+                <div class="craft-freshness" hidden aria-live="polite"></div>
+
                 <section class="craft-context" aria-label="Forever ruleset and auction houses">
                     <div class="craft-context-summary">Loading Forever house context…</div>
                     <div class="craft-context-houses"></div>
@@ -534,6 +536,45 @@
                         </table>
                     </div>
                     <p class="craft-placeholder craft-opportunities-empty">Profit rankings appear here from your known recipes and Forever AH scan prices for the selected buy/sell houses.</p>
+                </section>
+
+                <section class="craft-detail" aria-label="Craft detail" hidden>
+                    <div class="craft-detail-head">
+                        <h2 class="craft-detail-title">Craft detail</h2>
+                        <button type="button" class="craft-detail-close">Close</button>
+                    </div>
+                    <div class="craft-detail-character"></div>
+                    <div class="craft-detail-body"></div>
+                    <div class="craft-detail-actions">
+                        <label class="craft-field craft-detail-qty">
+                            <span>Quantity</span>
+                            <input type="number" name="craft-detail-qty" min="1" max="999" value="1">
+                        </label>
+                        <button type="button" class="craft-add-cart">Add to cart</button>
+                    </div>
+                    <div class="craft-detail-recommended"></div>
+                </section>
+
+                <section class="craft-cart" aria-label="Craft cart">
+                    <div class="craft-opportunities-head">
+                        <h2>Cart</h2>
+                        <button type="button" class="craft-clear-cart">Clear cart</button>
+                    </div>
+                    <div class="craft-cart-list"></div>
+                </section>
+
+                <section class="craft-shopping" aria-label="Shopping lists and Auctionator">
+                    <div class="craft-opportunities-head">
+                        <h2>Shopping / Auctionator</h2>
+                        <button type="button" class="craft-regen-shopping">Regenerate strings</button>
+                    </div>
+                    <div class="craft-shopping-meta">Add crafts to the cart to build per-house shopping lists.</div>
+                    <div class="craft-shopping-lists"></div>
+                </section>
+
+                <section class="craft-steps" aria-label="Guided multi-alt steps">
+                    <h2>Guided steps</h2>
+                    <ol class="craft-steps-list"></ol>
                 </section>
             </div>
         </div>

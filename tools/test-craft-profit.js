@@ -74,3 +74,14 @@ console.log('test-craft-profit: ok', {
     gross,
     after,
 });
+
+// Auctionator string formats
+function caretString(listName, names) {
+  return [listName, ...names].join('^');
+}
+function classicString(listName, names) {
+  return [`*** ${listName}`, ...names].join('\n');
+}
+assert(caretString('Goblin Craft Alliance', ['Copper Bar', 'Rough Stone']) === 'Goblin Craft Alliance^Copper Bar^Rough Stone', 'caret format');
+assert(classicString('Goblin Craft Alliance', ['Copper Bar']).startsWith('*** Goblin Craft Alliance\n'), 'classic format');
+console.log('auctionator formats: ok');

@@ -26,6 +26,12 @@ import {
     type CraftStoredState,
 } from './CraftStorage';
 import {computeCraftOpportunities, type CraftOpportunity} from './CraftProfit';
+import {
+    initCraftPanels,
+    openCraftDetail,
+    rememberOpportunities,
+    refreshWorkflowPanels,
+} from './CraftPanels';
 import Auctions from './Auctions';
 import Detail from './Detail';
 import Realms from './Realms';
@@ -140,6 +146,11 @@ function renderOpportunityRow(opp: CraftOpportunity, optimize: CraftProfitTarget
         ce('td', {className: 'craft-opp-margin'}, document.createTextNode(formatMargin(marginValue, opp.missingPrices))),
         stockTd,
     );
+    tr.style.cursor = 'pointer';
+    tr.title = 'Open craft detail';
+    tr.addEventListener('click', () => {
+        void openCraftDetail({spellId: opp.spellId, characterName: opp.characterName});
+    });
     return tr;
 }
 
@@ -180,6 +191,7 @@ async function refreshOpportunities(state?: CraftStoredState) {
         if (seq !== opportunitiesSeq) {
             return;
         }
+        rememberOpportunities(result.opportunities);
         const optimize = current.settings.profitTarget;
         const priced = result.opportunities.filter(o => !o.missingPrices).length;
         const rankLabel = optimize === 'gross' ? 'gross profit' : 'profit after AH fees';
@@ -198,6 +210,7 @@ async function refreshOpportunities(state?: CraftStoredState) {
             if (wrap) {
                 wrap.style.display = 'none';
             }
+            void refreshWorkflowPanels(current);
             return;
         }
 
@@ -219,6 +232,7 @@ async function refreshOpportunities(state?: CraftStoredState) {
             note.appendChild(td);
             body.appendChild(note);
         }
+        void refreshWorkflowPanels(current);
     } catch (err) {
         if (seq !== opportunitiesSeq) {
             return;
@@ -575,6 +589,7 @@ function refreshFromStorage() {
     renderCharacterList(state);
     void refreshContextPanel(state.settings);
     void refreshOpportunities(state);
+    void refreshWorkflowPanels(state);
 }
 
 function persistSettingsFromForm() {
@@ -584,6 +599,7 @@ function persistSettingsFromForm() {
     renderCharacterList(state);
     void refreshContextPanel(state.settings);
     void refreshOpportunities(state);
+    void refreshWorkflowPanels(state);
     return state;
 }
 
@@ -688,6 +704,7 @@ const Craft = {
 
     init() {
         updateAvailability();
+        initCraftPanels();
         refreshFromStorage();
 
         getCraftButton()?.addEventListener('click', event => {
@@ -718,6 +735,7 @@ const Craft = {
             renderCharacterList(state);
             void refreshContextPanel(state.settings);
             void refreshOpportunities(state);
+            void refreshWorkflowPanels(state);
             if (textarea) {
                 textarea.value = '';
             }
@@ -738,6 +756,7 @@ const Craft = {
 
         qs('.main .craft-result button.craft-refresh-opps')?.addEventListener('click', () => {
             void refreshOpportunities();
+            void refreshWorkflowPanels();
         });
 
         qs('.main .craft-result button.craft-sample')?.addEventListener('click', async () => {
