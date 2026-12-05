@@ -2886,6 +2886,10 @@ body {
 
             .base-stats .hidden-region-details td:nth-child(3) {display: none}
 
+            .base-stats tr.region-avg-split td:first-child {
+              white-space: nowrap;
+            }
+
             .chart-wrapper {
               background-color: $background15;
               border: $bevel solid;
