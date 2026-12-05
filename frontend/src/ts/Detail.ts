@@ -13,6 +13,7 @@ import {COPPER_GOLD, COPPER_SILVER, ITEM_PET_CAGE, MS_DAY, MS_HOUR, NBSP} from "
 
 import Auctions from "./Auctions";
 import Categories from "./Categories";
+import Craft from "./Craft";
 import Hash from "./Hash";
 import * as Items from "./Items";
 import {getWowheadDomain, getWowheadPathPrefix} from "./Locales";
@@ -113,6 +114,7 @@ const Detail = {
      * Enters detail mode to show the given item's details.
      */
     async show(item: Types.Item, realm: Types.Realm|null) {
+        Craft.hide();
         (qs('.main .main-result') as HTMLDivElement).dataset.detailMode = '1';
 
         const itemDiv = qs('.main .main-result .item') as HTMLDivElement;

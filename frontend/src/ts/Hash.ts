@@ -2,6 +2,7 @@ import {querySelector as qs} from "./utils";
 
 import Auctions from "./Auctions";
 import Categories from "./Categories";
+import Craft from "./Craft";
 import Detail from "./Detail";
 import {getItemByKey, parseKey, stringifyKeyParts} from "./Items";
 import Realms from "./Realms";
@@ -368,9 +369,12 @@ const read = async function (): Promise<boolean> {
         case 'favorites':
         case 'deals':
         case 'neutral-flip':
+            Craft.hide();
             await performSearch(hashParts[1], hashParts.slice(2));
 
             return true;
+        case 'craft':
+            return await Craft.openFromHash();
     }
 
     return false;

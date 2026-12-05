@@ -282,6 +282,9 @@
                 <span class="watch-state-badge">OFF</span>
             </button>
         </div>
+        <div class="craft-wrap" hidden>
+            <div class="button-border"><button type="button" class="craft" title="Goblin Craft (Forever) — settings, paste, and craft opportunities">Craft</button></div>
+        </div>
         <div class="scan-wrap">
             <div class="button-border"><button class="scan" data-simple-tooltip="Scan realm auctions">Scan</button></div>
             <div class="scan-panel" style="display: none"></div>
@@ -441,6 +444,138 @@
                         </svg>
                     </div>
                 </div>
+            </div>
+        </div>
+        <div class="craft-result" aria-label="Goblin Craft Forever">
+            <div class="craft-panel">
+                <header class="craft-header">
+                    <h1>Goblin Craft</h1>
+                    <p class="craft-lede">Forever only. Configure houses and paste a JSON export from the <strong>Goblin Craft Forever</strong> addon. Character data stays in this browser — never uploaded.</p>
+                </header>
+
+                <div class="craft-freshness" hidden aria-live="polite"></div>
+
+                <section class="craft-context" aria-label="Forever ruleset and auction houses">
+                    <div class="craft-context-summary">Loading Forever house context…</div>
+                    <div class="craft-context-houses"></div>
+                </section>
+
+                <section class="craft-settings" aria-label="Craft settings">
+                    <h2>Settings</h2>
+                    <div class="craft-settings-grid">
+                        <label class="craft-field">
+                            <span>Forever ruleset</span>
+                            <select name="craft-ruleset" aria-label="Forever ruleset"></select>
+                        </label>
+                        <label class="craft-field">
+                            <span>Normal (faction) house</span>
+                            <select name="craft-normal-faction" aria-label="Normal faction auction house">
+                                <option value="alliance">Alliance</option>
+                                <option value="horde">Horde</option>
+                            </select>
+                        </label>
+                        <fieldset class="craft-field craft-fieldset">
+                            <legend>Buy mats from</legend>
+                            <label class="craft-check"><input type="checkbox" name="craft-buy-normal" checked> Normal (faction) AH</label>
+                            <label class="craft-check"><input type="checkbox" name="craft-buy-neutral" checked> Neutral (Blackwater) AH</label>
+                        </fieldset>
+                        <fieldset class="craft-field craft-fieldset">
+                            <legend>Sell crafts on</legend>
+                            <label class="craft-check"><input type="radio" name="craft-sell-house" value="normal" checked> Normal (faction) AH</label>
+                            <label class="craft-check"><input type="radio" name="craft-sell-house" value="neutral"> Neutral (Blackwater) AH</label>
+                        </fieldset>
+                        <fieldset class="craft-field craft-fieldset">
+                            <legend>Optimize / rank by</legend>
+                            <label class="craft-check"><input type="radio" name="craft-profit-target" value="gross"> Gross profit</label>
+                            <label class="craft-check"><input type="radio" name="craft-profit-target" value="afterFees" checked> Profit after AH fees</label>
+                        </fieldset>
+                    </div>
+                    <div class="craft-professions">
+                        <h3>Professions to show</h3>
+                        <div class="craft-profession-list"></div>
+                    </div>
+                </section>
+
+                <section class="craft-import" aria-label="Import characters">
+                    <h2>Characters</h2>
+                    <div class="craft-import-meta">No characters imported yet.</div>
+                    <div class="craft-character-list"></div>
+                    <label class="craft-paste-label" for="craft-paste">Paste export JSON</label>
+                    <textarea id="craft-paste" name="craft-paste" rows="8" spellcheck="false" placeholder='{"schemaVersion":1,"exportedAt":"...","game":"forever","characters":[...]}'></textarea>
+                    <div class="craft-actions">
+                        <button type="button" class="craft-import">Import</button>
+                        <button type="button" class="craft-sample">Load sample</button>
+                        <button type="button" class="craft-clear">Clear Craft data</button>
+                    </div>
+                    <div class="craft-status" data-kind="info">Local paste only — character data never leaves this Goblin Exchange instance.</div>
+                    <p class="craft-hint">Tip: in-game run <code>/gcf</code>, open each profession once, then copy the export. Merges by character name (last paste wins). Use/ignore toggles are saved locally with your Craft settings.</p>
+                </section>
+
+                <section class="craft-opportunities" aria-label="Craft opportunities">
+                    <div class="craft-opportunities-head">
+                        <h2>Opportunities</h2>
+                        <button type="button" class="craft-refresh-opps">Recalculate</button>
+                    </div>
+                    <div class="craft-opportunities-meta">Import characters and scan Forever houses to rank crafts.</div>
+                    <div class="craft-opportunities-table-wrap">
+                        <table class="craft-opportunities-table">
+                            <thead>
+                                <tr>
+                                    <th>Item</th>
+                                    <th>Profession</th>
+                                    <th>Character</th>
+                                    <th>Craft cost</th>
+                                    <th>Sell</th>
+                                    <th>Profit</th>
+                                    <th>After fees</th>
+                                    <th>Margin</th>
+                                    <th>Stock</th>
+                                </tr>
+                            </thead>
+                            <tbody class="craft-opportunities-body"></tbody>
+                        </table>
+                    </div>
+                    <p class="craft-placeholder craft-opportunities-empty">Profit rankings appear here from your known recipes and Forever AH scan prices for the selected buy/sell houses.</p>
+                </section>
+
+                <section class="craft-detail" aria-label="Craft detail" hidden>
+                    <div class="craft-detail-head">
+                        <h2 class="craft-detail-title">Craft detail</h2>
+                        <button type="button" class="craft-detail-close">Close</button>
+                    </div>
+                    <div class="craft-detail-character"></div>
+                    <div class="craft-detail-body"></div>
+                    <div class="craft-detail-actions">
+                        <label class="craft-field craft-detail-qty">
+                            <span>Quantity</span>
+                            <input type="number" name="craft-detail-qty" min="1" max="999" value="1">
+                        </label>
+                        <button type="button" class="craft-add-cart">Add to cart</button>
+                    </div>
+                    <div class="craft-detail-recommended"></div>
+                </section>
+
+                <section class="craft-cart" aria-label="Craft cart">
+                    <div class="craft-opportunities-head">
+                        <h2>Cart</h2>
+                        <button type="button" class="craft-clear-cart">Clear cart</button>
+                    </div>
+                    <div class="craft-cart-list"></div>
+                </section>
+
+                <section class="craft-shopping" aria-label="Shopping lists and Auctionator">
+                    <div class="craft-opportunities-head">
+                        <h2>Shopping / Auctionator</h2>
+                        <button type="button" class="craft-regen-shopping">Regenerate strings</button>
+                    </div>
+                    <div class="craft-shopping-meta">Add crafts to the cart to build per-house shopping lists.</div>
+                    <div class="craft-shopping-lists"></div>
+                </section>
+
+                <section class="craft-steps" aria-label="Guided multi-alt steps">
+                    <h2>Guided steps</h2>
+                    <ol class="craft-steps-list"></ol>
+                </section>
             </div>
         </div>
         <div class="search-result">

@@ -1,0 +1,63 @@
+{
+  "schemaVersion": 1,
+  "exportedAt": "2026-12-05T02:05:00Z",
+  "game": "forever",
+  "characters": [
+    {
+      "name": "Goblinalt",
+      "class": "ROGUE",
+      "classId": 4,
+      "faction": "Alliance",
+      "updatedAt": "2026-12-05T02:04:30Z",
+      "professions": [
+        {
+          "id": 164,
+          "name": "Blacksmithing",
+          "skillLevel": 300,
+          "maxSkill": 300,
+          "knownRecipeIds": [2018, 2666, 2670]
+        },
+        {
+          "id": 202,
+          "name": "Engineering",
+          "skillLevel": 285,
+          "maxSkill": 300,
+          "knownRecipeIds": [3918, 3919, 3922]
+        }
+      ],
+      "bags": [
+        { "itemId": 2835, "count": 12 },
+        { "itemId": 2836, "count": 8 },
+        { "itemId": 12359, "count": 40 }
+      ]
+    },
+    {
+      "name": "Goblinmain",
+      "class": "MAGE",
+      "classId": 8,
+      "faction": "Alliance",
+      "updatedAt": "2026-12-05T01:50:00Z",
+      "professions": [
+        {
+          "id": 333,
+          "name": "Enchanting",
+          "skillLevel": 300,
+          "maxSkill": 300,
+          "knownRecipeIds": [7418, 7420, 7426]
+        },
+        {
+          "id": 197,
+          "name": "Tailoring",
+          "skillLevel": 300,
+          "maxSkill": 300,
+          "knownRecipeIds": [2389, 2392, 2393]
+        }
+      ],
+      "bags": [
+        { "itemId": 10940, "count": 60 },
+        { "itemId": 11083, "count": 25 },
+        { "itemId": 2589, "count": 100 }
+      ]
+    }
+  ]
+}

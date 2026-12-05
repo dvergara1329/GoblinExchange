@@ -1931,7 +1931,7 @@ body {
       > select.product-select {order: 0}
       > select.realm-select {order: 1}
       > a.filter, > div.filter.filter {order: 2}
-      > a.small-button, > div.small-button, > .deals-wrap, > .neutral-flip-wrap {order: 3}
+      > a.small-button, > div.small-button, > .deals-wrap, > .neutral-flip-wrap, > .craft-wrap {order: 3}
       > .watch-status-wrap {order: 4}
       > .scan-wrap {order: 5}
       > div.text-container {order: 6; min-width: 50%}
@@ -3250,7 +3250,580 @@ body {
     &[data-detail-mode] {
       .item {display: flex}
       .search-result {display: none}
+      .craft-result {display: none}
     }
+
+    &[data-craft-mode] {
+      .craft-result {display: flex}
+      .search-result {display: none}
+      .item {display: none}
+      .categories-parent {display: none}
+    }
+
+    .craft-result {
+      display: none;
+      flex: 7 1;
+      font: $fontSizeArial $fontArial;
+      position: relative;
+      background-color: $background10;
+      background: linear-gradient(180deg, $background10 0%, $background15 100%);
+      border: $bevel solid;
+      border-color: $background00 $background10 $background40;
+      border-radius: $borderRadius;
+      overflow: auto;
+
+      .craft-panel {
+        display: flex;
+        flex-direction: column;
+        gap: $marginStep * 1.15;
+        margin: 0 auto;
+        max-width: 920px;
+        padding: $marginStep * 1.2;
+        width: calc(100% - #{$marginStep * 2});
+      }
+
+      .craft-header {
+        h1 {
+          color: $text10;
+          font-size: 1.45em;
+          margin: 0 0 0.25em;
+        }
+
+        .craft-lede {
+          color: $text30;
+          margin: 0;
+          line-height: 1.35;
+        }
+      }
+
+      .craft-context,
+      .craft-settings,
+      .craft-import,
+      .craft-opportunities {
+        background: $background15;
+        border: 1px solid $background30;
+        border-radius: $borderRadius;
+        padding: $marginStep;
+
+        h2 {
+          color: $text10;
+          font-size: 1.1em;
+          margin: 0 0 0.65em;
+        }
+
+        h3 {
+          color: $text20;
+          font-size: 0.95em;
+          margin: 0.85em 0 0.45em;
+        }
+      }
+
+      .craft-context {
+        background: linear-gradient(180deg, rgba(80, 30, 30, 0.35) 0%, $background15 100%);
+      }
+
+      .craft-context-summary {
+        color: $text10;
+        font-size: 95%;
+        line-height: 1.4;
+      }
+
+      .craft-context-houses {
+        display: flex;
+        flex-wrap: wrap;
+        gap: $marginStep * 0.5;
+        margin-top: $marginStep * 0.7;
+      }
+
+      .craft-house-chip {
+        background: $background20;
+        border: 1px solid $background40;
+        border-radius: $borderRadius;
+        color: $text30;
+        font-size: 85%;
+        padding: 0.35em 0.65em;
+
+        &[data-scanned="1"] { color: #7dcea0; border-color: #3f6b52; }
+        &[data-scanned="0"],
+        &[data-missing="1"] { color: #f0c674; border-color: #7a6230; }
+      }
+
+      .craft-settings-grid {
+        display: grid;
+        gap: $marginStep * 0.85;
+        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      }
+
+      .craft-field {
+        display: flex;
+        flex-direction: column;
+        gap: 0.35em;
+        color: $text20;
+        font-size: 90%;
+
+        > span {
+          font-weight: 600;
+          color: $text10;
+        }
+
+        select {
+          background: $background00;
+          border: 1px solid $background40;
+          border-radius: $borderRadius;
+          color: $text10;
+          padding: 0.35em 0.5em;
+        }
+      }
+
+      .craft-fieldset {
+        border: 1px solid $background40;
+        border-radius: $borderRadius;
+        margin: 0;
+        min-width: 0;
+        padding: 0.55em 0.7em 0.7em;
+
+        legend {
+          color: $text10;
+          font-weight: 600;
+          padding: 0 0.25em;
+        }
+      }
+
+      .craft-check {
+        align-items: center;
+        color: $text20;
+        display: flex;
+        gap: 0.4em;
+        font-size: 90%;
+        margin-top: 0.3em;
+      }
+
+      .craft-profession-list {
+        display: flex;
+        flex-direction: column;
+        gap: 0.25em;
+      }
+
+      .craft-import-meta {
+        color: $text30;
+        font-size: 90%;
+        margin-bottom: 0.55em;
+      }
+
+      .craft-character-list {
+        display: flex;
+        flex-direction: column;
+        gap: $marginStep * 0.7;
+        margin-bottom: $marginStep * 0.8;
+      }
+
+      .craft-empty {
+        color: $text30;
+        font-style: italic;
+        padding: $marginStep * 0.5 0;
+      }
+
+      .craft-character-row {
+        background: $background10;
+        border: 1px solid $background30;
+        border-radius: $borderRadius;
+        padding: $marginStep * 0.75 $marginStep;
+
+        &[data-ignored="1"] {
+          opacity: 0.55;
+        }
+      }
+
+      .craft-character-head {
+        align-items: center;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.75em;
+        justify-content: space-between;
+      }
+
+      .craft-character-name {
+        font-weight: 700;
+        font-size: 1.05em;
+      }
+
+      .craft-character-toggle {
+        margin-top: 0;
+      }
+
+      .craft-character-sub,
+      .craft-character-profs,
+      .craft-character-bags {
+        color: $text30;
+        font-size: 90%;
+        margin-top: 0.2em;
+      }
+
+      .craft-paste-label {
+        color: $text20;
+        font-weight: 600;
+      }
+
+      textarea[name="craft-paste"] {
+        background: $background00;
+        border: 1px solid $background30;
+        border-radius: $borderRadius;
+        color: $text10;
+        font: 90% ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        min-height: 8em;
+        padding: $marginStep * 0.7;
+        resize: vertical;
+        width: 100%;
+      }
+
+      .craft-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: $marginStep * 0.6;
+
+        button {
+          cursor: pointer;
+          font-size: 95%;
+          padding: 0.4em 0.9em;
+        }
+
+        .craft-import {
+          background: #6b1d1d;
+          border: 1px solid #9a3030;
+          color: #fff;
+        }
+
+        .craft-sample,
+        .craft-clear {
+          background: $background20;
+          border: 1px solid $background40;
+          color: $text10;
+        }
+      }
+
+      .craft-status {
+        font-size: 90%;
+        line-height: 1.35;
+
+        &[data-kind="ok"] { color: #7dcea0; }
+        &[data-kind="err"] { color: #f5a6a6; }
+        &[data-kind="info"] { color: $text30; }
+      }
+
+      .craft-hint {
+        color: $textDisabled;
+        font-size: 85%;
+        margin: 0;
+
+        code {
+          background: $background20;
+          border-radius: 3px;
+          padding: 0.1em 0.35em;
+        }
+      }
+
+      .craft-placeholder {
+        color: $text30;
+        font-size: 95%;
+        line-height: 1.4;
+        margin: 0;
+      }
+
+      .craft-opportunities-head {
+        align-items: center;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.75em;
+        justify-content: space-between;
+        margin-bottom: 0.55em;
+
+        h2 { margin: 0; }
+
+        .craft-refresh-opps {
+          background: $background20;
+          border: 1px solid $background40;
+          color: $text10;
+          cursor: pointer;
+          font-size: 90%;
+          padding: 0.35em 0.75em;
+        }
+      }
+
+      .craft-opportunities-meta {
+        color: $text30;
+        font-size: 90%;
+        margin-bottom: 0.55em;
+      }
+
+      .craft-opportunities-table-wrap {
+        overflow-x: auto;
+      }
+
+      .craft-freshness {
+        background: rgba(122, 98, 48, 0.35);
+        border: 1px solid #7a6230;
+        border-radius: $borderRadius;
+        color: #f0c674;
+        font-size: 90%;
+        line-height: 1.4;
+        padding: $marginStep * 0.75 $marginStep;
+
+        .craft-freshness-line + .craft-freshness-line {
+          margin-top: 0.35em;
+        }
+      }
+
+      .craft-detail,
+      .craft-cart,
+      .craft-shopping,
+      .craft-steps {
+        background: $background15;
+        border: 1px solid $background30;
+        border-radius: $borderRadius;
+        padding: $marginStep;
+
+        h2 {
+          color: $text10;
+          font-size: 1.1em;
+          margin: 0 0 0.65em;
+        }
+
+        h3 {
+          color: $text20;
+          font-size: 0.95em;
+          margin: 0.7em 0 0.4em;
+        }
+      }
+
+      .craft-detail-head,
+      .craft-detail-actions {
+        align-items: center;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.75em;
+        justify-content: space-between;
+      }
+
+      .craft-detail-close,
+      .craft-clear-cart,
+      .craft-regen-shopping,
+      .craft-add-cart,
+      .craft-copy-auctionator,
+      .craft-cart-remove,
+      .craft-rec-btn {
+        background: $background20;
+        border: 1px solid $background40;
+        color: $text10;
+        cursor: pointer;
+        font-size: 90%;
+        padding: 0.35em 0.75em;
+      }
+
+      .craft-add-cart {
+        background: #6b1d1d;
+        border-color: #9a3030;
+        color: #fff;
+      }
+
+      .craft-detail-char-name {
+        font-size: 1.15em;
+        font-weight: 700;
+      }
+
+      .craft-detail-char-sub,
+      .craft-detail-summary {
+        color: $text30;
+        font-size: 90%;
+        margin-top: 0.35em;
+      }
+
+      .craft-detail-summary {
+        display: grid;
+        gap: 0.35em;
+        grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+        margin: 0.75em 0;
+      }
+
+      .craft-reagent-row {
+        background: $background10;
+        border: 1px solid $background30;
+        border-radius: $borderRadius;
+        margin-top: 0.45em;
+        padding: 0.55em 0.7em;
+      }
+
+      .craft-vs-buy {
+        border-top: 1px dashed $background40;
+        margin-top: 0.45em;
+        padding-top: 0.45em;
+      }
+
+      .craft-vs-buy-title {
+        color: $text10;
+        font-weight: 600;
+        margin-bottom: 0.25em;
+      }
+
+      .craft-vs-buy-tip {
+        color: $text30;
+        font-size: 85%;
+        margin: 0.25em 0;
+      }
+
+      .craft-detail-qty input {
+        background: $background00;
+        border: 1px solid $background40;
+        border-radius: $borderRadius;
+        color: $text10;
+        padding: 0.3em 0.45em;
+        width: 5em;
+      }
+
+      .craft-detail-recommended {
+        display: flex;
+        flex-direction: column;
+        gap: 0.35em;
+        margin-top: 0.75em;
+      }
+
+      .craft-rec-btn {
+        text-align: left;
+      }
+
+      .craft-cart-row,
+      .craft-shop-card {
+        background: $background10;
+        border: 1px solid $background30;
+        border-radius: $borderRadius;
+        margin-top: 0.55em;
+        padding: 0.65em 0.75em;
+      }
+
+      .craft-cart-title {
+        color: $text10;
+        font-weight: 700;
+      }
+
+      .craft-cart-controls {
+        align-items: center;
+        display: flex;
+        gap: 0.5em;
+        margin-top: 0.45em;
+      }
+
+      .craft-cart-qty {
+        background: $background00;
+        border: 1px solid $background40;
+        border-radius: $borderRadius;
+        color: $text10;
+        padding: 0.25em 0.4em;
+        width: 4.5em;
+      }
+
+      .craft-shop-lines {
+        color: $text20;
+        font-size: 90%;
+        margin: 0.4em 0 0.7em;
+        padding-left: 1.2em;
+      }
+
+      textarea.craft-auctionator {
+        background: $background00;
+        border: 1px solid $background30;
+        border-radius: $borderRadius;
+        color: $text10;
+        font: 85% ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        margin: 0.25em 0 0.55em;
+        padding: $marginStep * 0.55;
+        resize: vertical;
+        width: 100%;
+      }
+
+      .craft-steps-list {
+        color: $text20;
+        margin: 0;
+        padding-left: 1.25em;
+
+        .craft-step {
+          margin: 0.35em 0;
+        }
+
+        .craft-step-char {
+          font-weight: 700;
+        }
+      }
+
+      .craft-opportunities-table {
+        border-collapse: collapse;
+        font-size: 90%;
+        width: 100%;
+
+        th, td {
+          border-bottom: 1px solid $background30;
+          padding: 0.4em 0.45em;
+          text-align: left;
+          vertical-align: top;
+        }
+
+        th {
+          color: $text20;
+          font-weight: 600;
+          white-space: nowrap;
+        }
+
+        .craft-opp-name {
+          color: $text10;
+          font-weight: 600;
+        }
+
+        .craft-opp-sub {
+          color: $text30;
+          font-size: 90%;
+        }
+
+        .craft-opp-char {
+          font-weight: 600;
+        }
+
+        .craft-missing {
+          color: #f0c674;
+          font-style: italic;
+        }
+
+        .craft-loss { color: #f5a6a6; }
+        .craft-gain { color: #7dcea0; }
+
+        .craft-opp-missing {
+          opacity: 0.72;
+        }
+
+        .craft-opp-stock {
+          color: $text30;
+          max-width: 14em;
+        }
+
+        .craft-opp-more td {
+          color: $text30;
+          font-style: italic;
+          text-align: center;
+        }
+      }
+    }
+  }
+
+  .search-bar > .craft-wrap {
+    flex: 0 0 auto;
+
+    button.craft {
+      &[data-active] {
+        background-color: $background20;
+        box-shadow: none;
+      }
+    }
+  }
+
+  &.product-retail .search-bar > .craft-wrap {
+    display: none !important;
   }
 
   .bottom-bar {
